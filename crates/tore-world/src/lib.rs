@@ -21,6 +21,7 @@ pub mod datalink;
 pub mod debrief;
 pub mod frame;
 pub mod grounding;
+mod jammers;
 pub mod mission;
 pub mod mission_layout;
 pub mod radio_calls;

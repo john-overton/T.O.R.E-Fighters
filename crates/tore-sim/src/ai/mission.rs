@@ -3795,6 +3795,7 @@ impl AiMission {
             bay_ready: true,
             jammer: false,
             controls: crate::sensors::Controls::default(),
+            deployed: Default::default(),
         };
         let gun_views = actor
             .guns

@@ -2259,6 +2259,11 @@ pub struct Launcher {
     /// Player sensor controls, applied as an input at each step so replay
     /// reproduces channel, scope range and history changes.
     pub controls: sensors::Controls,
+    /// The gear, flaps and bay travel the flight state shows this tick
+    /// ([`crate::flight::State::deployed`]): the seat's row carries it, so
+    /// every other radar sees a lowered gear, flaps or an open bay
+    /// (docs/radar.md, "Update SAM-2 (2026-11-16)").
+    pub deployed: sensors::Deployed,
 }
 /// What one ownship is given for a combat tick: whether its trigger is held
 /// and its aircraft's launcher.
@@ -2370,7 +2375,7 @@ fn peers(rows: &[OwnRow], index: usize) -> impl Iterator<Item = &Target> + Clone
         .map(|r| &r.target)
 }
 /// What the sensors are told of a target row.
-fn observable_of(t: &Target) -> Observable {
+pub fn observable_of(t: &Target) -> Observable {
     Observable {
         id: t.id,
         position: t.position,
@@ -2389,6 +2394,13 @@ fn observable_of(t: &Target) -> Observable {
 fn view<'a>(state: &'a State, own: &'a Ownship) -> OwnshipView<'a> {
     OwnshipView { state, own }
 }
+/// Whether `jammer` puts radio-frequency noise on the air when it is on: a
+/// record with the radar-deception mode and a positive strength. The rule
+/// every radar, receiver and the RWR's `JAM` light share
+/// ([`sensors::passive::emitters`] reads the same two fields).
+pub fn radiates(jammer: &sensors::JammerProfile) -> bool {
+    jammer.reviewed() && jammer.radio_frequency && jammer.strength > 0.
+}
 /// An ownship as a hit-test target, from its launcher: the row every other
 /// aircraft's sensors read of it.
 pub fn ownship_target(own: &Ownship, launcher: Launcher) -> Target {
@@ -2402,12 +2414,16 @@ pub fn ownship_target(own: &Ownship, launcher: Launcher) -> Target {
         position: launcher.position,
         velocity: launcher.velocity,
         basis: launcher.basis,
-        // What it carries outside: the same count the RCS page and an AI's
-        // view of a human seat use.
-        configuration: sensors::Configuration::carrying(own.external_stores()),
+        // What it carries outside and how its gear, flaps and bay stand:
+        // the same values the RCS page and an AI's view of a human seat use.
+        configuration: launcher.deployed.carrying(own.external_stores()),
         signature: own.config.sensors.signature,
-        jammer: None,
-        jammer_active: false,
+        // Its jammer while installed, reviewed and undamaged, on while the
+        // switch is on and the engine runs (docs/radar.md, "Update SAM-2
+        // (2026-11-16)"). Whether it radiates is the profile's own
+        // radio-frequency flag, which every radar and receiver reads.
+        jammer: own.working_jammer().cloned(),
+        jammer_active: launcher.jammer,
         airborne: launcher.body_present,
         on_ground: false,
         radius: AIRCRAFT_RADIUS_FT,
@@ -2424,6 +2440,24 @@ pub fn ownship_target(own: &Ownship, launcher: Launcher) -> Target {
     }
 }
 impl Ownship {
+    /// The jammer this aircraft can switch on: its installed, reviewed ECM
+    /// record while that equipment is undamaged. `None` with no jammer, an
+    /// unreviewed record (never in [`sensors::SensorProfiles::jammer`]) or
+    /// after an ECM failure. Whether it jams radars is the profile's
+    /// radio-frequency flag and strength ([`radiates`]).
+    pub fn working_jammer(&self) -> Option<&sensors::JammerProfile> {
+        self.config
+            .sensors
+            .jammer
+            .as_ref()
+            .filter(|_| !self.ecm_failed)
+    }
+    /// Whether this aircraft's jammer radiates with the switch at `on` (the
+    /// launcher's `jammer`: the switch and the engine): what the RWR's `JAM`
+    /// light shows (docs/radar.md, "Update SAM-2 (2026-11-16)").
+    pub fn jamming(&self, on: bool) -> bool {
+        on && self.working_jammer().is_some_and(radiates)
+    }
     /// The combat state of `aircraft`, fresh from its stores and hit points.
     pub fn new(aircraft: u32, side: Side, config: Configuration, external: bool) -> Result<Self> {
         config.validate()?;
@@ -10545,6 +10579,7 @@ mod tests {
             alive: true,
             body_present: true,
             controls: sensors::Controls::default(),
+            deployed: Default::default(),
         }
     }
     #[test]
@@ -13105,6 +13140,7 @@ mod pair_tests {
             alive: true,
             body_present: true,
             controls: sensors::Controls::default(),
+            deployed: Default::default(),
         };
         let launchers = [
             facing([0., 1000., 0.], 0.),
@@ -13396,6 +13432,7 @@ mod hit_rule_tests {
             alive: true,
             body_present: true,
             controls: sensors::Controls::default(),
+            deployed: Default::default(),
         }
     }
     /// An unguided round of the fixture's missile record, already armed
@@ -13793,6 +13830,7 @@ mod friendly_fire_tests {
             alive: true,
             body_present: true,
             controls: sensors::Controls::default(),
+            deployed: Default::default(),
         }
     }
     /// A missile record round from `owner`, armed, flying from `from` to `toward`.

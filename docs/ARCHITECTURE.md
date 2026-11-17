@@ -833,6 +833,11 @@ Combat tape version 8 has version 7's records; it marks tapes recorded since
 bombs fall on the bomb equation and rocket pods hold their rockets, so an older
 tape that dropped bombs or fired pods can replay to a different outcome.
 
+Update (SAM-2, 2026-11-16): combat tape version 9 adds three fields to each
+record, the gear, flap and bay travel the seat's row carries to every radar
+([radar guide](radar.md#update-sam-2-2026-11-16-live-jammers-and-aircraft-configuration-on-the-radar-rows));
+older tapes replay with all three retracted.
+
 Combat tape version 5 records radar power separately from transmission, preserving
 passive-channel behavior and radar-off unguided releases. Versions before 5 imply
 power on for the new guidance gate. Version 4 remains the missile rule-version boundary. Seeker mode and

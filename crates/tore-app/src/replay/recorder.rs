@@ -180,6 +180,8 @@ struct Watch {
     wreck: Option<tore_sim::wreck::Phase>,
     escape: Option<tore_sim::ejection::Phase>,
     pilot_dead: bool,
+    /// Its radar jammer radiates (SAM-2, 2026-11-16).
+    jamming: bool,
     hp: i32,
     sections: [i32; replay::SECTION_COUNT],
 }
@@ -1616,6 +1618,28 @@ impl Recorder {
             }
             watch.hp = state.hp;
             watch.sections = state.sections;
+            // The jammer, as every radar hears it: a human seat's from its
+            // switch and its working jammer, an AI aircraft's from its row.
+            let jamming = match (tick.combat.state.ownship(id), flight) {
+                (Some(own), Some(f)) => own.jamming(crate::combat::launcher(f).jammer),
+                _ => tick
+                    .combat
+                    .state
+                    .targets
+                    .iter()
+                    .find(|t| t.id == id)
+                    .is_some_and(|t| {
+                        t.jammer_active && t.jammer.as_ref().is_some_and(live::radiates)
+                    }),
+            };
+            if jamming != watch.jamming && (!first || jamming) {
+                events.push(
+                    Event::new(kind::AIRCRAFT_JAMMER)
+                        .with_subject(id)
+                        .with(field::ON, jamming),
+                );
+            }
+            watch.jamming = jamming;
 
             if let Some(f) = flight {
                 // Departure mode, stalls and spins.

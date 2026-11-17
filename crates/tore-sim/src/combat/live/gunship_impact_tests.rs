@@ -24,6 +24,7 @@ fn launcher(bank: f64, pitch: f64, speed: f64) -> Launcher {
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     }
 }
 

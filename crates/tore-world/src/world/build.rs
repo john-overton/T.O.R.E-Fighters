@@ -377,6 +377,7 @@ impl World {
             datalink: Default::default(),
             score: None,
             revival: Default::default(),
+            jammer_review: Vec::new(),
             radio: Default::default(),
             phrases: comms::phrases(resources),
         };

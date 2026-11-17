@@ -764,6 +764,9 @@ struct Watch {
     /// (0.05 or less), for the `BAY` lines (BMB-AI, 2026-11-16): none until
     /// the first reading, and always none for an aircraft with no bay.
     doors: Option<bool>,
+    /// Whether the striker's jammer was on at the last tick, for the
+    /// `JAMMER` lines (SAM-2, 2026-11-16).
+    jamming: bool,
     /// The planes whose lasers are reported, and what each last showed.
     lasers: Vec<(u32, Option<LaserShown>)>,
     /// Ticks a laser weapon of the run flew guiding, and ticks of those its
@@ -852,6 +855,7 @@ impl Watch {
             committed: false,
             commit_held: None,
             doors: None,
+            jamming: false,
             no_laze: None,
             threat_call: None,
             ahead: None,
@@ -1069,6 +1073,48 @@ fn observe(scene: &mut Scene, w: &mut Watch) {
             }
             w.doors = Some(open);
         }
+    }
+    // The striker's jammer as it switches (SAM-2, 2026-11-16): `JAMMER t=..
+    // state=on|off locked= guided= threat=` with the review's cues, and
+    // `rings=` each hostile radar on the air in its line of sight as
+    // distance/clean detection range, nautical miles, nearest first.
+    if let Some(row) = scene
+        .world
+        .combat
+        .state
+        .targets
+        .iter()
+        .find(|t| t.id == w.plane.0)
+        && row.jammer_active != w.jamming
+    {
+        let yes = |b: bool| if b { "yes" } else { "no" };
+        let cues = scene
+            .world
+            .jammer_review
+            .iter()
+            .find(|(id, _)| *id == w.plane.0)
+            .map(|(_, cues)| *cues)
+            .unwrap_or_default();
+        let rings: Vec<String> = scene
+            .world
+            .jammer_rings(w.plane.0)
+            .iter()
+            .take(4)
+            .map(|(distance, ring)| format!("{distance:.2}/{ring:.2}"))
+            .collect();
+        println!(
+            "ai-strike: JAMMER t={t:.3} state={} locked={} guided={} threat={} rings={}",
+            if row.jammer_active { "on" } else { "off" },
+            yes(cues.locked),
+            yes(cues.guided_on),
+            yes(cues.inside_threat),
+            if rings.is_empty() {
+                "none".to_owned()
+            } else {
+                rings.join(",")
+            }
+        );
+        w.jamming = row.jammer_active;
     }
     // The lowest the striker flew and, for a helicopter, its break once a
     // second (slice ST-H): heading, the threat's bearing and the break's

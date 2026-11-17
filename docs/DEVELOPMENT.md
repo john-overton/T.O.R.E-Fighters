@@ -2196,6 +2196,11 @@ trace prints `rearm` and `refill` lines and the final stock of every followed
 unit. `--no-relocate` traces the template at its retail spot. A launcher in a SAM battery is traced with its battery's radar
 and launchers. It reads the same retail records, weapons and sensors too.
 The `surface-*` engagement battery scenarios run it.
+Update (SAM-2, 2026-11-16): `--gear-down`, `--bay-open` and `--jammer` fly
+with the gear down, the bay open (an aircraft with reviewed bays) or the
+jammer on, and an `echo on|off at N nm sig S` line (with `jamming burn B nm`
+while the jammer radiates) marks each time the radar that sees for the unit
+starts or stops detecting the jet, from the row every radar reads.
 
 `--surface-dump --grounding-sites` extends the flat type audit to actual
 theater and mission placements and every offered Quick Mission template

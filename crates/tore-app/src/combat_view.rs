@@ -494,7 +494,11 @@ pub fn readout(
         chaff: ro.countermeasures.chaff,
         flares: ro.countermeasures.flares,
         no_countermeasures: config.ecm.chaff[0] == 0 && config.ecm.flare[0] == 0,
-        no_jammer: config.ecm_hardpoint.is_none(),
+        // `JAM` lights only for a jammer that radiates: installed, reviewed,
+        // with the radar-deception mode, undamaged (SAM-2, 2026-11-16).
+        no_jammer: config.ecm_hardpoint.is_none()
+            || ro.damage.ecm_failed
+            || !config.sensors.jammer.as_ref().is_some_and(live::radiates),
         sight_title: config.aircraft.sensor_names().map(|names| names.sight),
         target: ro.targets.display.as_ref().map(|target| {
             let name = combat

@@ -10,6 +10,7 @@
 //!     [--condition NAME] [--chaff S] [--flares S] [--harm-at NM] [--kill-at S]
 //!     [--player-side red] [--invulnerable] [--quiet-shots] [--no-relocate] [--front]
 //!     [--drain] [--drain-reserve] [--kill-truck-at S] [--solo] [--area]
+//!     [--gear-down] [--bay-open] [--jammer]
 //! ```
 //!
 //! `--area` with no `STEM` flies a Quick Mission with no ground target whose
@@ -39,6 +40,13 @@
 //! subject's alone, and with `--near FT` the subject's own type within FT of it
 //! keeps firing beside it; `--skill` and `--rng` fix the experience and the
 //! surface's random stream.
+//!
+//! The radar's view of the aircraft (SAM-2, 2026-11-16): `--gear-down`
+//! flies with the gear down, `--bay-open` with the bay doors open (on an
+//! aircraft with reviewed bays) and `--jammer` with the jammer switched on,
+//! and an `echo on|off at N nm` line says whenever the radar that sees for
+//! the subject (its battery's, or its own) starts or stops detecting the
+//! aircraft, by the same row and receiver the surface tick reads.
 //!
 //! The import does not keep the ground target templates and the types only
 //! they name yet, so the trace adds what the pack lacks from the retail
@@ -105,6 +113,9 @@ struct Options {
     skill: Option<i32>,
     rng: Option<u64>,
     area: bool,
+    gear_down: bool,
+    bay_open: bool,
+    jammer: bool,
 }
 
 fn options() -> AppResult<Options> {
@@ -146,6 +157,9 @@ fn options() -> AppResult<Options> {
         skill: None,
         rng: None,
         area: false,
+        gear_down: false,
+        bay_open: false,
+        jammer: false,
     };
     let mut positional = Vec::new();
     let mut it = args.iter();
@@ -201,6 +215,9 @@ fn options() -> AppResult<Options> {
             "--skill" => o.skill = Some(next()?.parse()?),
             "--rng" => o.rng = Some(next()?.parse()?),
             "--area" => o.area = true,
+            "--gear-down" => o.gear_down = true,
+            "--bay-open" => o.bay_open = true,
+            "--jammer" => o.jammer = true,
             other if other.starts_with("--") => return Err(format!("unknown {other}").into()),
             other => positional.push(other.to_owned()),
         }
@@ -718,6 +735,27 @@ pub fn run() -> AppResult<()> {
     };
     let mut harm_pressed: Option<u64> = None;
     let mut radar_destroyed = false;
+    // The radar that sees for the subject, for the `echo` lines: its
+    // battery's, or the longest-reaching of its own radar-directed weapons.
+    let sees: Option<(UnitId, tore_sim::sensors::RadarProfile)> = {
+        let surface = &world.terrain.surface;
+        surface
+            .arsenal
+            .batteries
+            .iter()
+            .find(|b| b.radar == unit || b.launchers.contains(&unit))
+            .and_then(|b| b.weapon.radar.clone().map(|p| (b.radar, p)))
+            .or_else(|| {
+                surface.arsenal.arms(unit).and_then(|arms| {
+                    arms.weapons
+                        .iter()
+                        .filter_map(|w| w.radar.clone())
+                        .max_by(|a, b| a.search.maximum_ft.total_cmp(&b.search.maximum_ft))
+                        .map(|p| (unit, p))
+                })
+            })
+    };
+    let mut echo_seen = false;
     for tick in 0..ticks {
         let t = tick as f64 / 120.;
         // The scripted line: position, attitude and velocity every tick.
@@ -736,6 +774,17 @@ pub fn run() -> AppResult<()> {
             flight.vertical_speed = 0.;
             flight.roll_rate = 0.;
             flight.pitch_rate = 0.;
+            if o.gear_down {
+                flight.gear_down = true;
+                flight.gear = 1.;
+            }
+            if o.bay_open && flight.bay_available() {
+                flight.bay_open = true;
+                flight.bay = 1.;
+            }
+            if o.jammer {
+                flight.jammer = true;
+            }
         }
         let position = world.cockpits[0].flight.position;
         let threatened = world
@@ -863,6 +912,64 @@ pub fn run() -> AppResult<()> {
         {
             line(t, format_args!("destroyed {:#x}", radar.0));
             radar_destroyed = true;
+        }
+        // The radar's echo of the aircraft, from the row every radar reads
+        // (SAM-2): when it starts or stops.
+        if let Some((radar_unit, profile)) = &sees
+            && let Some(antenna) = world
+                .terrain
+                .surface
+                .arsenal
+                .arms(*radar_unit)
+                .map(|a| world.combat.surface.place(a).eye)
+            && let Some(own) = world.combat.state.ownship(PLAYER)
+        {
+            let row =
+                live::ownship_target(own, tore_world::combat::launcher(&world.cockpits[0].flight));
+            let seen = live::observable_of(&row);
+            let terrain = &world.terrain;
+            let ground = |x: f64, z: f64| f64::from(terrain.height(x as f32, z as f32));
+            let clear =
+                |a: Vector, b: Vector| tore_world::surface::fire::line_of_sight(a, b, &ground);
+            let obscured = |a: Vector, b: Vector| !clear(a, b);
+            let environment = tore_sim::sensors::Environment {
+                ground: &ground,
+                obscured: &obscured,
+            };
+            let receiver = tore_sim::sensors::surface::Receiver::new(
+                profile,
+                antenna,
+                std::slice::from_ref(&seen),
+                &environment,
+            );
+            let echo = clear(antenna, seen.position) && receiver.detects(&seen, 1., &ground);
+            if echo != echo_seen {
+                // The signature the antenna sees and, while the jammer is on,
+                // its burn-through distance against this radar.
+                let to_radar: Vector = std::array::from_fn(|i| antenna[i] - seen.position[i]);
+                let effective =
+                    seen.signature
+                        .effective_radar(&seen.basis, to_radar, seen.configuration);
+                let jamming = seen
+                    .jammer
+                    .as_ref()
+                    .filter(|j| seen.jammer_active && live::radiates(j));
+                let burn = jamming
+                    .and_then(|j| {
+                        tore_sim::sensors::detection::burn_through_nmi(j, profile, effective / 100.)
+                    })
+                    .map(|nm| format!(" jamming burn {nm:.2} nm"))
+                    .unwrap_or_default();
+                line(
+                    t,
+                    format_args!(
+                        "echo {} at {:.2} nm sig {effective:.3}{burn}",
+                        if echo { "on" } else { "off" },
+                        distance(antenna, seen.position) / FEET_PER_NM,
+                    ),
+                );
+                echo_seen = echo;
+            }
         }
         // The surface's own trace.
         for trace in &world.combat.surface.trace {

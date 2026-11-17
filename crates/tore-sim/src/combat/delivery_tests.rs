@@ -65,6 +65,7 @@ fn pass(altitude: f64, knots: f64, dive: f64) -> Launcher {
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     }
 }
 

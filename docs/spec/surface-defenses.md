@@ -1745,6 +1745,34 @@ marked.
   radar reads. Today no human or AI jammer is on a row (only the debug toggle
   sets it), so jamming matters to surface radars exactly as much as to the air
   ones; the surface radars follow when that is wired.
+  Update (SAM-2, 2026-11-16): wired; see the next section.
+
+### Update SAM-2 (2026-11-16): live jammers and the open bay
+
+John asked on 2026-11-16 for "a pass at jammers, open doors, gear, and flaps". What changes for the
+surface units; the model and its numbers are in the
+[radar guide](../radar.md#update-sam-2-2026-11-16-live-jammers-and-aircraft-configuration-on-the-radar-rows).
+Agent decisions, fitted, unless marked.
+
+- **The rows carry gear, flaps and bay.** A surface radar reads the same combat row as before; the row now
+  carries the aircraft's actual gear, flap and bay travel (a human seat's from its flight state, an AI
+  aircraft's from its own), so an SA-6 sees a B-2 with its bay open about 1.22 times as far (1.64 nmi
+  instead of 1.35 at 1,000 ft) and with its gear down 1.11 times (1.50 nmi). No surface code changed: the
+  echo already read the row's configuration.
+- **Jammers are live.** A human's J switch (retail's key) and the AI's jammer rule put the jammer on the
+  row, and the surface radars' existing received-interference and burn-through rules act on it: an SA-6
+  sees a loaded B-52 at 13.17 nmi clean and at 10.16 nmi jamming (burn-through 5.92 nmi). A site therefore
+  prepares, locks and fires later at a jamming aircraft, and its lock tone and painting follow.
+- **The AI's rule** (agent-authored): an AI aircraft with a working radio-frequency jammer jams while a
+  hostile radar locks it (a surface radar in Track or Fire on it counts), a radar missile guides on it, or
+  it is inside the clean detection ring of a hostile radar that is on and in its line of sight within
+  50 nmi; off otherwise, since jamming shows it to every warning receiver. Reviewed every quarter second.
+  An AI B-52 at the defended column switches on at the SA-6's ring (13.15 nmi against 13.17).
+- **Emission.** A site's radar still comes on for a hostile inside its nominal range; a jamming aircraft
+  shows on the RWR and the RCS page as an unknown-range emitter. HARM and home-on-jam are unchanged (no
+  seeker homes on a jammer).
+- **Versions.** No new surface state or draw. Engagement outcomes change, covered by SIMULATION_VERSION 12
+  and PROTOCOL_VERSION 84 (unreleased).
 
 ### Countermeasures
 

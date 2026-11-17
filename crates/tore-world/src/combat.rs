@@ -446,6 +446,7 @@ pub fn launcher(s: &flight::State) -> Launcher {
         alive: !s.crashed,
         body_present: !s.wreck_gone(),
         controls: s.sensors,
+        deployed: s.deployed(),
     }
 }
 /// The longest part of a gun round's rewind beyond the seat's interpolation

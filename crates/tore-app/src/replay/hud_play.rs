@@ -773,6 +773,7 @@ mod tests {
             alive: true,
             body_present: true,
             controls: Default::default(),
+            deployed: Default::default(),
         };
         assert!(pipper(&quiet, &[None, None, None], &launcher, 0, &|_, _| 0.).is_none());
     }

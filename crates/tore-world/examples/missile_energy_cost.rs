@@ -87,6 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             alive: true,
             body_present: true,
             controls: Default::default(),
+            deployed: Default::default(),
         };
         for (range, expected_hit) in [(25000., true), (35000., false), (45000., true)] {
             let observed = Observation {

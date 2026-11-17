@@ -35,6 +35,7 @@ fn question(w: &Weapon, alt: f64, aspect: usize, range: f64) -> Trial {
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     };
     let velocity = if strike {
         [0.; 3]

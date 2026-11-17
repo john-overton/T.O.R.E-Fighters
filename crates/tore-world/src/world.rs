@@ -90,6 +90,8 @@ mod records_checkpoint_tests;
 mod shell_checkpoint_tests;
 pub use commands::{MissionCommand, OrderOutcome, OrderReply, Settings};
 #[cfg(test)]
+mod jammer_tests;
+#[cfg(test)]
 mod phase2_seams_tests;
 pub mod replies;
 #[cfg(test)]
@@ -142,6 +144,11 @@ pub struct World {
     /// abandoned to the mission and the wrecks retired. Empty in single
     /// player, which never abandons a plane.
     pub revival: revive::Book,
+    /// Diagnostics only: each AI aircraft's cues at the last jammer review
+    /// (SAM-2, [`crate::jammers`]), rebuilt every review and never read back
+    /// by the simulation, so a checkpoint does not keep it. The decisions
+    /// themselves are on the combat rows.
+    pub jammer_review: Vec<(u32, tore_sim::sensors::self_protection::Cues)>,
 }
 
 /// A human-flown plane's state outside combat: its flight, where the tick
@@ -1236,6 +1243,10 @@ impl World {
                 }
             }
         }
+        // The AI's jammers, after its step has placed its aircraft and before
+        // the surface radars look at them (docs/radar.md, "Update SAM-2
+        // (2026-11-16)").
+        self.step_ai_jammers();
         // The surface units' tick, after the AI's and before the next combat
         // step: their shots join the projectiles and their fire-control
         // answers join the AI's (docs/spec/surface-defenses.md, "Surface AI").

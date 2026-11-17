@@ -1521,3 +1521,28 @@ F-111F quick-wing scenario at the factory is not added because it fails by desig
 The F-111F also never gets down to the laydown height the rule asks for (534 ft over the factory, flown at 826 ft):
 some floor on the AI's height holds it. Not traced.
 
+
+## Update SAM-2 (2026-11-16): self-protection jammers
+
+John asked on 2026-11-16 for "a pass at jammers" (with AI work named in the same request). Every AI
+aircraft, striker or fighter, now runs its jammer. The rule is agent-authored gameplay tuning, not a retail
+value; the model and its numbers are in the
+[radar guide](../radar.md#update-sam-2-2026-11-16-live-jammers-and-aircraft-configuration-on-the-radar-rows).
+
+- **When.** An aircraft whose jammer works (installed, reviewed, with the radar-deception mode, undamaged,
+  engine running, airborne) jams while a hostile radar weapon locks it, a radar-guided missile guides on it,
+  or it is inside the clean detection ring of a hostile radar that is emitting, in its line of sight and
+  within its warning receiver's 50 nmi. Otherwise off, because a jammer is a bearing strobe on every
+  receiver within 50 nmi. Reviewed every quarter second on the host, after the AI's step and before the
+  surface's.
+- **What it means for a strike.** A B-52 running at defended targets jams from the moment it crosses a
+  SAM's ring for its own signature (an SA-6's 13.2 nmi for the loaded B-52), and the sites see it only where
+  its return beats the noise. A B-2 jams only inside its own small ring (2.5 nmi against an SA-2). The
+  Tu-95's and Tu-26's records have no radar-deception mode and never jam, nor does the F-117, which carries
+  no jammer.
+- **Unchanged.** Pass choice, threat level, routing (SAM-3 sizes the rings for planning) and the defence
+  phases; the AI's hit-time ECM deception roll; escort and stand-off jamming, home-on-jam and false targets
+  stay out of scope.
+- **Driver line.** `--a2g-run --pilot ai` prints `ai-strike: JAMMER t=.. state=on|off locked= guided=
+  threat= rings=distance/ring,...` (nautical miles, nearest first) whenever the striker's jammer switches;
+  `ai-strike-b52-jammer` checks the switch happens inside a ring and never off inside one.

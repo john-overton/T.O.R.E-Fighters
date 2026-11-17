@@ -207,6 +207,7 @@ pub(super) fn answer(
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     };
     let powered = w.movement.fuel_t > w.movement.ignite_t;
     if rules == missiles::Rules::Energy && powered {

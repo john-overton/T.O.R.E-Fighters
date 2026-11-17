@@ -223,7 +223,7 @@ impl Instruments {
         } else {
             k.tag(0);
         }
-        k.flag(s.jammer && s.engine);
+        k.flag(s.jammer && s.engine && !self.combat.as_ref().is_some_and(|c| c.no_jammer));
     }
 
     fn radar_key(&self, k: &mut Key) {

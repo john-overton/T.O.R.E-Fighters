@@ -239,6 +239,7 @@ mod tests {
             bay_ready: true,
             jammer: false,
             controls: crate::sensors::Controls::default(),
+            deployed: Default::default(),
         };
         for velocity in [[0., 0., -200.], [0., 0., 200.], [250., 0., 0.]] {
             let target = Target {

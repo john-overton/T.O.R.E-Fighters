@@ -266,6 +266,7 @@ mod tests {
             alive: true,
             body_present: true,
             controls: sensors::Controls::default(),
+            deployed: Default::default(),
         }
     }
     fn level() -> Launcher {

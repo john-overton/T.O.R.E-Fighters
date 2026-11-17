@@ -1065,6 +1065,73 @@ def moving_sam_hit_problems(output: str) -> list[str]:
             if int(summary(run).get("hits", "0")) < 1]
 
 
+# SAM-2 (2026-11-16): the radar's echo of the aircraft from the trace's `echo on|off at N nm sig S` lines
+# (docs/radar.md, "Update SAM-2 (2026-11-16)"). An SA-6 radar sees 80,000 ft against a signature-100
+# aircraft; the range law is nominal x sqrt(signature / 100), never above nominal.
+ECHO = re.compile(r"^surface-trace: t=(\S+) echo (on|off) at (\S+) nm sig (\S+)(?: jamming burn (\S+) nm)?$", re.M)
+SA6_NOMINAL_NM = 80000.0 / 6076.0
+
+
+def first_echoes(output: str) -> list[tuple[float, float, float | None]]:
+    """The first `echo on` of each run in `output`, in order: (distance nm, signature, burn-through nm)."""
+    found: list[tuple[float, float, float | None]] = []
+    for run in output.split("surface-trace: subject ")[1:]:
+        m = next((m for m in ECHO.finditer(run) if m.group(2) == "on"), None)
+        if m is not None:
+            found.append((float(m.group(3)), float(m.group(4)), float(m.group(5)) if m.group(5) else None))
+    return found
+
+
+def law_nm(nominal: float, signature: float, burn: float | None, distance: float) -> float:
+    """The detection rule at `distance`: nominal x sqrt(signature / 100) x J, capped at nominal, where J falls
+    linearly from 1 at the burn-through distance to 0.4 at twice it."""
+    jam = 1.0 if burn is None else 1.0 - 0.6 * min(max(distance / burn - 1.0, 0.0), 1.0)
+    return min(nominal, nominal * math.sqrt(signature / 100.0) * jam)
+
+
+def sam2_bay_problems(output: str) -> list[str]:
+    """`surface-sam2-b2-bay`: the SA-6 sees a B-2 (signature 1) with its bay open farther out than with it shut,
+    by sqrt(1.5) at the same aspect, and with its gear down by sqrt(1.25); each distance follows the law."""
+    echoes = first_echoes(output)
+    if len(echoes) != 3:
+        return [f"{len(echoes)} runs with an echo, want 3 (shut, bay open, gear down)"]
+    problems: list[str] = []
+    for label, (distance, signature, burn) in zip(("shut", "bay open", "gear down"), echoes):
+        want = law_nm(SA6_NOMINAL_NM, signature, burn, distance)
+        if abs(distance - want) > 0.02 * want:
+            problems.append(f"{label}: seen at {distance:.2f} nm with signature {signature}, the law says {want:.2f}")
+    (shut, shut_sig, _), (bay, bay_sig, _), (gear, gear_sig, _) = echoes
+    if not bay > gear > shut:
+        problems.append(f"want bay open {bay} > gear down {gear} > shut {shut} nm")
+    # The aspect differs a little between the two distances (the aircraft is higher above the antenna's
+    # horizon when nearer); the signature ratio with that taken out is the configuration term.
+    for label, far, far_sig, factor in (("bay open", bay, bay_sig, 1.5), ("gear down", gear, gear_sig, 1.25)):
+        ratio = far / shut
+        if not math.sqrt(factor) * 0.95 <= ratio <= math.sqrt(factor) * 1.01:
+            problems.append(f"{label}: {ratio:.3f} times as far, want about sqrt({factor}) = {math.sqrt(factor):.3f}")
+    return problems
+
+
+def sam2_jammer_problems(output: str) -> list[str]:
+    """`surface-sam2-b52-jammer`: the SA-6 sees a B-52 clean at its nominal range; with the B-52's jammer on it
+    sees it only where the return beats the noise (the burn-through rule), well inside that range."""
+    echoes = first_echoes(output)
+    if len(echoes) != 2:
+        return [f"{len(echoes)} runs with an echo, want 2 (clean, jamming)"]
+    (clean, _, clean_burn), (jammed, signature, burn) = echoes
+    problems: list[str] = []
+    if clean_burn is not None or abs(clean - SA6_NOMINAL_NM) > 0.05:
+        problems.append(f"clean: seen at {clean:.2f} nm, want the nominal {SA6_NOMINAL_NM:.2f} with no jamming")
+    if burn is None:
+        return problems + ["jamming: the echo line names no burn-through"]
+    if not burn <= jammed < 0.9 * clean:
+        problems.append(f"jamming: seen at {jammed:.2f} nm, want between the burn-through {burn:.2f} and 90% of {clean:.2f}")
+    want = law_nm(SA6_NOMINAL_NM, signature, burn, jammed)
+    if abs(jammed - want) > 0.02 * want:
+        problems.append(f"jamming: seen at {jammed:.2f} nm, the law says {want:.2f}")
+    return problems
+
+
 def scenarios() -> list[Scenario]:
     moving_sams = []
     for weapon, theater, index in [("SA2A", "TVIET", "6"), ("SA3", "SPA", "0"), ("SA6", "CUB", "0")]:
@@ -1404,5 +1471,31 @@ def scenarios() -> list[Scenario]:
             expect=[r"^surface-start: 16 theaters$"],
             check=start_placement_problems,
             notes="Reads the templates from the retail media until the import keeps them.",
+        ),
+        # SAM-2 (2026-11-16): gear, flaps and bay on the row every radar reads, and live jammers.
+        Scenario(
+            name="surface-sam2-b2-bay", lane="ai", timeout=300,
+            args=trace("IRA", "--over", "SA6", "--aircraft", "b2", "--altitude", "1000", "--from", "5",
+                       "--seconds", "40", "--invulnerable", "--quiet-shots"),
+            then=[
+                Step(trace("IRA", "--over", "SA6", "--aircraft", "b2", "--altitude", "1000", "--from", "5",
+                           "--seconds", "40", "--invulnerable", "--quiet-shots", "--bay-open"), timeout=300),
+                Step(trace("IRA", "--over", "SA6", "--aircraft", "b2", "--altitude", "1000", "--from", "5",
+                           "--seconds", "40", "--invulnerable", "--quiet-shots", "--gear-down"), timeout=300),
+            ],
+            check=sam2_bay_problems, notes=TRACE_NOTES + " A B-2 flies at an SA-6 three times: bay shut, bay open, "
+                                                         "gear down. Each first echo follows the range law, and the "
+                                                         "open bay and the lowered gear are seen sqrt(1.5) and sqrt(1.25) "
+                                                         "times as far.",
+        ),
+        Scenario(
+            name="surface-sam2-b52-jammer", lane="ai", timeout=300,
+            args=trace("IRA", "--over", "SA6", "--aircraft", "b52", "--altitude", "10000", "--from", "20",
+                       "--seconds", "100", "--invulnerable", "--quiet-shots"),
+            then=[Step(trace("IRA", "--over", "SA6", "--aircraft", "b52", "--altitude", "10000", "--from", "20",
+                             "--seconds", "100", "--invulnerable", "--quiet-shots", "--jammer"), timeout=300)],
+            check=sam2_jammer_problems, notes=TRACE_NOTES + " A B-52 flies at an SA-6 twice: clean it is seen at the "
+                                                            "radar's nominal 13.2 nm; with its jammer on only where its "
+                                                            "return beats the noise (burn-through), about 10 nm loaded.",
         ),
     ]

@@ -402,13 +402,18 @@ impl<'a> HumanAircraft<'a> {
     /// The aircraft as its combat ownship `own` holds it: hit points,
     /// signature, jammer and live external stores.
     pub fn new(slot: HumanSlot, flight: &'a flight::State, own: &live::Ownship) -> Self {
-        Self::from_parts(
-            slot,
-            flight,
-            own.hp,
-            own.configuration(),
-            own.external_stores(),
-        )
+        Self {
+            // A failed ECM jams nothing, as on the seat's own combat row
+            // ([`live::Ownship::working_jammer`]).
+            jammer: own.working_jammer().cloned(),
+            ..Self::from_parts(
+                slot,
+                flight,
+                own.hp,
+                own.configuration(),
+                own.external_stores(),
+            )
+        }
     }
 
     pub(crate) fn from_parts(
@@ -2043,6 +2048,23 @@ impl AiWings {
             .collect()
     }
 
+    /// Every aircraft an AI aircraft holds a radar lock on: its lock
+    /// ([`tore_sim::ai::link::lock_of`]) with a radar-guided store chosen,
+    /// whichever side either is on. The AI's jammer rule reads it
+    /// ([`crate::jammers`]).
+    pub fn radar_locks(&self) -> std::collections::BTreeSet<u32> {
+        self.mission
+            .actors()
+            .iter()
+            .filter_map(|actor| {
+                let target = tore_sim::ai::link::lock_of(actor)?;
+                let chosen = actor.controller().trace().weapons.as_ref()?.chosen?;
+                let weapon = self.weapons.get(&(actor.id(), chosen.0))?;
+                (weapon.seeker.signature == 3).then_some(target)
+            })
+            .collect()
+    }
+
     /// The AI aircraft that engage `plane` ([`tore_sim::ai::link::engagement_of`]:
     /// alive, with `plane` as their target) and carry a guided air-to-air
     /// store that is ready (not inhibited, not spent). The situation music
@@ -2987,7 +3009,10 @@ impl AiWings {
                     position: player.position,
                     velocity: player.velocity,
                     basis: Basis::new(player.yaw, player.pitch, player.bank),
-                    configuration: sensors::Configuration::carrying(human.stores),
+                    // Its gear, flaps and bay as they stand, and its stores:
+                    // what its own combat row carries (docs/radar.md,
+                    // "Update SAM-2 (2026-11-16)").
+                    configuration: player.deployed().carrying(human.stores),
                     signature: human.signature,
                     jammer: human.jammer.clone(),
                     jammer_active: player.jammer && player.engine,
@@ -3288,7 +3313,10 @@ impl AiWings {
             target.radar_emitting = f.radar;
             target.on_ground = f.research.as_ref().is_some_and(|r| r.on_ground);
             target.wreck_power = f.wreck_power(target.wreck_power.engine_count.max(1));
-            target.configuration = sensors::Configuration::carrying(self.external_stores(slot.id));
+            // Its gear, flaps and bay as its flight state shows them, and its
+            // external stores: what every radar reads (docs/radar.md,
+            // "Update SAM-2 (2026-11-16)").
+            target.configuration = f.deployed().carrying(self.external_stores(slot.id));
         }
     }
 
@@ -4760,6 +4788,40 @@ mod tests {
         let seen = |o: &WorldObject| o.observable.as_ref().unwrap().configuration;
         assert_eq!(seen(&clean), sensors::Configuration::CLEAN);
         assert_eq!(seen(&loaded), sensors::Configuration::carrying(stores));
+    }
+
+    #[test]
+    fn an_ai_row_and_a_human_seat_carry_their_gear_flaps_and_bay_to_every_radar() {
+        // SAM-2 (2026-11-16): the deployed fractions, not the switches.
+        let (mut wings, mut targets) = build(None);
+        let id = wings.slots()[0].id;
+        let flight = wings.mission.actor_mut(id).unwrap().flight_mut();
+        flight.gear = 1.;
+        flight.flaps = 0.5;
+        flight.bay = 0.25;
+        wings.mirror_pose_out(&mut targets);
+        let row = targets.iter().find(|t| t.id == id).unwrap().configuration;
+        assert_eq!((row.gear, row.flaps, row.bay), (1., 0.5, 0.25));
+        assert_eq!(row.stores, wings.external_stores(id));
+        // The AI's own radars read the same row.
+        let objects = wings.snapshot(Vec::new(), &targets);
+        let seen = objects
+            .iter()
+            .find(|o| o.id == id)
+            .and_then(|o| o.observable.as_ref())
+            .unwrap()
+            .configuration;
+        assert_eq!(seen, row);
+        // A human seat as the AI sees it: its flight's deployment.
+        let mut player = flight::State::new(&aircraft(), [0., 20000., 0.]).unwrap();
+        player.gear = 1.;
+        player.flaps = 0.75;
+        let seen = AiWings::human_object(&human(&player))
+            .observable
+            .unwrap()
+            .configuration;
+        assert_eq!(seen, player.deployed().carrying(sensors::Stores::NONE));
+        assert_eq!((seen.gear, seen.flaps, seen.bay), (1., 0.75, 0.));
     }
 
     #[test]

@@ -2170,6 +2170,7 @@ pub(crate) fn gate_question(
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     };
     // The existing skill fraction is applied by demanding reach to the
     // correspondingly farther observed bearing, at the same target altitude.
@@ -2335,6 +2336,7 @@ pub fn gun_aim_point(
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     };
     let solution = gunsight::solve_observed(&weapon.record, &launcher, [0.; 3], Some(observed))
         .ok()

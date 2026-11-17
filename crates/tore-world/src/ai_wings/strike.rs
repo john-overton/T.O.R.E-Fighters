@@ -575,6 +575,7 @@ pub(super) fn flight_times(
             alive: true,
             body_present: true,
             controls: Default::default(),
+            deployed: Default::default(),
         };
         let target = [0., FLIGHT_TARGET_FT, range];
         let observed = seeker::Observation {

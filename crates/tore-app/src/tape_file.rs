@@ -25,7 +25,9 @@ use tore_sim::{
 /// rocket pods hold their rockets (docs/formats/weapons.md, "Bomb motion"):
 /// its records are version 7's, and an older tape that dropped bombs or fired
 /// pods replays with the new motion, so its outcome can differ.
-const VERSION: u32 = 8;
+/// Version 9 (SAM-2, 2026-11-16) adds the gear, flaps and bay travel the seat's
+/// row carries to every radar; older tapes replay with all three retracted.
+const VERSION: u32 = 9;
 
 pub struct Recorder {
     out: std::io::BufWriter<std::fs::File>,
@@ -113,7 +115,7 @@ impl Recorder {
             }
             writeln!(
                 self.out,
-                " {} {} {} {} {} {} {} {} {} {} {} {}",
+                " {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
                 u8::from(l.radar),
                 u8::from(l.alive),
                 u8::from(l.jammer),
@@ -125,7 +127,10 @@ impl Recorder {
                 l.velocity[2],
                 u8::from(l.bay_ready),
                 u8::from(l.radar_power),
-                u8::from(l.body_present)
+                u8::from(l.body_present),
+                l.deployed.gear,
+                l.deployed.flaps,
+                l.deployed.bay
             )
         })();
         if let Err(e) = result {
@@ -157,8 +162,10 @@ fn fields_for(version: u32) -> usize {
         24
     } else if version < 7 {
         25
-    } else {
+    } else if version < 9 {
         26
+    } else {
+        29
     }
 }
 fn parse(line: &str, version: u32) -> AppResult<(&str, Launcher)> {
@@ -239,6 +246,22 @@ fn parse(line: &str, version: u32) -> AppResult<(&str, Launcher)> {
                 boolean(fields[15])?
             },
             controls,
+            deployed: if version >= 9 {
+                let mut fraction = [0.; 3];
+                for (v, field) in fraction.iter_mut().zip(&fields[26..29]) {
+                    *v = field.parse::<f64>()?;
+                    if !(0. ..=1.).contains(v) {
+                        return Err("combat tape deployment outside 0..1".into());
+                    }
+                }
+                tore_sim::sensors::Deployed {
+                    gear: fraction[0],
+                    flaps: fraction[1],
+                    bay: fraction[2],
+                }
+            } else {
+                tore_sim::sensors::Deployed::RETRACTED
+            },
         },
     ))
 }
@@ -584,6 +607,7 @@ mod tests {
             alive: true,
             body_present: true,
             controls: Controls::default(),
+            deployed: Default::default(),
         }
     }
     #[test]

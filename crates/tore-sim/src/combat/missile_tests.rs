@@ -374,6 +374,7 @@ fn boresight_live_release_without_sensor_equipment_and_next_round_reset() {
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     };
     s.own_mut().config.sensors.radar = None;
     s.own_mut().config.sensors.infrared = None;
@@ -506,6 +507,7 @@ fn bay_safe_empty_and_failed_gates_survive_uncued_mode() {
         body_present: true,
         bay_ready: false,
         controls: Default::default(),
+        deployed: Default::default(),
     };
     // A closed bay is not an inhibit: the trigger opens it.
     assert_eq!(s.own_view().readiness(l), Readiness::Ready);
@@ -616,6 +618,7 @@ fn mounted_lock_is_not_boresight_release_permission() {
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     };
     assert_eq!(s.own_view().readiness(l), Readiness::Ready);
     assert!(!s.own_view().can_lock(l));
@@ -643,6 +646,7 @@ fn render_cadence_and_pause_do_not_change_missile_state() {
             alive: true,
             body_present: true,
             controls: Default::default(),
+            deployed: Default::default(),
         };
         s.range_target(0, l);
         let mut remainder = 0;
@@ -748,6 +752,7 @@ fn check_update_freezes(source: &str, flags: u32) {
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     };
     s.range_target(0, l);
     s.targets[0].position = [0., 1000., 40000.];
@@ -862,6 +867,7 @@ fn a_radar_missile_goes_quiet_inside_minimum_range() {
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     };
     let tone_at = |distance: f64| {
         let mut s = fixture(true);
@@ -900,6 +906,7 @@ fn automatic_bore_release_and_radar_search_start_without_designation() {
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     };
     let mut s = fixture(true);
     s.own_mut().config.stations[0].weapon = weapon("AIM120.JT");
@@ -1173,6 +1180,7 @@ fn range_launcher() -> Launcher {
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     }
 }
 

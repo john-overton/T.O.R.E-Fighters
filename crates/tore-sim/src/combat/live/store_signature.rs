@@ -181,6 +181,7 @@ mod tests {
             alive: true,
             body_present: true,
             controls: sensors::Controls::default(),
+            deployed: Default::default(),
         }
     }
 
@@ -316,5 +317,140 @@ mod tests {
                 .signature
                 .effective_radar(&target.basis, [0., 0., -1.], target.configuration);
         assert!((seen - nose).abs() < 1e-9);
+    }
+
+    /// The F-22's `F22.ECM`: Late, strength 0.50, radio-frequency.
+    fn f22_ecm() -> sensors::JammerProfile {
+        sensors::JammerProfile {
+            record: "F22.ECM".into(),
+            generation: sensors::Generation::LateColdWar,
+            strength: 0.50,
+            band: 0,
+            radio_frequency: true,
+        }
+    }
+
+    #[test]
+    fn a_seats_row_carries_its_gear_flaps_and_bay_to_every_radar() {
+        // SAM-2 (2026-11-16): the deployment the RCS page draws reaches the
+        // row every other radar observes, through the launcher.
+        let own = Ownship::new(0, NO_SIDE, raptor(), true).unwrap();
+        let clean = nose_on_nmi(&own);
+        let seen = |deployed: sensors::Deployed| {
+            let row = ownship_target(
+                &own,
+                Launcher {
+                    deployed,
+                    ..launcher()
+                },
+            );
+            assert_eq!(row.configuration, deployed.carrying(own.external_stores()));
+            let seen = observable_of(&row);
+            let effective =
+                seen.signature
+                    .effective_radar(&seen.basis, [0., 0., 1.], seen.configuration);
+            effective_range_ft(90. * NMI, effective / 100., 1., 1., 1.) / NMI
+        };
+        let retracted = sensors::Deployed::RETRACTED;
+        assert_eq!(seen(retracted), clean);
+        // An air-to-air radar sees the lowered gear 1.118 times as far, the
+        // open bay 1.225 times (the square roots of 1.25 and 1.5).
+        let gear = seen(sensors::Deployed {
+            gear: 1.,
+            ..retracted
+        });
+        assert!((gear / clean - 1.25f64.sqrt()).abs() < 1e-12);
+        let bay = seen(sensors::Deployed {
+            bay: 1.,
+            ..retracted
+        });
+        assert!((bay / clean - 1.5f64.sqrt()).abs() < 1e-12);
+        let all = seen(sensors::Deployed {
+            gear: 1.,
+            flaps: 1.,
+            bay: 1.,
+        });
+        assert!((all / clean - (1.25f64 * 1.15 * 1.5).sqrt()).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_seats_jammer_reaches_its_row_only_while_it_works_and_is_on() {
+        use crate::sensors::{Environment, Observer, track::strobes};
+        let mut config = raptor();
+        config.sensors.jammer = Some(f22_ecm());
+        let mut own = Ownship::new(0, NO_SIDE, config, true).unwrap();
+        let on = Launcher {
+            jammer: true,
+            ..launcher()
+        };
+        // A fighter's radar 30 nmi south, looking north at it.
+        let radar = crate::sensors::RadarProfile {
+            record: "F18R.SEE".into(),
+            search: crate::sensors::Volume {
+                azimuth_rad: 1.,
+                elevation_rad: 1.,
+                minimum_ft: 0.,
+                maximum_ft: 90. * NMI,
+                minimum_relative_ft: f64::NEG_INFINITY,
+                maximum_relative_ft: f64::INFINITY,
+            },
+            track: crate::sensors::Volume {
+                azimuth_rad: 1.,
+                elevation_rad: 1.,
+                minimum_ft: 0.,
+                maximum_ft: 50. * NMI,
+                minimum_relative_ft: f64::NEG_INFINITY,
+                maximum_relative_ft: f64::INFINITY,
+            },
+            look_down: 0.,
+            preset: crate::sensors::Preset::Advanced,
+            notch: crate::sensors::Preset::Advanced.notch(),
+            resistance: crate::sensors::Preset::Advanced.resistance(),
+            band: 0,
+            source_flags: [0; 2],
+            source_doppler: [0; 3],
+        };
+        let observer = Observer {
+            position: [0., 20_000., -30. * NMI],
+            basis: crate::attitude::Basis::new(0., 0., 0.),
+            radar_powered: true,
+            radar_failed: false,
+            infrared_failed: false,
+            visual_failed: false,
+        };
+        let environment = Environment {
+            ground: &|_, _| 0.,
+            obscured: &|_, _| false,
+        };
+        let strobe_count = |own: &Ownship, launcher: Launcher| {
+            let row = ownship_target(own, launcher);
+            strobes(&observer, &[observable_of(&row)], &radar, &environment).len()
+        };
+        // Switched on: the row jams and the fighter's scope gets a strobe.
+        let row = ownship_target(&own, on);
+        assert!(row.jammer_active && row.jammer == Some(f22_ecm()));
+        assert!(own.jamming(on.jammer));
+        assert_eq!(strobe_count(&own, on), 1);
+        // Switched off: no strobe.
+        assert!(!ownship_target(&own, launcher()).jammer_active);
+        assert_eq!(strobe_count(&own, launcher()), 0);
+        // A failed ECM jams nothing whatever the switch.
+        own.ecm_failed = true;
+        assert_eq!(ownship_target(&own, on).jammer, None);
+        assert!(!own.jamming(true));
+        assert_eq!(strobe_count(&own, on), 0);
+        // A record with no radar-deception mode never radiates (the A-4E's
+        // `F4.ECM`): the switch still moves, for the record's own missile
+        // deception, but no radar hears it.
+        own.ecm_failed = false;
+        own.config.sensors.jammer = Some(sensors::JammerProfile {
+            record: "F4.ECM".into(),
+            generation: sensors::Generation::Early,
+            strength: 0.,
+            band: 0,
+            radio_frequency: false,
+        });
+        assert!(!own.jamming(true));
+        assert_eq!(strobe_count(&own, on), 0);
     }
 }

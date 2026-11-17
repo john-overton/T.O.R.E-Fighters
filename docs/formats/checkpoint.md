@@ -589,7 +589,10 @@ bump. Old saved replay event streams and AA10.JT resource references remain
 readable; old checkpoints are not promised cross-build compatibility.
 
 Combat input tapes keep version 8 and their original imported-media fingerprint
-when the three virtual R-27 entries are byte-for-byte AA10 donor aliases. A
+when the three virtual R-27 entries are byte-for-byte AA10 donor aliases.
+(Update SAM-2, 2026-11-16: combat input tapes are version 9, which adds the
+gear, flap and bay travel to each record; checkpoints are unchanged, since a
+target row already codes its configuration and `jammer_active`.) A
 variant supplied with different bytes is still hashed. This keeps old tapes
 readable without weakening the guard against actual changed imports. Mission
 recordings still retain their recorded event stems and frame data.

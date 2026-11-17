@@ -2429,6 +2429,23 @@ def scenarios() -> list[Scenario]:
                      notes="All Tu-95: the player's wing and the enemy wing fly the TU95.PT identity (four turboprops, "
                            "tail turret, six AS-16 in the bay and ten on the beams) in a 2 v 2. The AS-16 are refused "
                            "against aircraft; the tail guns do the shooting."))
+    # SAM-2 (2026-11-16): live jammers. Enemy B-52s 20 nm from the player's F/A-18D are inside its radar's
+    # ring, so they jam and its scope shows their strobes; at 75 nm they are beyond the warning receiver and
+    # stay quiet; the Tu-95's TU95.ECM has no radar-deception mode, so a Tu-95 never jams.
+    out.append(probe("b52-jammer-strobe", fight(1, 2, "--probe-enemy-aircraft", "b52", "--separation", "20"),
+                     ticks=3600, expect=[r"^AI probe jammer: actor=\d+ first_on_tick=\d+ ticks_on=\d+$",
+                                         r"^AI probe strobes: first_tick=\d+ most=[1-9]"],
+                     notes="Two enemy B-52s 20 nm out: each jams within the first review, and the player's scope "
+                           "carries their bearing strobes."))
+    for name, enemy, nm, why in (
+        ("b52-jammer-far", "b52", "75",
+         "The same B-52s 75 nm out, beyond the 50 nm warning receiver: no jamming, no strobe."),
+        ("tu95-jammer-silent", "tu95", "20",
+         "Tu-95s 20 nm out: TU95.ECM has no radar-deception mode, so they never jam."),
+    ):
+        quiet = probe(name, fight(1, 2, "--probe-enemy-aircraft", enemy, "--separation", nm), ticks=3600, notes=why)
+        quiet.forbid = [r"^AI probe jammer:", r"^AI probe strobes:"]
+        out.append(quiet)
     out.append(probe("tu95-vs-su27-2v2", fight(2, 2, "--aircraft", "tu95",
                                                "--probe-friendly-aircraft", "tu95",
                                                "--probe-enemy-aircraft", "su27",

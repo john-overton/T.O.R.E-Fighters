@@ -25,6 +25,7 @@ fn launcher() -> Launcher {
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     }
 }
 /// The ownship sits at `launcher()`, out of the way unless a test puts a

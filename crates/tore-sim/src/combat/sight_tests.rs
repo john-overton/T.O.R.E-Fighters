@@ -119,6 +119,7 @@ fn launcher(height: f64) -> Launcher {
         alive: true,
         body_present: true,
         controls: crate::sensors::Controls::default(),
+        deployed: Default::default(),
     }
 }
 

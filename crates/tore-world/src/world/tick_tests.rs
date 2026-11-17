@@ -289,6 +289,7 @@ pub(super) fn mission() -> World {
         datalink: Default::default(),
         score: None,
         revival: Default::default(),
+        jammer_review: Vec::new(),
         radio: Default::default(),
         phrases,
         // The step never reads the setup.
