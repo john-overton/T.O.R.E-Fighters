@@ -1511,10 +1511,13 @@ def scenarios() -> list[Scenario]:
     # 9c2. Assignments reach the AI (stage G3b): the first wingman has no
     # sensors of its own, so the player's lock puts the bandit in the picture
     # and the wingman takes the order on a flightmate's track, flies after it
-    # and never fires on what only the link holds.
-    out.append(probe("datalink-order-link", ["--probe-wing-size", "2", "--separation", "50", "--probe-blind-wing",
+    # and never fires on what only the link holds. Update RADAR-MERGE (2026-11-17): 20 nm, was 50. Since
+    # SAM-2 the enemy F/A-18D jams inside the player's radar ring, and the player's radar burns through
+    # its jammer only from about 36 nm nose-on, so a lock from 50 nm no longer takes; 1,400 ticks
+    # (was 2,400), so the run ends before the other pairs, now 20 nm apart, lock and fire (tick 1,441).
+    out.append(probe("datalink-order-link", ["--probe-wing-size", "2", "--separation", "20", "--probe-blind-wing",
                                              "--probe-player-lock", "100:4",
-                                             "--probe-wing-order", "400:engage-my-target@1"], ticks=2400,
+                                             "--probe-wing-order", "400:engage-my-target@1"], ticks=1400,
                      expect=[r"data link: assign plane=1 target=4 by=0 order=EngageMyTarget",
                              r'order=EngageMyTarget reply="Engage my target: 1 applied, 0 rejected'],
                      check=datalink_order_link_check(wingman=1, target=4, lead=0)))
