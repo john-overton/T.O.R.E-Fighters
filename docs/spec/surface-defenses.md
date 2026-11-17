@@ -1766,6 +1766,8 @@ this is what changes on the surface side. All agent decisions, fitted.
   and every ring keeps its whole reach, even where the record's band is shorter than the reach.
 - **Not modelled:** the terrain line of sight, the record's altitude band and the look-down clutter (they only shrink a real
   detection, so the ring errs large) and jamming (SAM-2's; `PlannedEcho::jamming_factor` is the one place it will go).
+  Update (RADAR-MERGE, 2026-11-17): jamming is wired; a jamming aircraft's ring is the range the site burns through its
+  jammer ([radar guide](../radar.md#update-radar-merge-2026-11-17-jammed-threat-rings)).
 - **The retail night and stealth rule** (`resolve::night_stealth`, rule 1 of the creator placement notes above) is a mission
   resolution rule: it reads the pilots' wings and sets the gun sites' skill. Nothing here reads or changes it; its tests and
   the `surface-*` lane pass as before.

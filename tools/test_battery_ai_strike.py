@@ -1879,8 +1879,14 @@ class StealthRingTests(unittest.TestCase):
 
     @staticmethod
     def run_text(aircraft, *, release=True, kill=True, lost=False, plan=None, near=None, doors=None,
-                 site="SA-6"):
+                 site="SA-6", ring=None, ecm=False):
         lines = [f"ai-strike: setup aircraft={aircraft} load=AGM65G.JT station=0 count=1 rounds=1"]
+        if ecm:
+            lines.append("ai-strike: ECM t=0.000 failed=yes")
+        if ring is not None:
+            clean, planned, jammer = ring
+            lines.append(f"ai-strike: SITERING t=30.250 id=0x5000000f name={site} clean_ft={clean} "
+                         f"ring_ft={planned} jammer={jammer}")
         if plan is not None:
             lines.append(f"ai-strike: PLAN t=30.250 range_ft={plan} seconds=16.0 advance_ft=4000")
         for sam in doors or ():
@@ -1899,8 +1905,8 @@ class StealthRingTests(unittest.TestCase):
 
     def sa6_output(self, b2_near=28649, f117_near=1618, controls_release=False, plan_for_b52=False):
         return (
-            self.run_text("B2", plan=28461, near=b2_near, doors=[31000])
-            + self.run_text("F117", near=f117_near)
+            self.run_text("B2", plan=28461, near=b2_near, doors=[31000], ring=(18000, 10537, "yes"))
+            + self.run_text("F117", near=f117_near, ring=(18000, 18000, "no"))
             + self.run_text("B52", release=controls_release, kill=False, lost=True, near=58895,
                             plan=30000 if plan_for_b52 else None)
             + self.run_text("F15E", release=False, kill=False, lost=True, near=24375)
@@ -1910,9 +1916,19 @@ class StealthRingTests(unittest.TestCase):
         self.assertEqual(s.stealth_sa6_problems(self.sa6_output()), [])
 
     def test_a_b2_inside_its_own_ring_or_with_its_doors_open_inside_the_open_bay_ring_fails(self):
-        self.assertTrue(any("ring it plans with" in p for p in s.stealth_sa6_problems(self.sa6_output(b2_near=15000))))
-        out = self.sa6_output().replace("sam_ft=31000", "sam_ft=20000")
+        # Update RADAR-MERGE (2026-11-17): the B-2 plans with its jammed rings, 10,537 and 12,456 ft.
+        self.assertTrue(any("ring it plans with" in p for p in s.stealth_sa6_problems(self.sa6_output(b2_near=9000))))
+        out = self.sa6_output().replace("sam_ft=31000", "sam_ft=12000")
         self.assertTrue(any("opened its doors" in p for p in s.stealth_sa6_problems(out)))
+
+    def test_the_b2_plans_with_its_jammer_and_the_f117_without(self):
+        # RADAR-MERGE (2026-11-17).
+        out = self.sa6_output().replace("ring_ft=10537 jammer=yes", "ring_ft=18000 jammer=no")
+        self.assertTrue(any("B-2: SA-6 ring" in p for p in s.stealth_sa6_problems(out)))
+        out = self.sa6_output().replace("name=SA-6 clean_ft=18000 ring_ft=18000", "name=SA-6 clean_ft=18000 ring_ft=10537")
+        self.assertTrue(any("F-117: SA-6 ring" in p for p in s.stealth_sa6_problems(out)))
+        out = self.sa6_output().replace("ai-strike: SITERING t=30.250 id=0x5000000f name=SA-6 clean_ft=18000 ring_ft=10537 jammer=yes\n", "")
+        self.assertIn("B-2: no SITERING line for the SA-6", s.stealth_sa6_problems(out))
 
     def test_a_full_size_aircraft_that_plans_or_releases_under_the_whole_ring_fails(self):
         self.assertTrue(any("full-size" in p for p in s.stealth_sa6_problems(self.sa6_output(plan_for_b52=True))))
@@ -1924,14 +1940,31 @@ class StealthRingTests(unittest.TestCase):
         self.assertEqual(s.stealth_sa6_problems(self.run_text("B2")), ["expected four strike runs, got 1"])
 
     def test_the_bay_scenario_wants_the_doors_outside_the_open_bay_ring(self):
-        good = self.run_text("B2", plan=34500, near=20416, doors=[28167])
+        # Update RADAR-MERGE (2026-11-17): the run starts with the ECM failed, so the clean rings.
+        bay = dict(ring=(18000, 18000, "no"), ecm=True)
+        good = self.run_text("B2", plan=34500, near=20416, doors=[28167], **bay)
         self.assertEqual(s.stealth_bay_problems(good), [])
         self.assertTrue(any("open-bay ring" in p for p in s.stealth_bay_problems(
-            self.run_text("B2", plan=34500, near=20416, doors=[21000]))))
+            self.run_text("B2", plan=34500, near=20416, doors=[21000], **bay))))
         self.assertTrue(any("29,500" in p for p in s.stealth_bay_problems(
-            self.run_text("B2", plan=28289, near=20416, doors=[28167]))))
+            self.run_text("B2", plan=28289, near=20416, doors=[28167], **bay))))
         self.assertTrue(any("lost" in p for p in s.stealth_bay_problems(
-            self.run_text("B2", plan=34500, near=20416, doors=[28167], lost=True))))
+            self.run_text("B2", plan=34500, near=20416, doors=[28167], lost=True, **bay))))
+        self.assertTrue(any("ECM failed" in p for p in s.stealth_bay_problems(
+            self.run_text("B2", plan=34500, near=20416, doors=[28167], ring=(18000, 10537, "yes")))))
+
+    def test_the_jammer_rings_scenario_wants_the_b1b_held_in_and_the_f15e_whole(self):
+        # RADAR-MERGE (2026-11-17).
+        def out(b1b, f15e):
+            return (self.run_text("B1b", release=False, kill=False, ring=b1b)
+                    + self.run_text("F15E", release=False, kill=False, ring=f15e))
+        good = out((69500, 55996, "yes"), (69500, 69500, "yes"))
+        self.assertEqual(s.jammer_ring_problems(good), [])
+        self.assertTrue(any("B-1B" in p for p in s.jammer_ring_problems(out((69500, 69500, "yes"), (69500, 69500, "yes")))))
+        self.assertTrue(any("F-15E" in p for p in s.jammer_ring_problems(out((69500, 55996, "yes"), (69500, 60000, "yes")))))
+        self.assertTrue(any("without its jammer" in p for p in s.jammer_ring_problems(
+            out((69500, 55996, "no"), (69500, 69500, "yes")))))
+        self.assertEqual(s.jammer_ring_problems(self.run_text("B1b")), ["expected two strike runs, got 1"])
 
     def test_the_control_stands_off_the_full_size_ring(self):
         good = self.run_text("F15E", plan=29495, near=25021, site="2S6")
@@ -1943,7 +1976,8 @@ class StealthRingTests(unittest.TestCase):
 
     def test_the_scenarios_exist(self):
         names = {sc.name for sc in s.scenarios()}
-        for name in ("ai-strike-stealth-sa6", "ai-strike-stealth-b2-bay", "ai-strike-stealth-control-2s6"):
+        for name in ("ai-strike-stealth-sa6", "ai-strike-stealth-b2-bay", "ai-strike-stealth-control-2s6",
+                     "ai-strike-jammer-rings"):
             self.assertIn(name, names)
 
 

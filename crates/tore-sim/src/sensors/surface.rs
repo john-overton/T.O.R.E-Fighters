@@ -19,10 +19,13 @@
 //! Deterministic by construction: pure functions of this tick's positions and
 //! the aircraft rows, no state kept.
 use super::{
-    detection::Sighting,
-    profile::RadarProfile,
+    detection::{Sighting, angular_coupling, received},
+    profile::{FEET_PER_NAUTICAL_MILE, JammerProfile, RadarProfile, SURFACE_PRESET, Volume},
     signature::{Configuration, SignatureProfile},
-    track::{Environment, Observable, Observer, Strobe, radar_ranges_ft, strobes},
+    track::{
+        Environment, Observable, Observer, Strobe, radar_ranges_ft, ranges_against_interference_ft,
+        strobes,
+    },
 };
 use crate::attitude::{Basis, Vector};
 
@@ -128,12 +131,23 @@ impl<'a> Receiver<'a> {
 /// this. A cheaper rule than following the planned leg's own aspects, which
 /// the rings (circles) cannot carry; the ring is as large as the site could
 /// ever see, never smaller.
-#[derive(Clone, Copy, Debug, PartialEq)]
+///
+/// An aircraft with a working radar jammer carries it here (RADAR-MERGE,
+/// 2026-11-17): the AI switches its jammer on inside a radar's clean
+/// detection range (`sensors::self_protection`), so from then on that radar
+/// sees it only at the range its own jammer allows
+/// ([`self_jammed_range_ft`]), and that is the range the ring plans with.
+#[derive(Clone, Debug, PartialEq)]
 pub struct PlannedEcho {
     /// Gear and flaps up, bays closed: the planned configuration.
     pub clean: f64,
     /// The same with a bay open: the release point's, for a store from a bay.
     pub bay_open: f64,
+    /// The aircraft's own jammer when it can jam a radar (installed,
+    /// reviewed, undamaged, with the radar-deception mode and a positive
+    /// strength: `combat::live::radiates`, which the host checks); `None`
+    /// for every other aircraft, whose rings are the clean ones.
+    pub jammer: Option<JammerProfile>,
 }
 
 impl PlannedEcho {
@@ -143,11 +157,13 @@ impl PlannedEcho {
     pub const FULL: Self = Self {
         clean: 100.,
         bay_open: 100.,
+        jammer: None,
     };
 
     /// The echo of an aircraft with `signature` carrying `configuration`'s
     /// external stores (a zero or invalid signature is [`Self::FULL`]): the planned configuration is clean (gear and flaps up,
     /// bays closed), and the bay-open one differs by the open bay alone.
+    /// No jammer: [`Self::jamming`] adds one.
     pub fn of(signature: &SignatureProfile, configuration: Configuration) -> Self {
         let clean = Configuration {
             gear: 0.,
@@ -158,6 +174,7 @@ impl PlannedEcho {
         let echo = Self {
             clean: signature.worst_effective_radar(clean),
             bay_open: signature.worst_effective_radar(Configuration { bay: 1., ..clean }),
+            jammer: None,
         };
         // An aircraft the host has not described (no signature in its row) is
         // planned at full size, never as an invisible one.
@@ -168,6 +185,18 @@ impl PlannedEcho {
         }
     }
 
+    /// The same echo from an aircraft carrying `jammer`, its working radar
+    /// jammer (`None` leaves the echo clean). The host passes only a jammer
+    /// that radiates; one that cannot (no radar-deception mode, zero
+    /// strength, an unreviewed record) puts no noise in the receiver anyway,
+    /// so its rings stay the clean ones.
+    pub fn jamming(self, jammer: Option<&JammerProfile>) -> Self {
+        Self {
+            jammer: jammer.cloned(),
+            ..self
+        }
+    }
+
     /// The effective signature to plan with.
     pub fn effective(&self, bay_open: bool) -> f64 {
         if bay_open { self.bay_open } else { self.clean }
@@ -175,22 +204,16 @@ impl PlannedEcho {
 
     /// The range at which a surface radar whose record's band is `band_ft`
     /// (its range against a signature-100 aircraft) detects this aircraft,
-    /// feet: [`planned_range_ft`] of the planned signature.
+    /// feet: [`planned_range_ft`] of the planned signature, or for an
+    /// aircraft with a jammer [`self_jammed_range_ft`], the range at which
+    /// the radar burns through the aircraft's own jamming (the jammer hook
+    /// SAM-3 left, wired in RADAR-MERGE, 2026-11-17).
     pub fn detection_ft(&self, band_ft: f64, bay_open: bool) -> f64 {
-        planned_range_ft(
-            band_ft,
-            self.effective(bay_open),
-            self.jamming_factor(band_ft),
-        )
-    }
-
-    /// **The jammer hook (SAM-2).** The share of its detection range a
-    /// radar keeps against this aircraft's jammer, 0 to 1. One function, so
-    /// the live jammers of slice SAM-2 shrink every threat ring in one place
-    /// ([`Self::detection_ft`] is the only reader); today no jammer is
-    /// modelled in the rings and it is 1 for every radar.
-    fn jamming_factor(&self, _band_ft: f64) -> f64 {
-        1.
+        let effective = self.effective(bay_open);
+        match &self.jammer {
+            Some(jammer) => self_jammed_range_ft(&surface_radar(band_ft), effective, jammer),
+            None => planned_range_ft(band_ft, effective, 1.),
+        }
     }
 
     /// A radar's ring against this aircraft: `reach_ft`, the farthest its
@@ -220,14 +243,75 @@ impl Default for PlannedEcho {
     }
 }
 
+/// The receiver a surface radar of band `band_ft` plans as: every surface
+/// radar is [`SURFACE_PRESET`] on radio band 0 ([`RadarProfile::for_surface`]),
+/// so the band is all that differs from site to site. All-round, no
+/// look-down loss (a radar below its target meets no clutter).
+fn surface_radar(band_ft: f64) -> RadarProfile {
+    let volume = Volume {
+        azimuth_rad: std::f64::consts::PI,
+        elevation_rad: std::f64::consts::PI,
+        minimum_ft: 0.,
+        maximum_ft: band_ft.max(0.),
+        minimum_relative_ft: f64::NEG_INFINITY,
+        maximum_relative_ft: f64::INFINITY,
+    };
+    RadarProfile {
+        record: String::new(),
+        search: volume,
+        track: volume,
+        look_down: 0.,
+        preset: SURFACE_PRESET,
+        notch: SURFACE_PRESET.notch(),
+        resistance: SURFACE_PRESET.resistance(),
+        band: 0,
+        source_flags: [0; 2],
+        source_doppler: [0; 3],
+    }
+}
+
+/// The distance out to which `radar` detects an aircraft showing `effective`
+/// signature while that aircraft's own `jammer` is on, feet: where the
+/// radar's range against it, at that distance, reaches the distance itself
+/// (the burn-through edge). The range at each distance is the live
+/// receiver's own law ([`Receiver::range_ft`]: the jammer's received noise
+/// [`received`], its full angular coupling, since the noise comes from the
+/// aircraft's own direction, and [`ranges_against_interference_ft`]), with no
+/// clutter or notch, as for a radar below its target. The range only falls
+/// as the distance grows (the noise's share grows as the echo fades), so a
+/// fixed 64-step bisection finds the edge, deterministically. A jammer that
+/// puts no noise into this radar leaves the clean range.
+pub fn self_jammed_range_ft(radar: &RadarProfile, effective: f64, jammer: &JammerProfile) -> f64 {
+    let relative = effective / 100.;
+    let range_at = |distance_ft: f64| {
+        let nmi = distance_ft / FEET_PER_NAUTICAL_MILE;
+        let coupled = received(jammer, radar, nmi) * angular_coupling(&radar.resistance, 0.);
+        ranges_against_interference_ft(radar, relative, 1., 1., coupled, nmi).0
+    };
+    let clean = range_at(0.);
+    if clean <= 0. || range_at(clean) >= clean {
+        return clean.max(0.);
+    }
+    let (mut seen, mut unseen) = (0., clean);
+    for _ in 0..64 {
+        let mid = 0.5 * (seen + unseen);
+        if range_at(mid) >= mid {
+            seen = mid;
+        } else {
+            unseen = mid;
+        }
+    }
+    seen
+}
+
 /// The range at which a radar whose record's band is `band_ft` detects an
 /// aircraft showing `effective` signature: the very range law the surface
 /// radars and the aircraft radars share ([`super::detection::effective_range_ft`]),
 /// with the look-down clutter and the Doppler notch left out (a radar below
 /// its target meets no clutter, and the surface receiver has no notch, so
 /// this is what [`Receiver::range_ft`] gives for such a target) and
-/// `jamming` the factor of [`PlannedEcho::jamming_factor`]. Zero for an
-/// aircraft that returns no echo.
+/// `jamming` a range factor (1 for a clean aircraft; a jamming one is
+/// [`self_jammed_range_ft`]). Zero for an aircraft that returns no echo.
 pub fn planned_range_ft(band_ft: f64, effective: f64, jamming: f64) -> f64 {
     super::detection::effective_range_ft(band_ft, effective / 100., 1., 1., jamming)
 }
@@ -611,5 +695,205 @@ mod tests {
             PlannedEcho::of(&nan, Configuration::CLEAN),
             PlannedEcho::FULL
         );
+    }
+
+    /// The B-52's `B52.ECM`: Transitional, strength 0.30, with the
+    /// radar-deception mode.
+    fn b52_ecm() -> JammerProfile {
+        JammerProfile {
+            record: "B52.ECM".into(),
+            ..jammer(0.30)
+        }
+    }
+
+    /// A surface radar of band `band_ft` as the live surface model builds it
+    /// (the Basic receiver, radio band 0), on its own, not through
+    /// [`surface_radar`].
+    fn live_radar(band_ft: f64) -> RadarProfile {
+        let mut p = profile(0.);
+        p.search.maximum_ft = band_ft;
+        p.track.maximum_ft = band_ft;
+        p
+    }
+
+    /// The live receiver's detection edge against a jamming aircraft: the
+    /// farthest distance at which [`Receiver::range_ft`], with the
+    /// aircraft's own jammer on and heard, still reaches the aircraft.
+    /// `at(d)` places the aircraft `d` feet from the antenna at the origin.
+    fn live_edge(band_ft: f64, at: &dyn Fn(f64) -> Observable) -> f64 {
+        let radar = live_radar(band_ft);
+        let env = Environment {
+            ground: &flat,
+            obscured: &|_, _| false,
+        };
+        let seen = |d: f64| {
+            let target = at(d);
+            let receiver = Receiver::new(&radar, [0., 0., 0.], std::slice::from_ref(&target), &env);
+            receiver.range_ft(&target, &flat) >= d
+        };
+        let (mut inside, mut outside) = (1., band_ft + 1.);
+        assert!(seen(inside));
+        for _ in 0..80 {
+            let mid = 0.5 * (inside + outside);
+            if seen(mid) {
+                inside = mid;
+            } else {
+                outside = mid;
+            }
+        }
+        inside
+    }
+
+    /// A B-52 (PT signature 100) carrying `stores`, its jammer on, level and
+    /// heading +z: `overhead` puts it straight above the antenna (the belly,
+    /// the worst aspect), else nose-on to it along -z.
+    fn jamming_b52(stores: Stores, overhead: bool) -> impl Fn(f64) -> Observable {
+        move |d: f64| {
+            let mut a = aircraft(100., [0., 0., 0.]);
+            a.configuration = Configuration::carrying(stores);
+            a.jammer = Some(b52_ecm());
+            a.jammer_active = true;
+            if overhead {
+                a.position = [0., d, 0.];
+            } else {
+                a.position = [0., 0., d];
+                a.basis = Basis::new(std::f64::consts::PI, 0., 0.);
+            }
+            a
+        }
+    }
+
+    #[test]
+    fn a_jamming_b52s_planned_range_is_the_live_receivers_at_the_worst_aspect() {
+        // RADAR-MERGE (2026-11-17): the AI's ring for a jamming aircraft is
+        // the live receiver's own burn-through edge, not a copy of it. Pinned
+        // for a B-52 against the SA-6 (80,000 ft) and the SA-2 class
+        // (150,000 ft), clean and with stores, at the worst aspect (the
+        // belly, straight overhead) the planner uses.
+        let none = Stores::default();
+        let loaded = Stores {
+            count: 2.,
+            lbs: 2_000.,
+        };
+        for band in [NOMINAL_FT, 150_000.] {
+            for stores in [none, loaded] {
+                let echo = PlannedEcho::of(
+                    &SignatureProfile {
+                        radar: 100.,
+                        ..SignatureProfile::default()
+                    },
+                    Configuration::carrying(stores),
+                )
+                .jamming(Some(&b52_ecm()));
+                let planned = echo.detection_ft(band, false);
+                let live = live_edge(band, &jamming_b52(stores, true));
+                assert!(
+                    (planned - live).abs() < 1.,
+                    "{band} {stores:?}: planned {planned} live {live}"
+                );
+                // A ring never grows: the jammed range is at most the clean one.
+                assert!(planned <= planned_range_ft(band, echo.clean, 1.) + 1e-9);
+            }
+        }
+        // The B-52's belly (4 times 100) keeps its echo above the noise out
+        // to the SA-6's whole band, so its SA-6 ring is unchanged; against
+        // the SA-2 class the jammer brings the clean B-52 in from 150,000 ft
+        // to 120,000 ft (0.4 of twice the band, the jammer's full loss).
+        let clean = PlannedEcho::of(
+            &SignatureProfile {
+                radar: 100.,
+                ..SignatureProfile::default()
+            },
+            Configuration::CLEAN,
+        )
+        .jamming(Some(&b52_ecm()));
+        assert!((clean.detection_ft(NOMINAL_FT, false) - NOMINAL_FT).abs() < 1e-6);
+        assert!(
+            (clean.detection_ft(150_000., false) - 120_000.).abs() < 1.,
+            "{}",
+            clean.detection_ft(150_000., false)
+        );
+    }
+
+    #[test]
+    fn the_jammed_range_follows_the_live_receiver_from_any_side() {
+        // The same law nose-on, where the B-52's jammer does shrink the
+        // SA-6's range (its nose, 100 against the belly's 400): the planner's
+        // [`self_jammed_range_ft`] of the nose's signature is the receiver's
+        // edge there too.
+        let stores = Stores {
+            count: 2.,
+            lbs: 2_000.,
+        };
+        let nose = jamming_b52(stores, false)(10_000.);
+        let effective =
+            nose.signature
+                .effective_radar(&nose.basis, [0., 0., -1.], nose.configuration);
+        let planned = self_jammed_range_ft(&surface_radar(NOMINAL_FT), effective, &b52_ecm());
+        let live = live_edge(NOMINAL_FT, &jamming_b52(stores, false));
+        assert!((planned - live).abs() < 1., "planned {planned} live {live}");
+        assert!(planned < NOMINAL_FT * 0.9, "{planned}");
+    }
+
+    #[test]
+    fn the_planned_receiver_is_the_surface_one() {
+        let planned = surface_radar(NOMINAL_FT);
+        let live = live_radar(NOMINAL_FT);
+        assert_eq!(planned.preset, live.preset);
+        assert_eq!(planned.resistance, live.resistance);
+        assert_eq!(planned.band, live.band);
+        assert_eq!(planned.search.maximum_ft, live.search.maximum_ft);
+        assert_eq!(planned.preset, SURFACE_PRESET);
+    }
+
+    #[test]
+    fn a_jammer_shrinks_a_stealth_ring_and_one_that_cannot_radiate_does_not() {
+        // A signature-1 aircraft (the B-2's) with a Late-Cold-War jammer of
+        // strength 0.30 (`F18.ECM`): the SA-6 sees its belly at 16,000 ft
+        // clean. With the jammer on, its burn-through is 4,804 ft (5 nmi
+        // times the root of 0.04 over 1.6) and the range at distance d is
+        // 16,000 (1 - 0.6 (d / 4,804 - 1)), which reaches d at 8,538 ft.
+        let late = JammerProfile {
+            record: "F18.ECM".into(),
+            generation: Generation::LateColdWar,
+            ..jammer(0.30)
+        };
+        let echo = echo_of(1.);
+        let clean = echo.detection_ft(NOMINAL_FT, false);
+        let jammed = echo
+            .clone()
+            .jamming(Some(&late))
+            .detection_ft(NOMINAL_FT, false);
+        assert!((clean - 16_000.).abs() < 1e-6, "{clean}");
+        assert!((jammed - 8_538.).abs() < 1., "{jammed}");
+        let ring = echo
+            .clone()
+            .jamming(Some(&late))
+            .ring_reach_ft(75_000., NOMINAL_FT, false);
+        assert!((ring - jammed).abs() < 1e-9);
+        // No radar-deception mode, no strength or an unreviewed record: no
+        // noise in the receiver, so the clean range.
+        for quiet in [
+            JammerProfile {
+                radio_frequency: false,
+                ..late.clone()
+            },
+            JammerProfile {
+                strength: 0.,
+                ..late.clone()
+            },
+            JammerProfile {
+                generation: Generation::Unreviewed,
+                ..late.clone()
+            },
+        ] {
+            let range = echo
+                .clone()
+                .jamming(Some(&quiet))
+                .detection_ft(NOMINAL_FT, false);
+            assert_eq!(range, clean, "{quiet:?}");
+        }
+        // And `None` is the clean echo itself.
+        assert_eq!(echo.clone().jamming(None), echo);
     }
 }

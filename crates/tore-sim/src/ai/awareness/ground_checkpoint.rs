@@ -104,4 +104,8 @@ crate::checkpoint_struct!(GroundPicture {
     echo,
 });
 
-crate::checkpoint_struct!(PlannedEcho { clean, bay_open });
+crate::checkpoint_struct!(PlannedEcho {
+    clean,
+    bay_open,
+    jammer,
+});

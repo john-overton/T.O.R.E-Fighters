@@ -197,6 +197,18 @@ pub fn jet_rings_bay(picture: &GroundPicture, side: Side, bay_open: bool) -> Vec
     rings_with(picture, side, false, picture.echo(), bay_open)
 }
 
+/// [`jet_rings_bay`] for an aircraft that shows `echo` rather than the
+/// picture's own: what the rings would be with another signature or without
+/// the jammer (the strike driver's `SITERING` lines, RADAR-MERGE).
+pub fn jet_rings_as(
+    picture: &GroundPicture,
+    side: Side,
+    echo: &PlannedEcho,
+    bay_open: bool,
+) -> Vec<Ring> {
+    rings_with(picture, side, false, echo, bay_open)
+}
+
 fn rings_with(
     picture: &GroundPicture,
     side: Side,

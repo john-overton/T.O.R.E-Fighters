@@ -122,7 +122,12 @@
 //!   rings", SAM-3). With `--site-pass`: `SITEPASS id= name= closest_ft=F`
 //!   at the end of the run, how near the striker came to each hostile SAM
 //!   site (horizontal, a quarter-second sample), and `sam_ft=` on `BAY`
-//!   lines, how far it was from the nearest one when the doors moved.
+//!   lines, how far it was from the nearest one when the doors moved; and
+//!   `SITERING t= id= name= clean_ft=C ring_ft=R jammer=yes|no` when the
+//!   striker's picture first holds a hostile SAM site's ring or it moves by
+//!   100 ft: R the ring it plans with, C the same with its jammer off
+//!   (RADAR-MERGE, 2026-11-17: a jamming aircraft's rings are the jammed
+//!   detection ranges).
 //! - `LASER plane=P state=S mask=M`: the laser of the striker, and of the
 //!   buddy when there is one, each time its state or mask changes (slice
 //!   ST-L). The summary counts the seconds a laser weapon of the run was in
@@ -353,6 +358,11 @@ pub(crate) struct Config {
     /// site (`SITEPASS` lines) and, on a `BAY` line, how far it was from
     /// the nearest one when the doors moved (SAM-3, 2026-11-16).
     pub site_pass: bool,
+    /// `--ecm-failed`: the striker starts with its ECM lost, as damage
+    /// leaves it (no jammer on its combat row), so it neither jams nor plans
+    /// its threat rings with a jammer (RADAR-MERGE, 2026-11-17). An `ECM`
+    /// line says so.
+    pub ecm_failed: bool,
     /// `--place-site ID,BEARING_DEG,RANGE_FT`: the hostile SAM or gun site
     /// `ID` is moved, before the first tick, to that compass bearing and
     /// range from the target, so a test can lay out the threats a
@@ -806,6 +816,9 @@ struct Watch {
     /// The stand-off release plan last reported (`PLAN` lines), by its
     /// range, whole hundreds of feet.
     plan_reported: Option<i64>,
+    /// Each hostile site's ring last reported (`SITERING` lines), with and
+    /// without the striker's jammer, whole hundreds of feet.
+    rings_reported: BTreeMap<u32, (i64, i64)>,
     break_ticks: u64,
     /// The striker's hit points last reported (`HURT` lines, slice ST-H).
     hp: Option<i32>,
@@ -891,6 +904,7 @@ impl Watch {
             site_pass: false,
             site_closest: BTreeMap::new(),
             plan_reported: None,
+            rings_reported: BTreeMap::new(),
             break_ticks: 0,
             hp: None,
             shots_seen: BTreeSet::new(),
@@ -1186,6 +1200,44 @@ fn observe(scene: &mut Scene, w: &mut Watch) {
                 let distance = horizontal(f.position, site.position);
                 let nearest = w.site_closest.entry(site.id).or_insert(f64::INFINITY);
                 *nearest = nearest.min(distance);
+            }
+            // The ring it plans with round each hostile SAM site, and the one
+            // it would plan with its jammer off (RADAR-MERGE, 2026-11-17).
+            if w.site_pass {
+                let side = actor.identity().side;
+                let clean = picture.echo().clone().jamming(None);
+                let rings = tore_sim::ai::helicopter_threat::jet_rings(picture, side);
+                let quiet =
+                    tore_sim::ai::helicopter_threat::jet_rings_as(picture, side, &clean, false);
+                for (ring, quiet) in rings.iter().zip(&quiet) {
+                    let is_sam = state.targets.iter().any(|row| {
+                        row.id == ring.id && row.category & 0x1000 != 0 && row.aircraft.is_none()
+                    });
+                    let key = (
+                        (quiet.radius_ft / 100.).round() as i64,
+                        (ring.radius_ft / 100.).round() as i64,
+                    );
+                    if is_sam && w.rings_reported.get(&ring.id) != Some(&key) {
+                        w.rings_reported.insert(ring.id, key);
+                        println!(
+                            "ai-strike: SITERING t={t:.3} id={:#010x} name={} clean_ft={:.0} ring_ft={:.0} jammer={}",
+                            ring.id,
+                            scene
+                                .world
+                                .combat
+                                .ground_name(ring.id)
+                                .unwrap_or("unnamed")
+                                .replace(' ', "_"),
+                            quiet.radius_ft,
+                            ring.radius_ft,
+                            if picture.echo().jammer.is_some() {
+                                "yes"
+                            } else {
+                                "no"
+                            },
+                        );
+                    }
+                }
             }
             if let Some(plan) = actor.strike().and_then(|s| s.release_plan()) {
                 let key = (plan.range_ft / 100.).round() as i64;
@@ -2479,6 +2531,21 @@ pub(super) fn run(o: &Options, resources: &BTreeMap<String, Vec<u8>>) -> AppResu
     }
     let mut watch = Watch::new(striker, target);
     watch.site_pass = cfg.site_pass;
+    if cfg.ecm_failed
+        && let Some(row) = scene
+            .world
+            .combat
+            .state
+            .targets
+            .iter_mut()
+            .find(|t| t.id == striker.0)
+    {
+        // What an ECM lost to damage leaves on an AI aircraft's row
+        // (`AiWings`' fault handling): no jammer.
+        row.jammer = None;
+        row.jammer_active = false;
+        println!("ai-strike: ECM t=0.000 failed=yes");
+    }
     let mut sead_done = false;
     if let Some(b) = &buddy {
         watch.lasers.push((b.plane.0, None));

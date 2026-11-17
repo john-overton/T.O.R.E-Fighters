@@ -1178,3 +1178,59 @@ deployment).
 Update (SAM-2, 2026-11-16) to the RCS section above ("applied on the RCS page only so far", and the F117-5,
 SAM-1 and B1B-7 notes saying the open bay reaches the RCS page only): the deployment now reaches every
 radar, see this section.
+
+## Update RADAR-MERGE (2026-11-17): jammed threat rings
+
+The radar integration round merged SAM-3 (the AI sizes its threat rings by its own signature) and SAM-2 (live
+jammers), and wired the two together, as SAM-3's jammer hook asked. Agent decision, fitted.
+
+**The rule.** An AI aircraft switches its jammer on as soon as it is inside a hostile radar's clean detection range
+(SAM-2's rule above). From then on that radar sees it only where its echo beats its own jammer's noise. So the ring the
+AI plans with round a radar site is now the range at which the site burns through this aircraft's jammer, not the clean
+range:
+
+- **One law, not a copy.** `sensors::surface::self_jammed_range_ft` finds the distance at which the radar's range against
+  the aircraft, at that distance, equals the distance itself. The range at each distance is the live receiver's own rule:
+  the jammer's received noise (`detection::received`), its full angular coupling (the noise comes from the aircraft's own
+  direction) and the burn-through comparison, now one shared function (`track::ranges_against_interference_ft`, which
+  `radar_ranges_ft` calls too). No clutter or notch, as before. A fixed 64-step bisection keeps it deterministic. A unit
+  test pins it to `Receiver::range_ft` with the B-52's jammer on, at the worst aspect, against the SA-6 and the SA-2.
+- **Who.** Only an aircraft with a working radar jammer: installed, reviewed, undamaged, with the radar-deception mode and
+  a strength above 0 (`combat::live::radiates` on its combat row). Every other aircraft keeps the clean rings.
+- **The echo carries the jammer.** `PlannedEcho` gains the aircraft's `JammerProfile` (or none), set from its row each step
+  with the signature, and coded in the AI checkpoint (unreleased, within SIMULATION_VERSION 12 and PROTOCOL_VERSION 84). The
+  planned receiver is the surface class (`SURFACE_PRESET`, radio band 0), so the site's band is all it needs.
+- **Same worst aspect.** The planned signature is still the belly's (SAM-3's choice). A bigger echo pushes burn-through
+  out, so the worst aspect is also the largest jammed range.
+
+**What it does, at the worst aspect, clean (ring = the smaller of reach and detection, plus 2,000 ft):**
+
+| Aircraft (signature, jammer) | SA-6 ring before / after | SA-2 ring before / after | SA-6, SA-2 detection jammed |
+| --- | ---: | ---: | ---: |
+| B-52 (100, `B52.ECM` Transitional 0.30) | 77,000 / 77,000 | 97,000 / 97,000 | 80,000, 120,000 |
+| F-15E (100, `F15.ECM` Late 0.30) | 77,000 / 77,000 | 97,000 / 97,000 | 80,000, 120,000 |
+| B-1B (40, `F18.ECM` Late 0.30) | 77,000 / 55,996 | 97,000 / 77,895 | 53,996, 75,895 |
+| B-2 (1, `F18.ECM` Late 0.30) | 18,000 / 10,537 | 32,000 / 14,000 | 8,537, 12,000 |
+| F-22A (10, `F22.ECM` Late 0.50) | 52,596 / 24,612 | 96,868 / 39,947 | 22,612, 37,947 |
+| F-22N (50, `F22.ECM` Late 0.50) | 77,000 / 52,563 | 97,000 / 86,853 | 50,563, 84,853 |
+| Rafale C (50, `F18.ECM` Late 0.30) | 77,000 / 62,369 | 97,000 / 86,853 | 60,369, 84,853 |
+| X-31 (80, `F18.ECM` Late 0.30) | 77,000 / 77,000 | 97,000 / 97,000 | 76,362, 107,331 |
+
+The B-52 and the F-15E do not change: at the belly (4 times 100) their echo stays above the noise out to the SA-6's whole
+band, and against the SA-2 the jammed 120,000 ft is still beyond the missile's 95,000 ft reach. No aircraft with a
+signature of 100 or more changes against these two sites. The F-117 carries no jammer and keeps SAM-3's rings. Stores and
+an open bay only enlarge the echo, so they only enlarge the rings. The full table, with the open bay, is in
+`.local/m3-aircraft/checks/radar-merge/ring-table.txt` (local).
+
+**Where it shows.** `ai-strike-jammer-rings` (a B-1B held to 55,996 ft round the SA-6, an F-15E whole), and the B-2 of
+`ai-strike-stealth-sa6` (10,537 ft instead of 18,000; it plans the same release, since 28,289 ft out is outside either).
+`ai-strike-stealth-b2-bay` now starts with the B-2's ECM failed (`--ecm-failed`), so it still exercises the open-bay ring
+on SAM-3's clean rings: with the jammer, no AGM-65G release can sit between the 10,537 and 12,456 ft rings with the target
+covered. The strike driver prints `SITERING ... clean_ft= ring_ft= jammer=` with `--site-pass`.
+
+**Open, for John.** Planning with the jammer assumes the AI will jam inside the ring, which SAM-2's rule does. If the rule
+is tuned (fighters jamming, the first item SAM-2 left), the rings follow it automatically only while the rule still jams
+inside a radar's clean range. The leg-aware aspect (SAM-3's open item) would shrink the jammed rings further.
+
+Update (RADAR-MERGE, 2026-11-17) to "The jammer hook" in the SAM-3 update above: wired; `PlannedEcho::detection_ft` reads
+`self_jammed_range_ft` for an aircraft with a working jammer, and the `jamming_factor` placeholder is gone.

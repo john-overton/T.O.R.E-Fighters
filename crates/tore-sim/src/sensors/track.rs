@@ -1098,16 +1098,41 @@ pub fn radar_ranges_ft(
                 )
         })
         .sum();
+    Some(ranges_against_interference_ft(
+        radar,
+        relative,
+        look_down,
+        notch,
+        coupled,
+        sighting.distance_nmi(),
+    ))
+}
+
+/// The search and track distances of [`radar_ranges_ft`] once the signature
+/// (`relative`, the effective signature over 100), the clutter terms and the
+/// jammer noise coupled into the contact's direction (`coupled`) are known,
+/// for a contact `distance_nmi` away: the burn-through comparison
+/// ([`interference_quotient`], [`jammer_factor`]) and the square-root law.
+/// Split out so the AI's planned rings ([`super::surface::self_jammed_range_ft`])
+/// run the very same law on a jamming aircraft.
+pub fn ranges_against_interference_ft(
+    radar: &RadarProfile,
+    relative: f64,
+    look_down: f64,
+    notch: f64,
+    coupled: f64,
+    distance_nmi: f64,
+) -> (f64, f64) {
     let jammer = jammer_factor(interference_quotient(
         &radar.resistance,
         coupled,
-        sighting.distance_nmi(),
+        distance_nmi,
         relative,
     ));
-    Some((
+    (
         effective_range_ft(radar.search.maximum_ft, relative, look_down, notch, jammer),
         effective_range_ft(radar.track.maximum_ft, relative, look_down, notch, jammer),
-    ))
+    )
 }
 
 /// Received emitters at the radar. A jammer beyond the selected display range

@@ -2362,12 +2362,21 @@ def stealth_sa6_problems(output: str) -> list[str]:
             problems.append(f"{label}: did not destroy its target")
     if not b2.of("PLAN"):
         problems.append("B-2: made no stand-off plan against a ring its signature shrinks")
+    # Update RADAR-MERGE (2026-11-17): the B-2 runs its jammer inside the SA-6's ring, so it plans with the
+    # jammed ring (10,537 ft; 12,456 with the doors open), and says so; the F-117 has no jammer.
+    for label, run, want in (("B-2", b2, (STEALTH_RING_FT, B2_JAMMED_RING_FT, "yes")),
+                             ("F-117", f117, (STEALTH_RING_FT, STEALTH_RING_FT, "no"))):
+        rings = site_rings(run, "SA-6")
+        if not rings:
+            problems.append(f"{label}: no SITERING line for the SA-6")
+        elif abs(rings[0][0] - want[0]) > 1 or abs(rings[0][1] - want[1]) > 50 or rings[0][2] != want[2]:
+            problems.append(f"{label}: SA-6 ring {rings[0]}, want {want}")
     near = site_pass(b2, "SA-6")
-    if not near >= STEALTH_RING_FT:
-        problems.append(f"B-2: came {near} ft from the SA-6, inside the {STEALTH_RING_FT:.0f} ft ring it plans with")
+    if not near >= B2_JAMMED_RING_FT:
+        problems.append(f"B-2: came {near} ft from the SA-6, inside the {B2_JAMMED_RING_FT:.0f} ft ring it plans with")
     for f in b2.of("BAY"):
-        if f.get("state") == "open" and not number(f.get("sam_ft")) >= STEALTH_BAY_RING_FT:
-            problems.append(f"B-2: opened its doors {f.get('sam_ft')} ft from the SA-6, inside {STEALTH_BAY_RING_FT:.0f} ft")
+        if f.get("state") == "open" and not number(f.get("sam_ft")) >= B2_JAMMED_BAY_RING_FT:
+            problems.append(f"B-2: opened its doors {f.get('sam_ft')} ft from the SA-6, inside {B2_JAMMED_BAY_RING_FT:.0f} ft")
     if not site_pass(f117, "SA-6") < 5_000:
         problems.append(f"F-117: closest to the SA-6 {site_pass(f117, 'SA-6')} ft, want it over the site (under 5,000 ft)")
     for label, run in (("B-52", b52), ("F-15E", f15e)):
@@ -2385,12 +2394,20 @@ def stealth_bay_problems(output: str) -> list[str]:
     target on its line in. Its usual release (28,289 ft out) is 20,289 ft from the SA-6: outside the
     18,000 ft ring its closed bay makes and inside the 21,596 ft ring its open doors make. It plans its
     release farther out, and opens the doors outside the open-bay ring (a BAY line with `sam_ft`), then
-    releases from outside it too, and is not lost."""
+    releases from outside it too, and is not lost.
+
+    Update RADAR-MERGE (2026-11-17): a B-2 with a working jammer now plans with the jammed rings (10,537 ft
+    closed, 12,456 open), which no AGM-65G release (28,289 ft out) can sit between with the target covered.
+    This run therefore starts with the B-2's ECM failed (`--ecm-failed`, as damage leaves it): no jammer,
+    so the clean SAM-3 rings, which its SITERING line shows."""
     runs = parse_runs(output)
     if len(runs) != 1:
         return [f"expected one strike run, got {len(runs)}"]
     run = runs[0]
     problems: list[str] = []
+    rings = site_rings(run, "SA-6")
+    if not run.of("ECM") or not rings or rings[0] != (STEALTH_RING_FT, STEALTH_RING_FT, "no"):
+        problems.append(f"want the ECM failed and the clean 18,000 ft SA-6 ring, got {rings[:1]}")
     plans = run.of("PLAN")
     if not plans:
         problems.append("no stand-off plan")
@@ -2438,6 +2455,49 @@ def stealth_control_problems(output: str) -> list[str]:
     near = site_pass(run, "2S6")
     if not near >= SA19_FULL_RING_FT - 2_000:
         problems.append(f"came {near} ft from the 2S6, inside its 24,000 ft reach")
+    return problems
+
+
+# RADAR-MERGE (2026-11-17): a jamming aircraft plans each radar's ring at the range that radar burns through its
+# own jammer (docs/spec/ai-strike.md, "Update RADAR-MERGE (2026-11-17)"). Against the SA-6 (80,000 ft band,
+# 75,000 ft reach) at the worst aspect: the B-52 (signature 100, B52.ECM) and the F-15E (100, F15.ECM) stay
+# above the noise out to the whole band, so their ring stays 77,000 ft; the B-1B (40, F18.ECM) is seen only
+# to 53,996 ft, a 55,996 ft ring; the B-2 (1, F18.ECM) to 8,537 ft, a 10,537 ft ring (18,000 clean).
+JAMMED_RING_FT = {"B-52": 77_000.0, "B-1B": 55_996.0, "F-15E": 77_000.0}
+B2_JAMMED_RING_FT = 10_537.0
+# The B-2's open-bay ring, jammed: 10,456 + 2,000 (19,596 clean).
+B2_JAMMED_BAY_RING_FT = 12_456.0
+
+
+def site_rings(run: Run, name: str) -> list[tuple[float, float, str]]:
+    """The SITERING lines of the run for the site `name`: (clean_ft, ring_ft, jammer)."""
+    return [(number(f.get("clean_ft")), number(f.get("ring_ft")), f.get("jammer", ""))
+            for f in run.of("SITERING") if f.get("name") == name]
+
+
+def jammer_ring_problems(output: str) -> list[str]:
+    """`ai-strike-jammer-rings`: a B-1B and an F-15E, each with its working jammer, 14 nm from the Ukraine
+    column with one SA-6 beyond it. Each reports the SA-6 ring it plans with and the ring it would plan with
+    its jammer off (SITERING). The F-15E's echo stays above its jammer's noise out to the SA-6's whole band,
+    so its ring is the clean one; the B-1B's is held to the 53,996 ft the SA-6 burns through its jammer at,
+    a 55,996 ft ring, well inside the clean one. (The B-52 would keep its ring too, but in this geometry it
+    never learns of the SA-6 before it is shot down; a unit test pins its numbers.)"""
+    runs = parse_runs(output)
+    if len(runs) != 2:
+        return [f"expected two strike runs, got {len(runs)}"]
+    problems: list[str] = []
+    for label, run in zip(("B-1B", "F-15E"), runs):
+        rings = site_rings(run, "SA-6")
+        if not rings:
+            problems.append(f"{label}: no SITERING line for the SA-6")
+            continue
+        clean, ring, jammer = rings[0]
+        if jammer != "yes":
+            problems.append(f"{label}: planned without its jammer ({rings[0]})")
+        if label == "F-15E" and abs(ring - clean) > 1:
+            problems.append(f"F-15E: jammed SA-6 ring {ring:.0f} ft, want the clean {clean:.0f}")
+        if label == "B-1B" and not (abs(ring - JAMMED_RING_FT["B-1B"]) <= 50 and ring < clean - 5_000):
+            problems.append(f"B-1B: SA-6 ring {ring:.0f} ft (clean {clean:.0f}), want {JAMMED_RING_FT['B-1B']:.0f}")
     return problems
 
 
@@ -3190,12 +3250,32 @@ def scenarios() -> list[Scenario]:
     ))
     extra.append(Scenario(
         name="ai-strike-stealth-b2-bay", lane="flight",
-        args=pilot_run("UKR", "QUCOL", "--aircraft", "b2", "--station", "0", "--load", "AGM65G", *sam3, *sa6_short),
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b2", "--station", "0", "--load", "AGM65G", *sam3, *sa6_short,
+                       "--ecm-failed"),
         timeout=900, expect=[r"PLAN", r"BAY", r"RELEASE", r"SITEPASS"], check=stealth_bay_problems,
         notes="SAM-3: a B-2 with an AGM-65G in its bay and an SA-6 8,000 ft short of the target. Its usual release is "
               "outside the 18,000 ft ring its closed bay makes and inside the 21,596 ft ring the open doors make, so it "
               "plans its release farther out, opens the doors 28,167 ft from the SA-6 and releases 23,995 ft from it, "
-              "and is not shot down. Before SAM-3 it ignored the SA-6 and overflew it.",
+              "and is not shot down. Before SAM-3 it ignored the SA-6 and overflew it. Update RADAR-MERGE "
+              "(2026-11-17): it starts with its ECM failed (`--ecm-failed`), since a working jammer shrinks its rings "
+              "to 10,537 and 12,456 ft, which this geometry cannot sit between.",
+    ))
+    # RADAR-MERGE (2026-11-17): the rings a jamming aircraft plans with.
+    rings = ["--from", "14", "--seconds", "120", "--site-pass", *sa6_beyond]
+    extra.append(Scenario(
+        name="ai-strike-jammer-rings", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b1b", "--load", "MK82", "--count", "20", "--altitude", "20000",
+                       *rings),
+        timeout=600,
+        then=[
+            Step(pilot_run("UKR", "QUCOL", "--aircraft", "f15e", "--station", "1", "--load", "AGM65G", *rings),
+                 timeout=600),
+        ],
+        expect=[r"SITERING"], check=jammer_ring_problems,
+        notes="RADAR-MERGE: a B-1B and an F-15E, 14 nm from the Ukraine column with one SA-6 beyond it, each report "
+              "the SA-6 ring they plan with (SITERING): the AI jams inside a radar's ring, so the ring is the range "
+              "the SA-6 burns through its jammer at the worst aspect. The F-15E keeps its clean ring (its echo beats "
+              "the noise to the whole band); the B-1B's falls to 55,996 ft.",
     ))
     extra.append(Scenario(
         name="ai-strike-stealth-control-2s6", lane="flight",

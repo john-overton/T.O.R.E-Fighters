@@ -115,13 +115,16 @@ pub(super) fn step(
             .map_or(live::NO_SIDE, |t| t.side);
         // What a radar site sees of this aircraft, from its own combat row:
         // every threat ring and cover it plans with is sized by it
-        // (docs/spec/ai-strike.md, "Stealth against threat rings").
+        // (docs/spec/ai-strike.md, "Stealth against threat rings"), with
+        // its working radar jammer, which it runs inside a radar's ring
+        // (RADAR-MERGE, 2026-11-17).
         let echo = state
             .targets
             .iter()
             .find(|t| t.id == id)
             .map_or(PlannedEcho::FULL, |t| {
                 PlannedEcho::of(&t.signature, t.configuration)
+                    .jamming(t.jammer.as_ref().filter(|j| live::radiates(j)))
             });
         let designator = config.sight_sensor().is_some_and(|s| s.laser);
         // A cockpit a human left keeps the human's bomb sight mode.

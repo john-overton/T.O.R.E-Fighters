@@ -1631,3 +1631,44 @@ value; the model and its numbers are in the
 - **Driver line.** `--a2g-run --pilot ai` prints `ai-strike: JAMMER t=.. state=on|off locked= guided=
   threat= rings=distance/ring,...` (nautical miles, nearest first) whenever the striker's jammer switches;
   `ai-strike-b52-jammer` checks the switch happens inside a ring and never off inside one.
+
+## Update RADAR-MERGE (2026-11-17): jammed threat rings
+
+The radar integration round wired SAM-2's live jammers into SAM-3's rings. An AI aircraft jams inside a hostile radar's
+clean detection range (SAM-2's rule), so once inside its ring that radar sees it only at the range it burns through the
+jammer. The ring a jamming aircraft plans with is now that jammed range (the smaller of it and the site's reach, plus the
+2,000 ft margin). Agent decision, fitted; the law and its test are in the
+[radar guide](../radar.md#update-radar-merge-2026-11-17-jammed-threat-rings).
+
+| Rule | Value | Label |
+| --- | --- | --- |
+| Who plans jammed | An aircraft whose combat row carries a working radar jammer: installed, reviewed, undamaged, with the radar-deception mode and a strength above 0. Others keep SAM-3's clean rings | decision, agent |
+| The jammed range | Where the live surface receiver's range against the aircraft, with its own jammer on, equals the distance: the same burn-through law (`sensors::surface::self_jammed_range_ft`), at the worst aspect, clean configuration (an open bay for a bay store's release point, as SAM-3) | spec-derived (SAM-2's law); decision, agent (planning with it) |
+| Every ring site | Unchanged list (the SAM-3 table above): they all read `PlannedEcho::detection_ft`, which now gives the jammed range | decision, agent |
+
+**Ring sizes, worst aspect, clean, before / after (feet):**
+
+| Aircraft | SA-6 (75,000 / 80,000) | SA-2 (95,000 / 150,000) |
+| --- | ---: | ---: |
+| B-52 | 77,000 / 77,000 | 97,000 / 97,000 |
+| F-15E | 77,000 / 77,000 | 97,000 / 97,000 |
+| B-1B | 77,000 / 55,996 | 97,000 / 77,895 |
+| B-2 | 18,000 / 10,537 | 32,000 / 14,000 |
+| F-22A | 52,596 / 24,612 | 96,868 / 39,947 |
+| F-22N | 77,000 / 52,563 | 97,000 / 86,853 |
+| Rafale C | 77,000 / 62,369 | 97,000 / 86,853 |
+| X-31 | 77,000 / 77,000 | 97,000 / 97,000 |
+
+The B-52 and F-15E keep their rings: at the belly their echo beats the jammer's noise out to the SA-6's whole band, and the
+SA-2 sees them jammed at 120,000 ft, beyond its 95,000 ft reach. The F-117 has no jammer. In the battery's seed-1 layout the
+SA-6's launch reach is 67,500 ft, so a full ring there reads 69,500 ft and the B-1B's jammed one 55,996.
+
+**What changes in flight.** The B-1B, B-2, F-22A, F-22N and Rafale plan nearer to radar SAM sites: a stand-off release, the
+turn away, the threat level and a helicopter-style hold-off all use the smaller rings. The B-2 of `ai-strike-stealth-sa6`
+plans with 10,537 ft and still releases its AGM-65G 28,289 ft out. `ai-strike-stealth-b2-bay` starts its B-2 with the ECM
+failed (`--ecm-failed`), keeping SAM-3's clean open-bay test; `ai-strike-jammer-rings` shows the B-1B's ring held to
+55,996 ft and the F-15E's whole.
+
+Update (RADAR-MERGE, 2026-11-17) to the SAM-3 "Not modelled" row above ("Jamming is SAM-2's ... returns 1 today"): wired,
+see this section. To "Which aircraft change": with a working jammer the B-1B, F-22N and Rafale now leave the full-size SA-6
+ring too.
