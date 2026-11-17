@@ -26,6 +26,7 @@ use tore_sim::combat::live::{self, GuidedMode, ReleaseAim, StrikeCockpit, Strike
 use tore_sim::combat::missiles::{self, Flight, LaunchMode, Motion, seeker};
 use tore_sim::combat::sight::SightMode;
 use tore_sim::combat::{FallState, ballistics, guided, launch_speed};
+use tore_sim::sensors::surface::PlannedEcho;
 
 /// The anti-radiation and radar seeker signatures (docs/formats/radar.md).
 const ANTI_RADIATION: u8 = 4;
@@ -112,6 +113,16 @@ pub(super) fn step(
             .iter()
             .find(|t| t.id == id)
             .map_or(live::NO_SIDE, |t| t.side);
+        // What a radar site sees of this aircraft, from its own combat row:
+        // every threat ring and cover it plans with is sized by it
+        // (docs/spec/ai-strike.md, "Stealth against threat rings").
+        let echo = state
+            .targets
+            .iter()
+            .find(|t| t.id == id)
+            .map_or(PlannedEcho::FULL, |t| {
+                PlannedEcho::of(&t.signature, t.configuration)
+            });
         let designator = config.sight_sensor().is_some_and(|s| s.laser);
         // A cockpit a human left keeps the human's bomb sight mode.
         let kept = state.kept(id).is_some();
@@ -293,6 +304,7 @@ pub(super) fn step(
             shots,
         };
         if let Some(actor) = wings.mission.actor_mut(id) {
+            actor.set_radar_echo(echo);
             actor.set_strike_inputs(inputs);
             actor.set_laser_set(laser_set);
         }

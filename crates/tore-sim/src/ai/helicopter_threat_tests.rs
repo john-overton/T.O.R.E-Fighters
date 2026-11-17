@@ -4,6 +4,7 @@
 use super::*;
 use crate::ai::awareness::ground::DefenseFacts;
 use crate::ai::targeting::Side;
+use crate::sensors::surface::PlannedEcho;
 
 fn defense(id: u32, at: Vector, missile: f64, gun: f64, working: bool) -> KnownDefense {
     KnownDefense {
@@ -14,6 +15,8 @@ fn defense(id: u32, at: Vector, missile: f64, gun: f64, working: bool) -> KnownD
             missile_reach_ft: missile,
             rotor_reach_ft: missile,
             gun_reach_ft: gun,
+            missile_band_ft: 0.,
+            gun_band_ft: 0.,
             radar: true,
             working,
             ship: false,
@@ -491,4 +494,154 @@ fn a_range_whose_shot_strikes_the_ground_is_never_planned() {
         ),
         "{plan:?}"
     );
+}
+
+/// An SA-6 class radar site: 75,000 ft of missile reach, an 80,000 ft band.
+fn sa6(id: u32, at: Vector) -> KnownDefense {
+    let mut d = defense(id, at, 75_000., 0., true);
+    d.facts.missile_band_ft = 80_000.;
+    d
+}
+
+fn echo(radar: f64) -> PlannedEcho {
+    PlannedEcho::of(
+        &crate::sensors::SignatureProfile {
+            radar,
+            ..crate::sensors::SignatureProfile::default()
+        },
+        crate::sensors::Configuration::CLEAN,
+    )
+}
+
+#[test]
+fn a_stealth_aircrafts_ring_is_the_range_the_radar_detects_it_at_plus_the_margin() {
+    let sites = [sa6(1, [0.; 3])];
+    // Signature 1, worst aspect 4: 16,000 ft of an 80,000 ft band.
+    let stealth = rings_for(sites.iter(), &echo(1.), false);
+    assert_eq!(stealth.len(), 1);
+    assert!((stealth[0].radius_ft - (16_000. + RING_MARGIN_FT)).abs() < 1e-6);
+    // With a bay open: 1.5 times the signature, the root on the range.
+    let open = rings_for(sites.iter(), &echo(1.), true);
+    assert!((open[0].radius_ft - (16_000. * 1.5_f64.sqrt() + RING_MARGIN_FT)).abs() < 1e-6);
+    // Signature 100, and a full echo: the full-size ring, whether or not
+    // the host described the aircraft.
+    for full in [echo(100.), PlannedEcho::FULL] {
+        let rings = rings_for(sites.iter(), &full, true);
+        assert_eq!(rings[0].radius_ft, 75_000. + RING_MARGIN_FT);
+    }
+    assert_eq!(rings(sites.iter())[0].radius_ft, 75_000. + RING_MARGIN_FT);
+}
+
+#[test]
+fn only_a_radar_guided_reach_shrinks_for_a_stealth_aircraft() {
+    // An infrared SAM and an eye-aimed gun (no band) keep their whole reach;
+    // a radar gun with a band is held in.
+    let mut infrared = defense(1, [0.; 3], 15_000., 0., true);
+    infrared.facts.radar = false;
+    let eye = defense(2, [0.; 3], 0., 6_000., true);
+    let mut radar_gun = defense(3, [0.; 3], 0., 7_500., true);
+    radar_gun.facts.gun_band_ft = 60_000.;
+    let defenses = [infrared, eye, radar_gun];
+    let sized = rings_for(defenses.iter(), &echo(1.), false);
+    assert_eq!(sized[0].radius_ft, 15_000. + RING_MARGIN_FT);
+    assert_eq!(sized[1].radius_ft, 6_000. + RING_MARGIN_FT);
+    // 0.2 of 60,000 ft is 12,000 ft: more than the gun's reach, so whole.
+    assert_eq!(sized[2].radius_ft, 7_500. + RING_MARGIN_FT);
+    // A weaker radar gun (a 20,000 ft band, 4,000 ft seen) is held to it.
+    let mut short = radar_gun;
+    short.facts.gun_band_ft = 20_000.;
+    let held = rings_for([short].iter(), &echo(1.), false);
+    assert_eq!(held[0].radius_ft, 4_000. + RING_MARGIN_FT);
+}
+
+#[test]
+fn a_dead_battery_radar_rings_nothing_for_a_stealth_aircraft_too() {
+    let mut d = sa6(1, [0.; 3]);
+    d.facts.working = false;
+    assert!(rings_for([d].iter(), &echo(1.), false).is_empty());
+}
+
+#[test]
+fn a_radar_site_threatens_a_point_only_out_to_where_it_sees_the_aircraft() {
+    use crate::ai::awareness::ground::{RecentWarnings, ThreatLevel, ThreatPicture};
+    let picture = ThreatPicture {
+        defenses: vec![sa6(1, [0.; 3])],
+        fighters: Vec::new(),
+    };
+    let quiet = RecentWarnings::default();
+    let level =
+        |point: Vector, echo: &PlannedEcho| picture.level_for(Side(1), &[point], quiet, echo);
+    // 30,000 ft from an SA-6 (75,000 ft reach, 80,000 ft band).
+    let point = [0., 0., 30_000.];
+    assert_eq!(level(point, &PlannedEcho::FULL), ThreatLevel::Missiles);
+    assert_eq!(level(point, &echo(100.)), ThreatLevel::Missiles);
+    assert_eq!(
+        picture.level(Side(1), &[point], quiet),
+        ThreatLevel::Missiles
+    );
+    assert_eq!(level(point, &echo(1.)), ThreatLevel::Clear);
+    // Inside the 16,000 ft it sees a signature-1 aircraft at, it threatens.
+    assert_eq!(level([0., 0., 15_000.], &echo(1.)), ThreatLevel::Missiles);
+    // A warning of the last 10 s is a threat whatever the echo.
+    let warned = RecentWarnings {
+        surface_to_air: true,
+        ..quiet
+    };
+    assert_eq!(
+        picture.level_for(Side(1), &[point], warned, &echo(1.)),
+        ThreatLevel::Missiles
+    );
+}
+
+#[test]
+fn the_documented_ring_table_for_the_sam_records() {
+    // docs/spec/ai-strike.md, update SAM-3: ring radius (with the margin) by site and
+    // PT radar signature; (launch reach, `zone0` band) from the retail records.
+    let sites = [
+        (
+            "SA-2",
+            95_000.,
+            150_000.,
+            [97_000., 96_868., 32_000., 38_742.],
+        ),
+        (
+            "SA-6",
+            75_000.,
+            80_000.,
+            [77_000., 52_596., 18_000., 21_596.],
+        ),
+        (
+            "SA-3",
+            54_000.,
+            100_000.,
+            [56_000., 56_000., 22_000., 26_495.],
+        ),
+        (
+            "SA-15",
+            36_000.,
+            80_000.,
+            [38_000., 38_000., 18_000., 21_596.],
+        ),
+        (
+            "2S6",
+            24_000.,
+            60_000.,
+            [26_000., 26_000., 14_000., 16_697.],
+        ),
+        ("ZSU-23", 7_500., 60_000., [9_500., 9_500., 9_500., 9_500.]),
+    ];
+    for (name, reach, band, want) in sites {
+        let mut site = defense(1, [0.; 3], reach, 0., true);
+        site.facts.missile_band_ft = band;
+        let ring = |radar: f64, bay: bool| rings_for([site].iter(), &echo(radar), bay)[0].radius_ft;
+        let got = [
+            ring(100., false),
+            ring(10., false),
+            ring(1., false),
+            ring(1., true),
+        ];
+        for (got, want) in got.iter().zip(want) {
+            assert!((got - want).abs() < 1., "{name}: {got} against {want}");
+        }
+    }
 }

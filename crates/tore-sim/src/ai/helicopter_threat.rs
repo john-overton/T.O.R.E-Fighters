@@ -34,6 +34,7 @@ use crate::ai::targeting::Side;
 use crate::ai::weapon_service::StationId;
 use crate::attitude::Vector;
 use crate::sensors::FEET_PER_NAUTICAL_MILE;
+use crate::sensors::surface::PlannedEcho;
 
 /// The margin a ring adds to a defence's reach (fitted, agent).
 pub const RING_MARGIN_FT: f64 = 2_000.;
@@ -105,16 +106,36 @@ pub struct Ring {
 /// ([`DefenseFacts::rotor_reach_ft`](crate::ai::awareness::ground::DefenseFacts),
 /// from its real launch gate; John, 2026-10-29), never less than its launch
 /// zone. A defence that reaches nothing (a lone search radar, a launcher
-/// whose battery radar is dead) has none.
+/// whose battery radar is dead) has none. Full-size: the rings a
+/// signature-100 aircraft plans with ([`rings_for`] sizes them for the
+/// aircraft that plans).
 pub fn rings<'a>(defenses: impl Iterator<Item = &'a KnownDefense>) -> Vec<Ring> {
+    rings_for(defenses, &PlannedEcho::FULL, false)
+}
+
+/// [`rings`] for an aircraft that shows `echo` (docs/spec/ai-strike.md,
+/// "Stealth against threat rings"; John, 2026-11-16: AI stealth aircraft take
+/// advantage of their stealth). A radar-guided site's reach is held to the
+/// range its radar detects that aircraft at
+/// ([`KnownDefense::missile_reach_for`]), so a stealthy aircraft's ring is
+/// the smaller of the site's detection range and its weapon's reach, never
+/// larger. Infrared and visual weapons keep their whole reach. `bay_open`
+/// plans the aircraft with a bay open (the release point of a store from a
+/// bay).
+pub fn rings_for<'a>(
+    defenses: impl Iterator<Item = &'a KnownDefense>,
+    echo: &PlannedEcho,
+    bay_open: bool,
+) -> Vec<Ring> {
     defenses
         .filter_map(|d| {
             let missiles = if d.facts.working {
-                d.facts.missile_reach_ft.max(d.facts.rotor_reach_ft)
+                d.missile_reach_for(echo, bay_open)
+                    .max(d.rotor_reach_for(echo, bay_open))
             } else {
                 0.
             };
-            let reach = missiles.max(d.facts.gun_reach_ft);
+            let reach = missiles.max(d.gun_reach_for(echo, bay_open));
             (reach > 0.).then_some(Ring {
                 id: d.id,
                 centre: d.position,
@@ -130,9 +151,12 @@ const CLASS_AIR_DEFENSE: u16 = 0x1000 | 0x800;
 /// The rings a helicopter of `side` knows from its ground picture: every
 /// known hostile defence whose missiles can guide, and the guns of the SAM
 /// and AAA sites and ships (a tank's gun does not ring the sky; fitted,
-/// agent).
+/// agent). Sized for the aircraft that holds the picture: a radar site's ring
+/// is held to the range its radar detects that aircraft at
+/// ([`GroundPicture::echo`], [`rings_for`]); a picture whose aircraft shows
+/// the full signature has the full-size rings.
 pub fn known_rings(picture: &GroundPicture, side: Side) -> Vec<Ring> {
-    rings_with(picture, side, true)
+    rings_with(picture, side, true, picture.echo(), false)
 }
 
 /// A hidden site that gave itself away by a launch this recently is still the
@@ -162,10 +186,24 @@ pub fn rings_before_shot(picture: &GroundPicture, side: Side, tick: u64) -> Vec<
 /// ([`DefenseFacts::missile_reach_ft`](crate::ai::awareness::ground::DefenseFacts)),
 /// not its reach at a helicopter.
 pub fn jet_rings(picture: &GroundPicture, side: Side) -> Vec<Ring> {
-    rings_with(picture, side, false)
+    rings_with(picture, side, false, picture.echo(), false)
 }
 
-fn rings_with(picture: &GroundPicture, side: Side, rotor: bool) -> Vec<Ring> {
+/// [`jet_rings`] with the aircraft planned with a bay open (`bay_open`), as
+/// at the release of a store from a bay: the bay's open doors show it to a
+/// radar from farther out (docs/spec/ai-strike.md, "Stealth against threat
+/// rings").
+pub fn jet_rings_bay(picture: &GroundPicture, side: Side, bay_open: bool) -> Vec<Ring> {
+    rings_with(picture, side, false, picture.echo(), bay_open)
+}
+
+fn rings_with(
+    picture: &GroundPicture,
+    side: Side,
+    rotor: bool,
+    echo: &PlannedEcho,
+    bay_open: bool,
+) -> Vec<Ring> {
     let class = |id: u32| {
         picture
             .seen()
@@ -195,7 +233,7 @@ fn rings_with(picture: &GroundPicture, side: Side, rotor: bool) -> Vec<Ring> {
             d
         })
         .collect();
-    rings(defenses.iter())
+    rings_for(defenses.iter(), echo, bay_open)
 }
 
 /// The ambush ring for a helicopter engaged at `own` by a threat on

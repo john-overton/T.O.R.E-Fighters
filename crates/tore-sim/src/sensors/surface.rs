@@ -21,6 +21,7 @@
 use super::{
     detection::Sighting,
     profile::RadarProfile,
+    signature::{Configuration, SignatureProfile},
     track::{Environment, Observable, Observer, Strobe, radar_ranges_ft, strobes},
 };
 use crate::attitude::{Basis, Vector};
@@ -113,6 +114,122 @@ impl<'a> Receiver<'a> {
         let range = self.range_within(target, reach, ground) * reach;
         range > 0. && distance <= range
     }
+}
+
+/// What a surface radar is planned to see of one aircraft, for the AI's threat
+/// rings (docs/spec/ai-strike.md, "Stealth against threat rings"): the
+/// aircraft's effective radar signature at the worst aspect it can show, with
+/// the bays closed and with a bay open. The host sets it from the aircraft's
+/// own combat row each step; a planner never reads a signature itself.
+///
+/// The worst aspect (`SignatureProfile::worst_effective_radar`: the greatest
+/// of the nose, beam and belly weights) is the conservative choice: a site
+/// that sees the aircraft from any direction, at any bank, sees no more than
+/// this. A cheaper rule than following the planned leg's own aspects, which
+/// the rings (circles) cannot carry; the ring is as large as the site could
+/// ever see, never smaller.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlannedEcho {
+    /// Gear and flaps up, bays closed: the planned configuration.
+    pub clean: f64,
+    /// The same with a bay open: the release point's, for a store from a bay.
+    pub bay_open: f64,
+}
+
+impl PlannedEcho {
+    /// A signature-100 aircraft's echo (and what an aircraft the host has not
+    /// described gets): every radar sees it out to its full band, so every
+    /// ring is the full-size one.
+    pub const FULL: Self = Self {
+        clean: 100.,
+        bay_open: 100.,
+    };
+
+    /// The echo of an aircraft with `signature` carrying `configuration`'s
+    /// external stores (a zero or invalid signature is [`Self::FULL`]): the planned configuration is clean (gear and flaps up,
+    /// bays closed), and the bay-open one differs by the open bay alone.
+    pub fn of(signature: &SignatureProfile, configuration: Configuration) -> Self {
+        let clean = Configuration {
+            gear: 0.,
+            flaps: 0.,
+            bay: 0.,
+            stores: configuration.stores,
+        };
+        let echo = Self {
+            clean: signature.worst_effective_radar(clean),
+            bay_open: signature.worst_effective_radar(Configuration { bay: 1., ..clean }),
+        };
+        // An aircraft the host has not described (no signature in its row) is
+        // planned at full size, never as an invisible one.
+        if echo.clean.is_finite() && echo.clean > 0. {
+            echo
+        } else {
+            Self::FULL
+        }
+    }
+
+    /// The effective signature to plan with.
+    pub fn effective(&self, bay_open: bool) -> f64 {
+        if bay_open { self.bay_open } else { self.clean }
+    }
+
+    /// The range at which a surface radar whose record's band is `band_ft`
+    /// (its range against a signature-100 aircraft) detects this aircraft,
+    /// feet: [`planned_range_ft`] of the planned signature.
+    pub fn detection_ft(&self, band_ft: f64, bay_open: bool) -> f64 {
+        planned_range_ft(
+            band_ft,
+            self.effective(bay_open),
+            self.jamming_factor(band_ft),
+        )
+    }
+
+    /// **The jammer hook (SAM-2).** The share of its detection range a
+    /// radar keeps against this aircraft's jammer, 0 to 1. One function, so
+    /// the live jammers of slice SAM-2 shrink every threat ring in one place
+    /// ([`Self::detection_ft`] is the only reader); today no jammer is
+    /// modelled in the rings and it is 1 for every radar.
+    fn jamming_factor(&self, _band_ft: f64) -> f64 {
+        1.
+    }
+
+    /// A radar's ring against this aircraft: `reach_ft`, the farthest its
+    /// weapon is launched, held to [`Self::detection_ft`] of its `band_ft`.
+    /// `band_ft` 0 is a weapon that does not guide by radar (infrared,
+    /// visual): stealth does nothing against it and the reach is kept. An
+    /// aircraft the radar sees out to its whole band (signature 100 at the
+    /// worst aspect or more) keeps the reach whole, whatever the band: no
+    /// ring ever grows, and a signature-100 aircraft's rings are exactly the
+    /// full-size ones.
+    pub fn ring_reach_ft(&self, reach_ft: f64, band_ft: f64, bay_open: bool) -> f64 {
+        if band_ft <= 0. || reach_ft <= 0. {
+            return reach_ft;
+        }
+        let detected = self.detection_ft(band_ft, bay_open);
+        if detected >= band_ft {
+            reach_ft
+        } else {
+            reach_ft.min(detected)
+        }
+    }
+}
+
+impl Default for PlannedEcho {
+    fn default() -> Self {
+        Self::FULL
+    }
+}
+
+/// The range at which a radar whose record's band is `band_ft` detects an
+/// aircraft showing `effective` signature: the very range law the surface
+/// radars and the aircraft radars share ([`super::detection::effective_range_ft`]),
+/// with the look-down clutter and the Doppler notch left out (a radar below
+/// its target meets no clutter, and the surface receiver has no notch, so
+/// this is what [`Receiver::range_ft`] gives for such a target) and
+/// `jamming` the factor of [`PlannedEcho::jamming_factor`]. Zero for an
+/// aircraft that returns no echo.
+pub fn planned_range_ft(band_ft: f64, effective: f64, jamming: f64) -> f64 {
+    super::detection::effective_range_ft(band_ft, effective / 100., 1., 1., jamming)
 }
 
 /// The antenna looks from a level frame: its angles never gate (the volume
@@ -322,5 +439,177 @@ mod tests {
         assert!(hill.range_ft(&low, &ground) < NOMINAL_FT * 0.6);
         // A radar below its target never meets the clutter term.
         assert!((flat_site.range_ft(&low, &ground) - NOMINAL_FT).abs() < 1e-6);
+    }
+
+    /// A clean aircraft of PT signature `radar` as the host describes it to
+    /// the planner.
+    fn echo_of(radar: f64) -> PlannedEcho {
+        PlannedEcho::of(
+            &SignatureProfile {
+                radar,
+                ..SignatureProfile::default()
+            },
+            Configuration::CLEAN,
+        )
+    }
+
+    #[test]
+    fn the_planned_range_is_the_receivers_range_at_the_worst_aspect() {
+        // A signature-1 aircraft with a radar overhead: the belly, 4 times
+        // the nose-on signature, is the receiver's own answer, and the
+        // planned range is that answer (the same law, not a copy).
+        let mut top = nose_on(1.);
+        top.position = [0., 40_000., 100.];
+        top.basis = Basis::new(0., 0., 0.);
+        let seen = range(&top);
+        let planned = echo_of(1.).detection_ft(NOMINAL_FT, false);
+        assert!((planned - NOMINAL_FT * 0.2).abs() < 1e-6, "{planned}");
+        assert!((planned - seen).abs() < 100., "{planned} {seen}");
+        // The jamming hook leaves the planned range whole today.
+        assert_eq!(planned, planned_range_ft(NOMINAL_FT, 4., 1.));
+    }
+
+    #[test]
+    fn no_receiver_sees_a_stealth_aircraft_beyond_its_planned_range() {
+        // Every direction and bank the SA-6 class radar can see a signature-1
+        // aircraft from, clean and with the bay open and gear down: never
+        // beyond the range the planner draws its ring at.
+        let planned = [
+            (
+                Configuration::CLEAN,
+                echo_of(1.).detection_ft(NOMINAL_FT, false),
+            ),
+            (
+                Configuration {
+                    bay: 1.,
+                    ..Configuration::CLEAN
+                },
+                echo_of(1.).detection_ft(NOMINAL_FT, true),
+            ),
+        ];
+        for (configuration, ring) in planned {
+            for azimuth in (0..360).step_by(15) {
+                for bank in [-1.5, -0.7, 0., 0.7, 1.5] {
+                    for height in [10., 5_000., 20_000., 40_000.] {
+                        let a = (azimuth as f64).to_radians();
+                        let mut target =
+                            aircraft(1., [30_000. * a.sin(), height, 30_000. * a.cos()]);
+                        target.configuration = configuration;
+                        target.basis = Basis::new(a * 0.5, 0., bank);
+                        let seen = range(&target);
+                        assert!(
+                            seen <= ring + 1e-6,
+                            "{seen} beyond {ring} at {azimuth} {bank}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_open_bay_widens_the_planned_range_by_the_root_of_one_and_a_half() {
+        let echo = echo_of(1.);
+        let closed = echo.detection_ft(NOMINAL_FT, false);
+        let open = echo.detection_ft(NOMINAL_FT, true);
+        assert!((open / closed - 1.5_f64.sqrt()).abs() < 1e-9);
+        // Gear and flaps are not part of the planned configuration.
+        let down = PlannedEcho::of(
+            &SignatureProfile {
+                radar: 1.,
+                ..SignatureProfile::default()
+            },
+            Configuration {
+                gear: 1.,
+                flaps: 1.,
+                ..Configuration::CLEAN
+            },
+        );
+        assert_eq!(down, echo);
+    }
+
+    #[test]
+    fn a_ring_is_the_smaller_of_the_detection_range_and_the_reach() {
+        let echo = echo_of(1.);
+        let detected = echo.detection_ft(NOMINAL_FT, false);
+        // A missile that reaches 75,000 ft of an 80,000 ft radar: held to
+        // what the radar sees.
+        assert_eq!(echo.ring_reach_ft(75_000., NOMINAL_FT, false), detected);
+        // A weapon with less reach than the radar sees keeps it.
+        assert_eq!(echo.ring_reach_ft(9_000., NOMINAL_FT, false), 9_000.);
+        // Never larger, whatever the inputs.
+        for reach in [0., 1., 9_000., 16_000., 75_000.] {
+            for radar in [0.5, 1., 10., 24., 25., 50., 100., 400.] {
+                for bay in [false, true] {
+                    let ring = echo_of(radar).ring_reach_ft(reach, NOMINAL_FT, bay);
+                    assert!(ring <= reach, "{ring} {reach}");
+                }
+            }
+        }
+        // No radar band (infrared, visual): stealth does nothing.
+        assert_eq!(echo.ring_reach_ft(15_000., 0., false), 15_000.);
+    }
+
+    #[test]
+    fn a_signature_100_aircraft_keeps_every_ring_exactly() {
+        // The record's band is the range against signature 100, so even a
+        // weapon whose reach is beyond its radar band (the energy rules'
+        // reach at a helicopter) keeps it for an aircraft the radar sees at
+        // the whole band, from signature 25 up (4 times that is 100).
+        for radar in [25., 50., 100., 120., 400.] {
+            for bay in [false, true] {
+                let echo = echo_of(radar);
+                for (reach, band) in [(95_000., 150_000.), (60_000., 50_000.), (7_500., 60_000.)] {
+                    assert_eq!(echo.ring_reach_ft(reach, band, bay), reach, "{radar}");
+                }
+            }
+        }
+        assert_eq!(
+            PlannedEcho::FULL.ring_reach_ft(75_000., 80_000., true),
+            75_000.
+        );
+        assert_eq!(PlannedEcho::default(), PlannedEcho::FULL);
+        // A stealth aircraft is held in.
+        assert!(echo_of(10.).ring_reach_ft(75_000., NOMINAL_FT, false) < 75_000.);
+    }
+
+    #[test]
+    fn stores_widen_the_planned_range() {
+        let signature = SignatureProfile {
+            radar: 1.,
+            ..SignatureProfile::default()
+        };
+        let clean = PlannedEcho::of(&signature, Configuration::CLEAN);
+        let tanks = PlannedEcho::of(
+            &signature,
+            Configuration::carrying(Stores {
+                count: 2.,
+                lbs: 2_000.,
+            }),
+        );
+        // 3 per store and 2 per thousand pounds: 10 on top of 1, then 4 for
+        // the belly: 44 against 4.
+        assert!((tanks.clean - 44.).abs() < 1e-9 && (clean.clean - 4.).abs() < 1e-9);
+        assert!(tanks.detection_ft(NOMINAL_FT, false) > clean.detection_ft(NOMINAL_FT, false) * 3.);
+    }
+
+    #[test]
+    fn an_aircraft_with_no_signature_is_planned_at_full_size() {
+        let none = SignatureProfile {
+            radar: 0.,
+            ..SignatureProfile::default()
+        };
+        assert_eq!(
+            PlannedEcho::of(&none, Configuration::CLEAN),
+            PlannedEcho::FULL
+        );
+        let nan = SignatureProfile {
+            radar: f64::NAN,
+            ..SignatureProfile::default()
+        };
+        assert_eq!(
+            PlannedEcho::of(&nan, Configuration::CLEAN),
+            PlannedEcho::FULL
+        );
     }
 }

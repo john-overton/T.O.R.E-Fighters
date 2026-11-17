@@ -2321,6 +2321,126 @@ def tu26_as16_problems(output: str) -> list[str]:
     return as16_antiship_problems(output, "Tu26", "Tu-26 AS-16", "1", TU26_AS16_CELL, doors=False)
 
 
+# SAM-3 (2026-11-16): stealth against threat rings (docs/spec/ai-strike.md, "Stealth against threat
+# rings"). An SA-6 radar band is 80,000 ft; a PT signature-1 aircraft at the worst aspect (4 times) is
+# detected at 0.2 of it, 16,000 ft, so its ring is 18,000 ft with the 2,000 ft margin, and 1.5 times the
+# signature with a bay open (the root, 1.2247, on the range) makes it 19,596 + 2,000 = 21,596 ft.
+STEALTH_RING_FT = 18_000.0
+STEALTH_BAY_RING_FT = 21_596.0
+# A signature-100 aircraft's SA-6 ring is its whole 75,000 ft launch reach plus the margin.
+SA6_FULL_RING_FT = 77_000.0
+# The 2S6's (SA-19 record) 24,000 ft reach plus the margin.
+SA19_FULL_RING_FT = 26_000.0
+
+
+def site_pass(run: Run, name: str) -> float:
+    """The nearest the striker came to the hostile site `name` (a SITEPASS line), feet; nan if none."""
+    for f in run.of("SITEPASS"):
+        if f.get("name") == name:
+            return number(f.get("closest_ft"))
+    return math.nan
+
+
+def stealth_sa6_problems(output: str) -> list[str]:
+    """`ai-strike-stealth-sa6`: four runs on `~QUCOL` with one SA-6 left standing 4,000 ft beyond the
+    target and an AGM-65G (a bay store on the B-2 and F-117, a pylon one on the others), 14 nm out: a
+    B-2, an F-117, a B-52 and an F-15E. The two stealth aircraft release and are not lost, and the
+    B-2, which plans a stand-off release (a PLAN line) from outside the ring its own signature makes
+    (18,000 ft, 21,596 with the doors open), stays outside it. The B-52 and the F-15E, signature 100,
+    see the SA-6's whole 77,000 ft ring: no stand-off release is possible and no PLAN is made."""
+    runs = parse_runs(output)
+    if len(runs) != 4:
+        return [f"expected four strike runs, got {len(runs)}"]
+    b2, f117, b52, f15e = runs
+    problems: list[str] = []
+    for label, run in (("B-2", b2), ("F-117", f117)):
+        if not run.of("RELEASE"):
+            problems.append(f"{label}: no release")
+        if run.of("LOST"):
+            problems.append(f"{label}: lost to the SA-6")
+        if not run.of("KILL"):
+            problems.append(f"{label}: did not destroy its target")
+    if not b2.of("PLAN"):
+        problems.append("B-2: made no stand-off plan against a ring its signature shrinks")
+    near = site_pass(b2, "SA-6")
+    if not near >= STEALTH_RING_FT:
+        problems.append(f"B-2: came {near} ft from the SA-6, inside the {STEALTH_RING_FT:.0f} ft ring it plans with")
+    for f in b2.of("BAY"):
+        if f.get("state") == "open" and not number(f.get("sam_ft")) >= STEALTH_BAY_RING_FT:
+            problems.append(f"B-2: opened its doors {f.get('sam_ft')} ft from the SA-6, inside {STEALTH_BAY_RING_FT:.0f} ft")
+    if not site_pass(f117, "SA-6") < 5_000:
+        problems.append(f"F-117: closest to the SA-6 {site_pass(f117, 'SA-6')} ft, want it over the site (under 5,000 ft)")
+    for label, run in (("B-52", b52), ("F-15E", f15e)):
+        if run.of("PLAN"):
+            problems.append(f"{label}: made a stand-off plan under a full-size SA-6 ring")
+        if run.of("RELEASE"):
+            problems.append(f"{label}: released inside the SA-6's ring")
+        if not site_pass(run, "SA-6") >= 20_000:
+            problems.append(f"{label}: came {site_pass(run, 'SA-6')} ft from the SA-6, want 20,000 or more")
+    return problems
+
+
+def stealth_bay_problems(output: str) -> list[str]:
+    """`ai-strike-stealth-b2-bay`: an AI B-2 with an AGM-65G in its bay, an SA-6 8,000 ft short of the
+    target on its line in. Its usual release (28,289 ft out) is 20,289 ft from the SA-6: outside the
+    18,000 ft ring its closed bay makes and inside the 21,596 ft ring its open doors make. It plans its
+    release farther out, and opens the doors outside the open-bay ring (a BAY line with `sam_ft`), then
+    releases from outside it too, and is not lost."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run = runs[0]
+    problems: list[str] = []
+    plans = run.of("PLAN")
+    if not plans:
+        problems.append("no stand-off plan")
+    elif not max(number(f.get("range_ft")) for f in plans) > 29_500:
+        problems.append(f"plans only to {max(number(f.get('range_ft')) for f in plans)} ft: the open-bay ring should push it past 29,500")
+    opens = [f for f in run.of("BAY") if f.get("state") == "open"]
+    if not opens:
+        problems.append("the doors never opened")
+    for f in opens:
+        if not number(f.get("sam_ft")) >= STEALTH_BAY_RING_FT:
+            problems.append(f"the doors opened {f.get('sam_ft')} ft from the SA-6, inside the {STEALTH_BAY_RING_FT:.0f} ft open-bay ring")
+    if not run.of("RELEASE"):
+        problems.append("no release")
+    if run.of("LOST"):
+        problems.append("lost to the SA-6")
+    if not run.of("KILL"):
+        problems.append("did not destroy its target")
+    near = site_pass(run, "SA-6")
+    if not near >= STEALTH_RING_FT:
+        problems.append(f"came {near} ft from the SA-6, inside its {STEALTH_RING_FT:.0f} ft ring")
+    return problems
+
+
+def stealth_control_problems(output: str) -> list[str]:
+    """`ai-strike-stealth-control-2s6`: an F-15E (signature 100) with an AGM-65G against a target a
+    lone 2S6 covers (24,000 ft reach, a 26,000 ft ring) stands off as before: a plan outside the full
+    ring, the release from outside it, never nearer the site than its reach, and is not lost."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run = runs[0]
+    problems: list[str] = []
+    plans = run.of("PLAN")
+    if not plans:
+        problems.append("no stand-off plan")
+    elif not min(number(f.get("range_ft")) for f in plans) >= SA19_FULL_RING_FT:
+        problems.append(f"planned a release at {min(number(f.get('range_ft')) for f in plans)} ft, inside the 2S6's full-size ring")
+    releases = run.of("RELEASE")
+    if not releases:
+        problems.append("no release")
+    elif not number(releases[0].get("range_ft")) >= SA19_FULL_RING_FT:
+        problems.append(f"released {releases[0].get('range_ft')} ft out, inside the 2S6's full-size ring")
+    if run.of("LOST"):
+        problems.append("lost")
+    near = site_pass(run, "2S6")
+    if not near >= SA19_FULL_RING_FT - 2_000:
+        problems.append(f"came {near} ft from the 2S6, inside its 24,000 ft reach")
+    return problems
+
+
 def _runs(skills_and_profiles, miss=True, **extra) -> list[dict]:
     wanted = []
     for skill, profile in skills_and_profiles:
@@ -2996,6 +3116,54 @@ def scenarios() -> list[Scenario]:
         notes="An AI Su-34 with two AGM-84E on its outer wing pylons, 15 nm from the Ukraine surface fleet: one "
               "Harpoon leaves each wing, both hit the Krivak and it is destroyed (SU34-9). The run stops at "
               "40 s: the jet flies on to the fleet and is shot down at about 52 s (open).",
+    ))
+    # SAM-3 (2026-11-16): AI stealth aircraft size the threat rings by their own signature. Seed 1's
+    # defences with every site but one moved 500,000 ft away: a lone SA-6 (id 0x5000000f) placed where
+    # the scenario needs it. The AI strikers start 14 nm out so the picture knows the SA-6 before the
+    # release.
+    lone_sa6 = ["--defenses", "0", "1", "--surface-seed", "1",
+                *(arg for site in ("0x50000009", "0x5000000b", "0x5000000c", "0x50000010", "0x50000018")
+                  for arg in ("--place-site", f"{site},90,500000"))]
+    sa6_beyond = [*lone_sa6, "--place-site", "0x5000000f,0,4000"]
+    sa6_short = [*lone_sa6, "--place-site", "0x5000000f,180,8000"]
+    sam3 = ["--from", "14", "--seconds", "200", "--follow-egress", "--site-pass"]
+    extra.append(Scenario(
+        name="ai-strike-stealth-sa6", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b2", "--station", "0", "--load", "AGM65G", *sam3, *sa6_beyond),
+        timeout=900,
+        then=[
+            Step(pilot_run("UKR", "QUCOL", "--aircraft", "f117", "--station", "0", "--load", "AGM65G", *sam3,
+                           *sa6_beyond), timeout=900),
+            Step(pilot_run("UKR", "QUCOL", "--aircraft", "b52", "--station", "1", "--load", "AGM65G", *sam3,
+                           *sa6_beyond), timeout=900),
+            Step(pilot_run("UKR", "QUCOL", "--aircraft", "f15e", "--station", "1", "--load", "AGM65G", *sam3,
+                           *sa6_beyond), timeout=900),
+        ],
+        expect=[r"SITEPASS", r"summary"], check=stealth_sa6_problems,
+        notes="SAM-3: a B-2, an F-117, a B-52 and an F-15E each strike the Ukraine column with an AGM-65G, 14 nm out, "
+              "with one SA-6 4,000 ft beyond the target. The SA-6 ring of a signature-100 aircraft is 77,000 ft: the "
+              "B-52 and the F-15E can plan no release outside it and are shot down without one. The B-2 and the F-117 "
+              "release and live: the F-117 flies right over the site, the B-2 plans a stand-off release outside its "
+              "own 18,000 ft ring (a PLAN line) and stays out of it.",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-stealth-b2-bay", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b2", "--station", "0", "--load", "AGM65G", *sam3, *sa6_short),
+        timeout=900, expect=[r"PLAN", r"BAY", r"RELEASE", r"SITEPASS"], check=stealth_bay_problems,
+        notes="SAM-3: a B-2 with an AGM-65G in its bay and an SA-6 8,000 ft short of the target. Its usual release is "
+              "outside the 18,000 ft ring its closed bay makes and inside the 21,596 ft ring the open doors make, so it "
+              "plans its release farther out, opens the doors 28,167 ft from the SA-6 and releases 23,995 ft from it, "
+              "and is not shot down. Before SAM-3 it ignored the SA-6 and overflew it.",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-stealth-control-2s6", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "f15e", "--station", "1", "--load", "AGM65G", "--from", "14",
+                       "--seconds", "200", "--follow-egress", "--site-pass", "--defenses", "0", "1",
+                       "--surface-seed", "8"),
+        timeout=900, expect=[r"PLAN", r"RELEASE", r"SITEPASS"], check=stealth_control_problems,
+        notes="SAM-3 control: an F-15E (signature 100) with an AGM-65G against the target a lone 2S6 covers still "
+              "stands off as before: its plan and its release are outside the 26,000 ft full-size ring and it is not "
+              "lost.",
     ))
     return extra + [
         Scenario(

@@ -280,6 +280,34 @@ pub struct Arms {
 }
 
 impl Arms {
+    /// The band of the radar that guides the unit's missiles (or, with
+    /// `missile` false, its guns), feet: the record's search range against a
+    /// signature-100 aircraft, the very number the surface radar model scales
+    /// by the aircraft's signature ([`tore_sim::sensors::surface`]). Zero
+    /// unless every missile (or gun) the unit fires is radar-directed: a unit
+    /// with an infrared missile or an eye-aimed gun keeps its whole reach in
+    /// the AI's threat ring, since stealth does nothing against either
+    /// (docs/spec/ai-strike.md, "Stealth against threat rings"). The farthest
+    /// band when several radars guide.
+    pub fn radar_band_ft(&self, missile: bool) -> f64 {
+        let mut weapons = self
+            .weapons
+            .iter()
+            .filter(|w| matches!(w.kind, Kind::Missile) == missile)
+            .peekable();
+        if weapons.peek().is_none() {
+            return 0.;
+        }
+        let mut band: f64 = 0.;
+        for w in weapons {
+            match &w.radar {
+                Some(radar) => band = band.max(radar.search.maximum_ft),
+                None => return 0.,
+            }
+        }
+        band
+    }
+
     /// Where the unit stands this tick: its mover's pose for a unit that
     /// follows a route, else where the mission put it.
     pub fn place(&self, state: Option<&super::SurfaceUnitState>) -> Place {

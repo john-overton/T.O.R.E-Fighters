@@ -1055,3 +1055,25 @@ Update (B1B-7, 2026-11-16): the B-1B's radar row is `F18R.SEE`, already in the A
 no preset was added and none moved; a test pins the record (`sensors::profile::tests::the_b1b_radar_row_is_the_reviewed_advanced_f18_record`).
 Its RCS page reads `SIG 40` closed and `SIG 60` with the three bays open (the open-bay term of 1.5 reaches
 the RCS page only, as for the F-22, F-117, B-2 and B-52). See [the B-1B section](formats/aircraft-variety.md#b-1b-lancer-ordnance-sensors-hud-and-cockpit-b1b-67-2026-11-16).
+
+## Update (SAM-3, 2026-11-16): the AI plans against the same detection range
+
+John asked on 2026-11-16 for "AI stealth aircraft taking advantage of stealth". The SAM-1 surface radar detects an
+aircraft at `band * sqrt(effective_signature / 100)`, capped at the band; the AI's threat rings now read the same law
+(agent decision, fitted). The rings, the places that read them and the numbers are in
+[AI strike, update SAM-3](spec/ai-strike.md#update-sam-3-2026-11-16-stealth-against-threat-rings); the radar side is:
+
+- **One function.** `tore_sim::sensors::surface::planned_range_ft(band, effective, jamming)` is
+  `detection::effective_range_ft` with no clutter and no notch, which is what `Receiver::range_ft` gives for a radar below
+  its target (the case a ring is for). A test pins it against the receiver at the worst aspect, and another pins that no
+  receiver sees a signature-1 aircraft beyond it from any direction, bank or configuration.
+- **The worst aspect.** `SignatureProfile::worst_effective_radar` reads `effective_radar` along the aircraft's nose, beam
+  and belly and takes the greatest, so the aspect weights stay profile fields (1, 2 and 4 by default, so a signature-1
+  aircraft is planned at 4, a range of 0.2 of the band). The planned configuration is clean (gear and flaps up, bays shut);
+  `PlannedEcho::bay_open` is the same with the bay at 1 (the 1.5 term, a range 1.2247 times larger), for the release point of
+  a store from a bay.
+- **The jammer hook.** `PlannedEcho::jamming_factor` is the one function where SAM-2's live jammers shrink every threat
+  ring's detection range; it returns 1 today and nothing else needs to change.
+- **Unchanged:** the RCS page, the radar missile seekers and every aircraft radar. The surface receiver's behaviour is the
+  one SAM-1 gave it.
+

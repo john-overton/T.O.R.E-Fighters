@@ -425,10 +425,7 @@ fn choose(s: &mut Strike, cx: &Context<'_>) {
     let target_at = known_position(cx.picture, target)
         .or_else(|| cx.inputs.solution.map(|sol| sol.target_position))
         .unwrap_or(own.position);
-    let threat = cx
-        .picture
-        .threats()
-        .level(cx.side, &[target_at], cx.warnings);
+    let threat = cx.picture.threat_level(cx.side, &[target_at], cx.warnings);
     let store = match s.forced_station {
         Some(station) => cx
             .inputs
@@ -590,10 +587,7 @@ fn plan(
     search: bool,
 ) -> Option<threat::Plan> {
     let store = choose_store(&cx.inputs.stores, cx.inputs.designator);
-    let threat_level = cx
-        .picture
-        .threats()
-        .level(cx.side, &[target_at], cx.warnings);
+    let threat_level = cx.picture.threat_level(cx.side, &[target_at], cx.warnings);
     let wanted = store.is_some_and(|st| choose_pass(st.kind, threat_level) == Pass::StandOff);
     plan_with(s, cx, target, target_at, store, wanted, search)
 }
