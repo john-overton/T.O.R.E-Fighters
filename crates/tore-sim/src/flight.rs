@@ -671,6 +671,19 @@ impl State {
             None
         }
     }
+    /// What every radar reads of the gear, flaps and bay doors now: their
+    /// actual travel, never the switches (docs/radar.md, "Update SAM-2
+    /// (2026-11-16)"). The RCS page, the combat launcher of a human seat, the
+    /// AI's view of a human seat and an AI aircraft's own row all take it
+    /// from here. The bay travels only on an aircraft with reviewed bays
+    /// ([`Self::bay_available`]), so every other aircraft reads bay 0.
+    pub fn deployed(&self) -> crate::sensors::Deployed {
+        crate::sensors::Deployed {
+            gear: self.gear,
+            flaps: self.flaps,
+            bay: self.bay,
+        }
+    }
     /// Whether the aircraft has reviewed internal bays: the F-22 family and
     /// every aircraft with a row in [`crate::combat::bays::STATIONS`] (the
     /// F-117 so far). The bay travel, the release doors and the open-bay

@@ -705,6 +705,7 @@ fn launcher(position: [f64; 3], heading: f64, pitch: f64, speed: f64) -> Launche
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     }
 }
 

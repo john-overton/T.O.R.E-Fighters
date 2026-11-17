@@ -962,6 +962,7 @@ mod tests {
             alive: true,
             body_present: true,
             controls: crate::sensors::Controls::default(),
+            deployed: Default::default(),
         }
     }
 

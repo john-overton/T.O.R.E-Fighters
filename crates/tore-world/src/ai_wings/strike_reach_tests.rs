@@ -66,6 +66,7 @@ fn an_energy_answer_is_the_exact_point_answer_cached_by_band_and_step() {
             alive: true,
             body_present: true,
             controls: Default::default(),
+            deployed: Default::default(),
         };
         let observed = seeker::Observation {
             id: u32::MAX,

@@ -545,6 +545,7 @@ pub fn fly(base: &Base, cell: &Cell, seed: u64) -> AppResult<Shot> {
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     };
     state.range_target(0, l);
     // Per-seed geometry.

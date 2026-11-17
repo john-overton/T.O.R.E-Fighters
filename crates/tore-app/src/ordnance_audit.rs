@@ -1166,6 +1166,7 @@ fn extra_stations(
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     };
     let mut state = live::State::new(full.configuration.clone(), true)?;
     let mass = state.own().payload_lbs();
@@ -1377,6 +1378,7 @@ fn gun_pod_row(
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     };
     let mut state = live::State::new(armed.configuration.clone(), true)?;
     if live::key_gun_station(&armed.configuration, |i| state.own().rounds(i)) != Some(slot) {
@@ -1515,6 +1517,7 @@ fn check_f16_tip(
         alive: true,
         body_present: true,
         controls: tore_sim::sensors::Controls::default(),
+        deployed: Default::default(),
     };
     let mut state = tore_sim::combat::live::State::new(tips.configuration.clone(), true)?;
     state.own_mut().selected = slot;

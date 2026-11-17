@@ -74,6 +74,7 @@ fn launcher(position: Vector, yaw: f64, bank: f64, speed: f64) -> Launcher {
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     }
 }
 

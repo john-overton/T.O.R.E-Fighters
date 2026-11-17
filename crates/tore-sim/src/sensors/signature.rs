@@ -32,6 +32,36 @@ impl Stores {
     }
 }
 
+/// The deployed fractions, 0 to 1, of an aircraft's landing gear, flaps and
+/// weapon bay doors as its flight state shows them now, never the command
+/// switches. One value for the RCS page and for the row every other radar
+/// reads (docs/radar.md, "Update SAM-2 (2026-11-16)"): a human seat's from
+/// its flight state through the combat launcher, an AI aircraft's from its
+/// own flight state, each tick.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Deployed {
+    pub gear: f64,
+    pub flaps: f64,
+    pub bay: f64,
+}
+impl Deployed {
+    /// Gear, flaps and bay all in: the clean configuration's deployment.
+    pub const RETRACTED: Self = Self {
+        gear: 0.,
+        flaps: 0.,
+        bay: 0.,
+    };
+    /// An aircraft so deployed, carrying `stores` outside.
+    pub fn carrying(self, stores: Stores) -> Configuration {
+        Configuration {
+            gear: self.gear,
+            flaps: self.flaps,
+            bay: self.bay,
+            stores,
+        }
+    }
+}
+
 /// Actual deployed fractions, never command switches, and the external
 /// stores carried. A component an aircraft does not have contributes zero
 /// deployment.

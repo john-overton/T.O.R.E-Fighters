@@ -518,6 +518,14 @@ pub(crate) fn describe(event: &Event, names: &Names) -> String {
         }
         kind::AIRCRAFT_FLAMEOUT => format!("{s} flamed out{}", because(event)),
         kind::AIRCRAFT_FUEL_OUT => format!("{s} ran out of fuel"),
+        kind::AIRCRAFT_JAMMER => format!(
+            "{s} jammer {}",
+            if event.flag(field::ON) == Some(false) {
+                "off"
+            } else {
+                "on"
+            }
+        ),
         kind::FLIGHT_DEPARTURE => format!("{s} departure mode {}{}", from_to(), because(event)),
         kind::FLIGHT_STALL => match event.flag(field::ON) {
             Some(false) => format!("{s} recovered from the stall"),

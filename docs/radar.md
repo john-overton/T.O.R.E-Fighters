@@ -1077,3 +1077,104 @@ aircraft at `band * sqrt(effective_signature / 100)`, capped at the band; the AI
 - **Unchanged:** the RCS page, the radar missile seekers and every aircraft radar. The surface receiver's behaviour is the
   one SAM-1 gave it.
 
+## Update SAM-2 (2026-11-16): live jammers and aircraft configuration on the radar rows
+
+John asked on 2026-11-16 for "a pass at jammers, open doors, gear, and flaps". SAM-1 left jammers dormant
+in live play and the deployment on the RCS page only. Both now reach every radar. Agent decisions, fitted
+gameplay tuning, unless marked.
+
+**Gear, flaps and bay on every row.** The deployed fractions the RCS page draws (actual travel 0 to 1, never
+the switches) are now on the combat row every other radar reads, through one function,
+`flight::State::deployed`, and the same signature function, so the configuration multiplier
+`(1 + 0.25*gear) * (1 + 0.15*flaps) * (1 + 0.50*bay_open)` is unchanged and not duplicated:
+
+| Aircraft | Where the fractions come from |
+| --- | --- |
+| A human seat, single player or networked | Its flight state, through the combat launcher (`Launcher::deployed`) into its row; the host steps every seat's flight, so peers' radars see it with no wire change |
+| The AI's view of a human seat | The same flight state (`AiWings::human_object`) |
+| An AI aircraft or wingman | Its own flight state, written to its row with its pose each tick (`AiWings::mirror_pose_out`); the AI opens its bay for a release since BMB-AI |
+
+Gear, flaps and bay already reach every client for the animation (the snapshot's devices) and are in the
+exact flight state, so no protocol change was needed. Consumers: the aircraft radars (player, peers, AI),
+the surface radars, radar missile seekers and the jammer burn-through comparison. The bay term applies only
+to an aircraft with reviewed bays (`State::bay_available`).
+
+Measured, nose-on against a 90 nmi search radar in clear air (an F-22 with only bay stores, signature 10):
+clean 28.46 nmi, gear down 31.82 (1.118 times, the square root of 1.25), bay open 34.86 (1.225 times, the
+square root of 1.5), gear, flaps and bay all out 41.79. Against an SA-6 (80,000 ft, `surface-sam2-b2-bay`,
+a B-2 at 1,000 ft above the site): bay shut 1.35 nmi, bay open 1.64 (1.215 times; the aspect is a little
+flatter at the longer distance, at one aspect it is exactly the square root of 1.5), gear down 1.50.
+
+**The player's jammer.** Retail's key is J, "Jammer on or off" ([keyboard spec](spec/keyboard.md),
+confirmed by static disassembly), and the RWR's `JAM` label is the manual's (pp. 94 and 95,
+[RWR spec](spec/rwr.md)). Both already existed; the switch moved the ECM record's own missile deception but
+never reached a radar, because a human seat's row carried no jammer. Now the row carries the aircraft's
+jammer while it is installed, reviewed and undamaged (`Ownship::working_jammer`), on while the switch is on
+and the engine runs. It radiates only with the record's radar-deception mode and a positive strength
+(`live::radiates`): a record without it (the A-4E's `F4.ECM`, the Tu-95's `TU95.ECM`) still moves the switch
+for its missile deception but no radar hears it. Cockpit: `JAM` on the RWR lights only while the jammer
+radiates (not for a failed ECM or a record that cannot radiate), and J says `Jammer on`, `Jammer off`,
+`Jammer failed` or `No radar jammer` on the HUD line (the wording is an agent decision; retail's messages
+are not recovered). The live-fire diagnostic line's `ECM ON/OFF/FAIL` is unchanged.
+
+**The AI's jammer rule** (agent-authored, first pass, `tore_sim::sensors::self_protection`, applied on the
+host by `tore_world::jammers`). An AI aircraft with a working jammer (as above, engine running, airborne)
+jams while any of these holds, reviewed every quarter second (30 ticks):
+
+- a hostile radar weapon has it locked: an AI aircraft's lock with a radar store chosen, a surface radar
+  tracking or firing at it, or a human's radar track (TWS);
+- a radar-guided missile is guiding on it;
+- it is inside a known hostile radar's detection ring: a radar that is emitting (a SAM battery's radar, a
+  radar-directed unit, an aircraft with its radar on), in terrain line of sight and within the warning
+  receiver's 50 nmi, that would detect it with its jammer off by the aircraft radars' own rule (its
+  signature and aspect from that radar, gear, flaps, bay and stores, look-down clutter). The radar's search
+  angles are not applied: the ring is all-round.
+
+Otherwise it is off, because jamming makes the aircraft an emitter every passive receiver within 50 nmi
+hears as a bearing strobe, far beyond where a radar would find it. A stealthy aircraft therefore jams only
+inside the small ring its own signature allows (a B-2 against an SA-2: 2.47 nmi nose-on), a B-52 from much
+farther. The decision lives on the aircraft's combat row (`Target::jammer_active`), which a checkpoint
+already codes; it is a pure function of the tick's rows, so replays and restores repeat it. A human's
+jammer is always the human's switch.
+
+**What jamming does.** One row, every radar: the aircraft radars (the player's, other players', the AI's),
+the surface radars, the warning receivers' emitter lists (an unknown-range emitter on the RWR and RCS
+page) and the radar scopes' bearing strobes, with the existing received-interference and burn-through rules
+above. Measured (`surface-sam2-b52-jammer`): an SA-6 sees a B-52 at 10,000 ft (signature 177 with its
+stores) at its nominal 13.17 nmi clean, and at 10.16 nmi with the jammer on (its burn-through 5.92 nmi; the
+large signature keeps the return above the noise beyond it, as the rule allows). An AI B-52 running at the
+defended column from 20 nmi (`ai-strike-b52-jammer`) switches on at 13.15 nmi, the SA-6's 13.17 nmi ring.
+Two enemy B-52s 20 nmi from a player's F/A-18D jam from the first review and its scope shows two strobes
+(`ai-b52-jammer-strobe`); 75 nmi out they stay silent, and Tu-95s never jam.
+
+**Who can jam.** From `--sensor-summary` on the current roster: no aircraft carries an unreviewed ECM
+record. Records with no radar-deception mode (strength 0.00) cannot jam: the A-4E, F-4B and F-4J
+(`F4.ECM`), MiG-21, MiG-23 and MiG-25 (`MIG21.ECM`), AV-8B and Mirage F1 (`AV8.ECM`), Yak-141
+(`YAK141.ECM`), V-22 (`KA50.ECM`), A-7 (`A7.ECM`), F-104 and F-5E (`F104.ECM`), Tu-26 (`TU26.ECM`) and Tu-95
+(`TU95.ECM`). The C-130, Mi-24, CH-47, MiG-17, 747, A310,
+F-117 and Tornado IDS (Clean) carry no jammer. There is no EF-111 in the roster.
+
+**Left out on purpose:** escort and stand-off jamming tactics, home-on-jam (no seeker profile has
+`jammer_emissions`), false targets, AI routing around threats (SAM-3), and the hit-time ECM deception roll
+for AI aircraft, which still reads the range fixture's switch (`target_jammer`) as before.
+
+**Versions.** No wire change: the fractions and the switch were already in the exact flight state and the
+snapshot. No checkpoint layout change: the row's configuration and `jammer_active` were already coded.
+Outcomes change on the host, which SIMULATION_VERSION 12 and PROTOCOL_VERSION 84 (unreleased) cover. The
+combat input tape (`--record-combat`) is version 9: each record adds the gear, flaps and bay; older tapes
+replay retracted. Mission recordings gain the `aircraft.jammer` event (subject, `on`) whenever an aircraft's
+jammer starts or stops radiating.
+
+Covered by tests: `sensors::self_protection` (the ring is the clean detection range, an open bay widens it
+by the square root of 1.5, nothing beyond 50 nmi is known), `combat::live::store_signature` (a seat's row
+carries its deployment and an air-to-air radar sees gear down 1.118 times and bay open 1.225 times as far;
+its jammer reaches the row and a fighter's strobes only while installed, undamaged and on, never for a
+record without the RF mode), `jammers` (a B-52 jams inside an SA-2's ring and not outside or for its own
+side, a lock or a radar missile switches it on anywhere, a stealthy aircraft only inside its small ring, no
+power, no working jammer, the ground or terrain between means none), `world::jammer_tests` (the review
+writes the row and holds between reviews) and `ai_wings` (an AI row and a human seat carry their
+deployment).
+
+Update (SAM-2, 2026-11-16) to the RCS section above ("applied on the RCS page only so far", and the F117-5,
+SAM-1 and B1B-7 notes saying the open bay reaches the RCS page only): the deployment now reaches every
+radar, see this section.

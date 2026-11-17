@@ -2476,6 +2476,48 @@ STRAFE_UNIT = "0x50000003"
 LEAD_STEMS = (("QUCOL", True), ("QUFACT", False))
 
 
+# SAM-2 (2026-11-16, docs/radar.md "Update SAM-2 (2026-11-16)"): an AI aircraft's jammer is on while a hostile
+# radar locks it, a radar missile guides on it, or it is inside a hostile radar's clean detection ring
+# (`JAMMER ... rings=distance/ring,...`, nautical miles, nearest first), and off otherwise. The review runs
+# every quarter second and the rings are read after the tick's surface step, so a switch may lie this far
+# past a ring's edge.
+JAMMER_RING_SLACK_NM = 0.15
+
+
+def _rings(line: dict[str, str]) -> list[tuple[float, float]]:
+    text = line.get("rings", "none")
+    if text == "none":
+        return []
+    return [(float(d), float(r)) for d, r in (pair.split("/") for pair in text.split(","))]
+
+
+def b52_jammer_problems(output: str) -> list[str]:
+    """`ai-strike-b52-jammer`: an AI B-52 starts outside every SAM ring with its jammer off, switches it on
+    only inside a ring (or under a lock or a radar missile), and any switch off happens outside every ring."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run = runs[0]
+    problems = consistency_problems(run, "B-52 jammer")
+    lines = run.of("JAMMER")
+    if not lines:
+        return problems + ["the B-52's jammer never came on"]
+    if lines[0].get("state") != "on" or number(lines[0].get("t")) < 1.0:
+        problems.append(f"the first JAMMER line is {lines[0]}, want the jammer coming on after the start")
+    for line in lines:
+        rings = _rings(line)
+        inside = any(d <= r + JAMMER_RING_SLACK_NM for d, r in rings)
+        outside = all(d > r - JAMMER_RING_SLACK_NM for d, r in rings)
+        cued = line.get("locked") == "yes" or line.get("guided") == "yes"
+        if line.get("state") == "on" and line.get("threat") == "yes" and not inside:
+            problems.append(f"t={line.get('t')}: on for a threat ring with none reached ({line.get('rings')})")
+        if line.get("state") == "on" and line.get("threat") != "yes" and not cued:
+            problems.append(f"t={line.get('t')}: on with no cue")
+        if line.get("state") == "off" and not outside:
+            problems.append(f"t={line.get('t')}: off inside a ring ({line.get('rings')})")
+    return problems
+
+
 def pilot_run(theater: str, stem: str, *rest: str) -> list[str]:
     return ["--a2g-run", theater, stem, "--pilot", "ai", *rest]
 
@@ -3477,5 +3519,15 @@ def scenarios() -> list[Scenario]:
                   "no class override) at the Ukraine armored column on its own IRADS spot: it lases, releases a "
                   "GBU-27 from the left bay station, destroys the tank and egresses; then a Quick Mission "
                   "wingman F-117 takes the Strike role at the factory and does the same.",
+        ),
+        Scenario(
+            name="ai-strike-b52-jammer", lane="flight",
+            args=pilot_run("UKR", "QUCOL", "--aircraft", "b52", "--load", "MK82", "--station", "2", "--count", "9",
+                           "--altitude", "20000", "--from", "20", "--seconds", "200", "--defenses", "0", "3"),
+            timeout=600, expect=[r"ai-strike: JAMMER .*state=on"], check=b52_jammer_problems,
+            notes="SAM-2 (2026-11-16): an AI B-52 runs at the column with heavy SAM defences from 20 nm. Its "
+                  "jammer (B52.ECM) is off while it is outside every SAM's ring for its own signature, comes on "
+                  "once inside one (or under a radar lock or a radar missile), and any switch off is outside "
+                  "every ring.",
         ),
     ]

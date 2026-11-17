@@ -1046,6 +1046,7 @@ fn other_round(
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     };
     let (slot, train) = gun.unzip();
     let (muzzle, direction) = gun_line(launcher, station, slot, train.unwrap_or_default());
@@ -1181,6 +1182,7 @@ mod tests {
             alive: true,
             body_present: true,
             controls: tore_sim::sensors::Controls::default(),
+            deployed: Default::default(),
         }
     }
 
@@ -1811,6 +1813,7 @@ mod tests {
                 alive: true,
                 body_present: true,
                 controls: tore_sim::sensors::Controls::default(),
+                deployed: Default::default(),
             }
         }
 

@@ -473,10 +473,13 @@ def other_weapon_sound_check(work: Path, output: str) -> list[str]:
 def scenarios() -> list[Scenario]:
     out: list[Scenario] = []
     for mode in ["maddog", "unlocked-ir", "max-range"]:
+        # SAM-2 (2026-11-16): the max-range shot needs a designation at the F-14's long range, which a jamming
+        # MiG-29 (MIG29.ECM, live since SAM-2) denies until burn-through; a MiG-21 (MIG21.ECM, no radar-deception
+        # mode) cannot jam, so the advisory is still exercised. The other two modes keep the MiG-29.
         out.append(record_scenario(
             f"replay-rec-missile-{mode}",
             ["--aircraft", "f14" if mode == "max-range" else "f18", "--ai-probe-ticks", "18000", "--probe-fight", "1:1",
-             "--probe-enemy-aircraft", "mig29", "--probe-geometry", "rear",
+             "--probe-enemy-aircraft", "mig21" if mode == "max-range" else "mig29", "--probe-geometry", "rear",
              "--probe-missile-release", mode, "--scope-range", "150", "--ai-mission", "hold"],
             timeout=300, same_run=True,
             extra_check=lambda work, output, mode=mode: unlocked_release_problems(work, output, mode=mode),

@@ -9,6 +9,7 @@
 pub mod detection;
 pub mod passive;
 pub mod profile;
+pub mod self_protection;
 pub mod signature;
 pub mod surface;
 pub mod track;
@@ -17,7 +18,7 @@ pub use profile::{
     DEFAULT_RANGE_INDEX, FEET_PER_NAUTICAL_MILE, Generation, InfraredProfile, JammerProfile,
     Preset, RANGE_LADDER_NMI, RadarProfile, SensorProfiles, Volume,
 };
-pub use signature::{Configuration, SignatureProfile, Stores};
+pub use signature::{Configuration, Deployed, SignatureProfile, Stores};
 pub use track::{
     Channel, Contact, Controls, Environment, Event, GroundContact, GroundObject, GroundSymbol,
     Mode, Observable, Observer, Picks, Plot, Sample, Sensors, StepOptions, Strobe, Support,

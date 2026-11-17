@@ -23,6 +23,7 @@ fn launcher(index: u32) -> Launcher {
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     }
 }
 

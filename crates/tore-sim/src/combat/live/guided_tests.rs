@@ -164,6 +164,7 @@ fn launcher_at(altitude: f64) -> Launcher {
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     }
 }
 

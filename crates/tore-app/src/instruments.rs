@@ -466,6 +466,10 @@ pub struct CombatReadout {
     pub no_countermeasures: bool,
     /// The aircraft has no jammer record (the same Tornado version): the
     /// RWR window never lights `JAM`, whatever the jammer key last did.
+    /// Update (SAM-2, 2026-11-16): nor while its jammer cannot radiate: an
+    /// unreviewed record, one with no radar-deception mode (the A-4E's
+    /// `F4.ECM`, the Tu-95's), or a failed ECM. `JAM` shows what other radars
+    /// see.
     pub no_jammer: bool,
     /// The aircraft's own name for its targeting sight, the title of the
     /// target camera window in place of `TARGET CAM` (the F-117's IRADS,
