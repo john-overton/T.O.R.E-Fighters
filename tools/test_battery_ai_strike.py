@@ -1874,6 +1874,79 @@ class Su34Tests(unittest.TestCase):
         self.assertTrue(any("two AGM84E" in p for p in s.su34_antiship_problems(self.harpoons(station=1))))
 
 
+class StealthRingTests(unittest.TestCase):
+    """SAM-3 (2026-11-16): AI stealth aircraft size the threat rings by their own signature."""
+
+    @staticmethod
+    def run_text(aircraft, *, release=True, kill=True, lost=False, plan=None, near=None, doors=None,
+                 site="SA-6"):
+        lines = [f"ai-strike: setup aircraft={aircraft} load=AGM65G.JT station=0 count=1 rounds=1"]
+        if plan is not None:
+            lines.append(f"ai-strike: PLAN t=30.250 range_ft={plan} seconds=16.0 advance_ft=4000")
+        for sam in doors or ():
+            lines.append(f"ai-strike: BAY t=92.0 state=open bay=0.96 sam_ft={sam}")
+        if release:
+            lines.append("ai-strike: RELEASE t=93.0 n=1 weapon=AGM65G.JT station=0 range_ft=28289 bay=1.00")
+        if kill:
+            lines.append("ai-strike: KILL t=110.0 victim=0x50000001 category=0x0400 target=yes")
+        if lost:
+            lines.append("ai-strike: LOST t=95.0 reason=destroyed crashed=yes")
+        if near is not None:
+            lines.append(f"ai-strike: SITEPASS id=0x5000000f name={site} closest_ft={near}")
+        lines.append("ai-strike: summary t=120.0 ran_s=120.0")
+        lines.append("ai-strike: done")
+        return "\n".join(lines) + "\n"
+
+    def sa6_output(self, b2_near=28649, f117_near=1618, controls_release=False, plan_for_b52=False):
+        return (
+            self.run_text("B2", plan=28461, near=b2_near, doors=[31000])
+            + self.run_text("F117", near=f117_near)
+            + self.run_text("B52", release=controls_release, kill=False, lost=True, near=58895,
+                            plan=30000 if plan_for_b52 else None)
+            + self.run_text("F15E", release=False, kill=False, lost=True, near=24375)
+        )
+
+    def test_the_stealth_pair_release_and_live_while_the_controls_cannot_plan(self):
+        self.assertEqual(s.stealth_sa6_problems(self.sa6_output()), [])
+
+    def test_a_b2_inside_its_own_ring_or_with_its_doors_open_inside_the_open_bay_ring_fails(self):
+        self.assertTrue(any("ring it plans with" in p for p in s.stealth_sa6_problems(self.sa6_output(b2_near=15000))))
+        out = self.sa6_output().replace("sam_ft=31000", "sam_ft=20000")
+        self.assertTrue(any("opened its doors" in p for p in s.stealth_sa6_problems(out)))
+
+    def test_a_full_size_aircraft_that_plans_or_releases_under_the_whole_ring_fails(self):
+        self.assertTrue(any("full-size" in p for p in s.stealth_sa6_problems(self.sa6_output(plan_for_b52=True))))
+        self.assertTrue(any("released" in p for p in s.stealth_sa6_problems(self.sa6_output(controls_release=True))))
+
+    def test_a_stealth_aircraft_that_is_lost_or_a_f117_that_never_gets_over_the_site_fails(self):
+        out = self.sa6_output().replace("name=SA-6 closest_ft=1618", "name=SA-6 closest_ft=30000")
+        self.assertTrue(any("F-117" in p for p in s.stealth_sa6_problems(out)))
+        self.assertEqual(s.stealth_sa6_problems(self.run_text("B2")), ["expected four strike runs, got 1"])
+
+    def test_the_bay_scenario_wants_the_doors_outside_the_open_bay_ring(self):
+        good = self.run_text("B2", plan=34500, near=20416, doors=[28167])
+        self.assertEqual(s.stealth_bay_problems(good), [])
+        self.assertTrue(any("open-bay ring" in p for p in s.stealth_bay_problems(
+            self.run_text("B2", plan=34500, near=20416, doors=[21000]))))
+        self.assertTrue(any("29,500" in p for p in s.stealth_bay_problems(
+            self.run_text("B2", plan=28289, near=20416, doors=[28167]))))
+        self.assertTrue(any("lost" in p for p in s.stealth_bay_problems(
+            self.run_text("B2", plan=34500, near=20416, doors=[28167], lost=True))))
+
+    def test_the_control_stands_off_the_full_size_ring(self):
+        good = self.run_text("F15E", plan=29495, near=25021, site="2S6")
+        self.assertEqual(s.stealth_control_problems(good), [])
+        self.assertTrue(any("full-size" in p for p in s.stealth_control_problems(
+            self.run_text("F15E", plan=20000, near=25021, site="2S6"))))
+        self.assertTrue(any("reach" in p for p in s.stealth_control_problems(
+            self.run_text("F15E", plan=29495, near=20000, site="2S6"))))
+
+    def test_the_scenarios_exist(self):
+        names = {sc.name for sc in s.scenarios()}
+        for name in ("ai-strike-stealth-sa6", "ai-strike-stealth-b2-bay", "ai-strike-stealth-control-2s6"):
+            self.assertIn(name, names)
+
+
 if __name__ == "__main__":
     unittest.main()
 

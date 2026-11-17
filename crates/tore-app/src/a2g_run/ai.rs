@@ -18,7 +18,7 @@
 //!     [--from NM] [--altitude FT] [--speed KT] [--heading DEG] [--dive DEG]
 //!     [--defenses AAA SAM] [--surface-seed N] [--seconds S]
 //!     [--sead-at S | --sead-after-shot S] [--sead-site ID]...
-//!     [--follow-threat] [--follow-egress]
+//!     [--follow-threat] [--follow-egress] [--site-pass]
 //!     [--place-site ID,BEARING,RANGE_FT]... [--site-sight ID,FEET]...
 //!     [--terrain-map RADIUS_FT,STEP_FT] [--terrain-nodes RADIUS_FT]
 //! ```
@@ -115,6 +115,14 @@
 //!   The summary's `reach_margin_ft` is the least margin the striker kept,
 //!   sampled every quarter second, to the reach of any defence it knew at
 //!   the time (its ring less the ring's margin); negative inside one.
+//! - `PLAN t= range_ft=R seconds=S advance_ft=A`: a fixed-wing striker's
+//!   stand-off release plan, when it is made or moves by 100 ft or more (the
+//!   range from the target, the round's flight and the turn away's advance;
+//!   docs/spec/ai-strike.md, "Stand-off reach" and "Stealth against threat
+//!   rings", SAM-3). With `--site-pass`: `SITEPASS id= name= closest_ft=F`
+//!   at the end of the run, how near the striker came to each hostile SAM
+//!   site (horizontal, a quarter-second sample), and `sam_ft=` on `BAY`
+//!   lines, how far it was from the nearest one when the doors moved.
 //! - `LASER plane=P state=S mask=M`: the laser of the striker, and of the
 //!   buddy when there is one, each time its state or mask changes (slice
 //!   ST-L). The summary counts the seconds a laser weapon of the run was in
@@ -341,6 +349,10 @@ pub(crate) struct Config {
     /// `--seconds`) until the striker egresses, and settles from there, so
     /// what happens on the way out is seen (slice HF1).
     pub follow_egress: bool,
+    /// `--site-pass`: reports how near the striker flew to each hostile SAM
+    /// site (`SITEPASS` lines) and, on a `BAY` line, how far it was from
+    /// the nearest one when the doors moved (SAM-3, 2026-11-16).
+    pub site_pass: bool,
     /// `--place-site ID,BEARING_DEG,RANGE_FT`: the hostile SAM or gun site
     /// `ID` is moved, before the first tick, to that compass bearing and
     /// range from the target, so a test can lay out the threats a
@@ -782,6 +794,15 @@ struct Watch {
     /// The least margin the striker kept to the reach of any defence it
     /// knew then (its ring less the ring's margin), feet; negative inside.
     reach_margin_ft: f64,
+    /// `--site-pass` is on: the `SITEPASS` lines and the `BAY` line's
+    /// `sam_ft`.
+    site_pass: bool,
+    /// The nearest the striker came to each hostile SAM site, by id, feet
+    /// (horizontal, a quarter-second sample): `SITEPASS` lines.
+    site_closest: BTreeMap<u32, f64>,
+    /// The stand-off release plan last reported (`PLAN` lines), by its
+    /// range, whole hundreds of feet.
+    plan_reported: Option<i64>,
     break_ticks: u64,
     /// The striker's hit points last reported (`HURT` lines, slice ST-H).
     hp: Option<i32>,
@@ -863,6 +884,9 @@ impl Watch {
             hits_tick: 0,
             min_agl_ft: f64::INFINITY,
             reach_margin_ft: f64::INFINITY,
+            site_pass: false,
+            site_closest: BTreeMap::new(),
+            plan_reported: None,
             break_ticks: 0,
             hp: None,
             shots_seen: BTreeSet::new(),
@@ -1062,9 +1086,25 @@ fn observe(scene: &mut Scene, w: &mut Watch) {
             && w.doors != Some(open)
         {
             if w.doors.is_some() {
+                // `sam_ft`: how far the striker is from the nearest hostile
+                // SAM site when the doors move (SAM-3: a stealth aircraft
+                // opens them outside the ring the open bay gives).
+                let sam = state
+                    .targets
+                    .iter()
+                    .filter(|row| {
+                        row.category & 0x1000 != 0 && row.aircraft.is_none() && row.hp > 0
+                    })
+                    .map(|row| horizontal(actor.flight().position, row.position))
+                    .fold(f64::INFINITY, f64::min);
+                let near = if w.site_pass && sam.is_finite() {
+                    format!(" sam_ft={sam:.0}")
+                } else {
+                    String::new()
+                };
                 println!(
-                    "ai-strike: BAY t={t:.3} state={} bay={door:.2}",
-                    if open { "open" } else { "shut" }
+                    "ai-strike: BAY t={t:.3} state={} bay={door:.2}{near}",
+                    if open { "open" } else { "shut" },
                 );
             }
             w.doors = Some(open);
@@ -1089,6 +1129,27 @@ fn observe(scene: &mut Scene, w: &mut Watch) {
                 w.reach_margin_ft = w
                     .reach_margin_ft
                     .min(horizontal(f.position, ring.centre) - reach);
+            }
+            // How near it flew to each hostile SAM site (SA-6 or SA-2 against
+            // a stealth aircraft: SAM-3, 2026-11-16), and its stand-off plan.
+            for site in state
+                .targets
+                .iter()
+                .filter(|row| row.category & 0x1000 != 0 && row.aircraft.is_none() && row.hp > 0)
+            {
+                let distance = horizontal(f.position, site.position);
+                let nearest = w.site_closest.entry(site.id).or_insert(f64::INFINITY);
+                *nearest = nearest.min(distance);
+            }
+            if let Some(plan) = actor.strike().and_then(|s| s.release_plan()) {
+                let key = (plan.range_ft / 100.).round() as i64;
+                if w.plan_reported != Some(key) {
+                    w.plan_reported = Some(key);
+                    println!(
+                        "ai-strike: PLAN t={t:.3} range_ft={:.0} seconds={:.1} advance_ft={:.0}",
+                        plan.range_ft, plan.seconds, plan.advance_ft
+                    );
+                }
             }
         }
         if let Some((b, bearing)) = actor.trace().rotor_break {
@@ -2371,6 +2432,7 @@ pub(super) fn run(o: &Options, resources: &BTreeMap<String, Vec<u8>>) -> AppResu
         }
     }
     let mut watch = Watch::new(striker, target);
+    watch.site_pass = cfg.site_pass;
     let mut sead_done = false;
     if let Some(b) = &buddy {
         watch.lasers.push((b.plane.0, None));
@@ -2753,6 +2815,18 @@ pub(super) fn run(o: &Options, resources: &BTreeMap<String, Vec<u8>>) -> AppResu
     }
     let t = scene.seconds();
     let hp_end = scene.target_row().map(|r| r.hp);
+    // The nearest the striker came to each hostile SAM site (SAM-3).
+    for (id, feet) in watch.site_closest.iter().filter(|_| watch.site_pass) {
+        println!(
+            "ai-strike: SITEPASS id={id:#010x} name={} closest_ft={feet:.0}",
+            scene
+                .world
+                .combat
+                .ground_name(*id)
+                .unwrap_or("unnamed")
+                .replace(' ', "_"),
+        );
+    }
     println!(
         "ai-strike: summary t={t:.3} ran_s={:.1} profile={} releases={} impacts={} kills={} egress={} lost={} activity={} target_hp={}/{} closest_ft={} store_rounds_left={} gun_rounds={} bursts={} fall_s={:.1} blind_s={:.1} min_agl_ft={} break_s={:.1} reach_margin_ft={}",
         t - started,

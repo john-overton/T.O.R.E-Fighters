@@ -1746,6 +1746,29 @@ marked.
   sets it), so jamming matters to surface radars exactly as much as to the air
   ones; the surface radars follow when that is wired.
 
+### Update SAM-3 (2026-11-16): the AI's rings follow what the radar sees
+
+John asked on 2026-11-16 for "AI stealth aircraft taking advantage of stealth". SAM-1 made a radar-guided site detect an
+aircraft at the record's range scaled by its signature; the AI's threat rings, which keep an AI aircraft out of a site's
+reach, were still the full reach for every aircraft. They now follow the same detection. The rule, the numbers and the
+places it applies are in [AI strike, update SAM-3](ai-strike.md#update-sam-3-2026-11-16-stealth-against-threat-rings);
+this is what changes on the surface side. All agent decisions, fitted.
+
+- **What the site tells the AI.** `fire::Arms::radar_band_ft` gives a unit's radar band, the `zone0` range of the
+  radar that guides its missiles (or its guns): the same `search.maximum_ft` the SAM-1 receiver scales. It is zero unless every
+  missile (or every gun) the unit fires is radar-directed, so an SA-9, an SA-14, a MANPADS team, a gun aimed by eye and a unit
+  that mixes them keep their whole reach in the ring. `ai_wings::ground::defense` copies it into `DefenseFacts`.
+- **The ring.** For an aircraft that shows `PlannedEcho` (its worst-aspect signature, clean or with a bay open) the AI's
+  ring round a radar site is `min(launch reach, the range the radar detects that aircraft at)` plus the margin. The site's
+  behaviour does not change: it fires at what it detects, as SAM-1 made it, whatever the AI thinks.
+- **Signature 100 is untouched.** An aircraft whose signature at the worst aspect is 100 or more is seen at the whole band
+  and every ring keeps its whole reach, even where the record's band is shorter than the reach.
+- **Not modelled:** the terrain line of sight, the record's altitude band and the look-down clutter (they only shrink a real
+  detection, so the ring errs large) and jamming (SAM-2's; `PlannedEcho::jamming_factor` is the one place it will go).
+- **The retail night and stealth rule** (`resolve::night_stealth`, rule 1 of the creator placement notes above) is a mission
+  resolution rule: it reads the pilots' wings and sets the gun sites' skill. Nothing here reads or changes it; its tests and
+  the `surface-*` lane pass as before.
+
 ### Countermeasures
 
 No new countermeasure code is needed beyond wiring:

@@ -250,8 +250,12 @@ fn hold_off_radius(cx: &Context<'_>, target: Vector) -> Option<f64> {
     cx.picture
         .threats()
         .hostile_defenses(cx.side)
-        .filter(|d| d.covers_with_missiles(target))
-        .map(|d| horizontal(d.position, target) + d.facts.missile_reach_ft + HOLD_MARGIN_FT)
+        .filter(|d| d.covers_with_missiles_for(target, cx.picture.echo()))
+        .map(|d| {
+            horizontal(d.position, target)
+                + d.missile_reach_for(cx.picture.echo(), false)
+                + HOLD_MARGIN_FT
+        })
         .reduce(f64::max)
 }
 

@@ -68,6 +68,12 @@ fn toward(target: Vector, own: Vector, range_ft: f64) -> Vector {
 }
 
 impl Strike {
+    /// The stand-off release the pass has planned now, if any (the driver's
+    /// `PLAN` line).
+    pub fn release_plan(&self) -> Option<ReleasePlan> {
+        self.release_plan
+    }
+
     /// The selected store is one a stand-off release is planned for.
     fn stand_off_store(&self, cx: &Context<'_>) -> bool {
         match self.kind {
@@ -92,7 +98,11 @@ impl Strike {
             return None;
         }
         let store = self.store(cx)?;
-        let rings = threat::jet_rings(cx.picture, cx.side);
+        // A store from a bay is released with the doors open: the ring the
+        // open bay shows is the one its release point, its turn away and the
+        // target's cover are judged by, so the doors open outside it
+        // (docs/spec/ai-strike.md, "Stealth against threat rings").
+        let rings = threat::jet_rings_bay(cx.picture, cx.side, store.bay);
         // Only a known defence whose own reach covers the target changes the
         // pass.
         let covered = rings

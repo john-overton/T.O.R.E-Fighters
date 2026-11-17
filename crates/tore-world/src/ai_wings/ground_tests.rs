@@ -234,3 +234,37 @@ fn the_subjects_carry_sides_and_defence_facts_and_a_striker_over_the_target_list
             .all(|c| c.side != live::NO_SIDE && !c.destroyed)
     );
 }
+
+#[test]
+fn a_strikers_picture_carries_the_echo_of_its_own_combat_row() {
+    // SAM-3 (2026-11-16): the host describes each striker's radar echo from
+    // its own row every step, so its threat rings are sized by its own
+    // signature.
+    let mut world = world();
+    let wingman = ai_of(&world, Wing::Friendly)[0];
+    world
+        .ai_wings
+        .as_mut()
+        .unwrap()
+        .set_strike_role(wingman, StrikeRole::Strike);
+    step(&mut world, 2);
+    // The template's fighter carries no signature (an aircraft the host has
+    // not described): it is planned at full size, not as an invisible one.
+    let full = *picture(&world, wingman).unwrap().echo();
+    assert!(full.clean >= 100., "{full:?}");
+    // The same aircraft with a signature of 1 (a B-2 or F-117's): the
+    // wingman's two external stores (6.08 added to the 1) at the belly's
+    // weight of 4, and 1.5 times that with a bay open.
+    let row = world
+        .combat
+        .state
+        .targets
+        .iter_mut()
+        .find(|t| t.id == wingman)
+        .unwrap();
+    row.signature.radar = 1.;
+    step(&mut world, 2);
+    let stealth = *picture(&world, wingman).unwrap().echo();
+    assert!((stealth.clean - 7.08 * 4.).abs() < 1e-9, "{stealth:?}");
+    assert!((stealth.bay_open - 7.08 * 6.).abs() < 1e-9, "{stealth:?}");
+}

@@ -10,11 +10,14 @@ use super::{
     BriefedKind, BriefedTarget, Channels, DefenseFacts, FighterThreat, GroundPicture, GroundTrack,
     KnownDefense, SeenGround, ThreatPicture, Unmasked,
 };
+use crate::sensors::surface::PlannedEcho;
 
 crate::checkpoint_struct!(DefenseFacts {
     missile_reach_ft,
     rotor_reach_ft,
     gun_reach_ft,
+    missile_band_ft,
+    gun_band_ft,
     radar,
     working,
     ship,
@@ -98,4 +101,7 @@ crate::checkpoint_struct!(GroundPicture {
     briefed,
     threats,
     unmasked,
+    echo,
 });
+
+crate::checkpoint_struct!(PlannedEcho { clean, bay_open });

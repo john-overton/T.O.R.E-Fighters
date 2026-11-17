@@ -5043,9 +5043,9 @@ impl AiActor {
             .hostile_defenses(self.identity.side)
             .filter(|d| {
                 if missiles {
-                    d.covers_with_missiles(own.position)
+                    d.covers_with_missiles_for(own.position, picture.echo())
                 } else {
-                    d.covers_with_guns(own.position)
+                    d.covers_with_guns_for(own.position, picture.echo())
                 }
             })
             .min_by(|a, b| {

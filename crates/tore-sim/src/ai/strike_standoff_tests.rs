@@ -9,6 +9,7 @@ use super::super::{Pass, Phase, ShotLaunch, ShotTable, Shots, StoreKind, Strike}
 use super::*;
 use crate::ai::weapon_service::StationId;
 use crate::checkpoint::{Models, from_bytes, to_bytes};
+use crate::sensors::surface::PlannedEcho;
 
 /// Every shot hits, at 1,000 ft/s.
 struct AllHit;
@@ -190,4 +191,113 @@ fn a_usual_release_outside_the_ring_keeps_its_point_and_turns_away_after_it() {
     assert!(strike.step(&world.context(3)).release.is_some());
     assert_eq!(strike.phase(), Phase::Exit);
     assert!((strike.exit_heading_deg - 180.).abs() < 1e-9);
+}
+
+// Stealth against threat rings (SAM-3, 2026-11-16): the ring a radar site
+// draws is the range its radar detects the planning aircraft at, never more
+// than the missile's reach.
+
+/// The SAM of `seeker_world`, a radar site with a 40,000 ft band.
+const BAND_FT: f64 = 40_000.;
+
+/// `seeker_world(true)` with its SAM radar-guided (a band) and the striker
+/// showing `radar` as its PT signature; the seeker leaves a bay or not.
+fn stealth_world(radar: f64, bay: bool) -> World {
+    let mut world = seeker_world(false);
+    let mut facts = site(SAM_REACH_FT, 0., true).unwrap();
+    facts.missile_band_ft = BAND_FT;
+    world.picture = picture(
+        &[
+            ground(TARGET, TARGET_AT, 0x200, None),
+            ground(SAM, SAM_AT, 0x1000, Some(facts)),
+        ],
+        vec![SAM],
+    );
+    world.picture.set_echo(PlannedEcho::of(
+        &crate::sensors::SignatureProfile {
+            radar,
+            ..crate::sensors::SignatureProfile::default()
+        },
+        crate::sensors::Configuration::CLEAN,
+    ));
+    world.inputs.stores[0].bay = bay;
+    world
+}
+
+fn plan_of(world: &World) -> ReleasePlan {
+    let mut strike = Strike::new(7);
+    strike.step(&world.context(1));
+    strike.release_plan.expect("a stand-off plan")
+}
+
+#[test]
+fn a_stealth_striker_stands_off_a_much_smaller_ring_than_a_signature_100_one() {
+    // The site's ring for a signature-100 aircraft is its whole 25,000 ft
+    // reach plus the margin: the plan of the first test, 28,500 ft out.
+    let full = plan_of(&stealth_world(100., false));
+    assert_eq!(full.range_ft, 28_500.);
+    // Signature 1: 0.2 of the 40,000 ft band is 8,000 ft, a 10,000 ft ring.
+    // The release point and the turn after it (two turn radii, 3,211 ft) must
+    // clear it: 11,211 ft, the next 500 ft step out.
+    let stealth = plan_of(&stealth_world(1., false));
+    assert_eq!(stealth.range_ft, 11_500.);
+    // A signature-1 aircraft is nearer than the usual 8,660 ft release's turn
+    // away allows, so it leaves before its usual point but far inside the ring
+    // the full-size aircraft keeps.
+    assert!(stealth.range_ft < full.range_ft / 2.);
+}
+
+#[test]
+fn a_stealth_striker_with_a_bay_open_at_the_release_stands_off_the_bays_ring() {
+    // The same store hangs in a bay: the doors open with the release, so the
+    // ring is the open-bay one: 1.5 times the signature, the root on the
+    // range, 9,798 ft and a 11,798 ft ring. Its release point and turn
+    // clear it from 13,009 ft: the 13,500 ft step.
+    let closed = plan_of(&stealth_world(1., false));
+    let open = plan_of(&stealth_world(1., true));
+    assert_eq!(closed.range_ft, 11_500.);
+    assert_eq!(open.range_ft, 13_500.);
+    // The plan's point itself lies outside the open-bay ring.
+    let ring = BAND_FT * 0.2 * 1.5_f64.sqrt() + threat::RING_MARGIN_FT;
+    assert!(open.range_ft - 3_211. + 2_000. > ring - 1.);
+    // A signature-100 aircraft's doors change nothing: its ring is whole.
+    assert_eq!(plan_of(&stealth_world(100., true)).range_ft, 28_500.);
+}
+
+#[test]
+fn a_site_that_does_not_guide_by_radar_rings_a_stealth_striker_in_full() {
+    // No band: an infrared SAM. Stealth does nothing against it.
+    let mut world = stealth_world(1., false);
+    world.picture = picture(
+        &[
+            ground(TARGET, TARGET_AT, 0x200, None),
+            ground(SAM, SAM_AT, 0x1000, site(SAM_REACH_FT, 0., false)),
+        ],
+        vec![SAM],
+    );
+    world.picture.set_echo(PlannedEcho::of(
+        &crate::sensors::SignatureProfile {
+            radar: 1.,
+            ..crate::sensors::SignatureProfile::default()
+        },
+        crate::sensors::Configuration::CLEAN,
+    ));
+    assert_eq!(plan_of(&world).range_ft, 28_500.);
+}
+
+#[test]
+fn a_stealth_striker_releases_at_its_plan_from_outside_the_smaller_ring() {
+    let mut world = stealth_world(1., false);
+    let mut strike = Strike::new(7);
+    strike.step(&world.context(1));
+    at(&mut world, 11_600.);
+    assert_eq!(strike.step(&world.context(2)).release, None);
+    at(&mut world, 11_400.);
+    assert!(strike.step(&world.context(3)).release.is_some());
+    // Outside the ring it plans with, inside the full-size one.
+    let d = horizontal(world.own.position, SAM_AT);
+    assert!(
+        d > BAND_FT * 0.2 + threat::RING_MARGIN_FT && d < SAM_REACH_FT + threat::RING_MARGIN_FT
+    );
+    assert_eq!(strike.phase(), Phase::Exit);
 }

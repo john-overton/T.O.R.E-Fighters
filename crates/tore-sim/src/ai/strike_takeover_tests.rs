@@ -83,6 +83,8 @@ fn sam() -> GroundSubject {
             missile_reach_ft: 30_000.,
             rotor_reach_ft: 30_000.,
             gun_reach_ft: 0.,
+            missile_band_ft: 0.,
+            gun_band_ft: 0.,
             radar: true,
             working: true,
             ship: false,

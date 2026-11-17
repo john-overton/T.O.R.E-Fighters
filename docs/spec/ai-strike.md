@@ -1521,3 +1521,88 @@ F-111F quick-wing scenario at the factory is not added because it fails by desig
 The F-111F also never gets down to the laydown height the rule asks for (534 ft over the factory, flown at 826 ft):
 some floor on the AI's height holds it. Not traced.
 
+
+## Update SAM-3 (2026-11-16): stealth against threat rings
+
+John asked on 2026-11-16 for "AI stealth aircraft taking advantage of stealth". SAM-1 (2026-11-15) made a surface radar
+detect an aircraft at the record's range times the square root of its signature over 100, and left one thing open: the
+AI's threat rings were still full-size for every aircraft, so an AI B-2 or F-117 planned its attack round a ring its own
+signature does not make. Every row below is an agent decision (fitted) unless marked. Nothing here is a retail value.
+
+**What changed.** A radar-guided threat's ring is now sized for the aircraft that is planning. It is the smaller of the
+site's engagement reach and the range its radar would detect that aircraft at, plus the same 2,000 ft margin as before.
+Every place that sized a ring reads one function, so a ring can never drift from the radar model.
+
+| Rule | Value | Label |
+| --- | --- | --- |
+| The detection range | The SAM-1 range law itself (`sensors::surface::planned_range_ft`, which calls `detection::effective_range_ft`, the function `Receiver::range_ft` reaches through `radar_ranges_ft`): the record's band (`zone0` maximum, its range against a signature-100 aircraft) times `sqrt(effective signature / 100)`, never above the band | spec-derived (SAM-1) |
+| The signature | `SignatureProfile::worst_effective_radar`: the PT radar signature plus external stores (3 per store and 2 per 1,000 lb), times the **largest** aspect weight (the belly's 4), times the configuration factor. The planned configuration is clean: gear and flaps up, bays shut. Computed from the aircraft's own combat row every step (`sensors::surface::PlannedEcho::of`) | decision, agent |
+| Why the worst aspect, not the planned leg's | A ring is a circle round a site, and the leg is only known for the release point. The worst aspect is the most any site can see of the aircraft from any direction at any bank, so the ring is never smaller than the real detection range. The cost is that it errs large: a signature-1 aircraft is planned against 0.2 of the band (the belly), where nose-on a site sees it at 0.1 and abeam at 0.141 | decision, agent; the leg-aware version is open (below) |
+| The release point | A store that hangs in a bay is released with the doors open, so for that store the release point, the turn away after it and the cover of the target are judged by the open-bay signature (the bay term 1.5, so the range 1.2247 times larger). The doors open 1.5 s before the release, farther out along the same line, inside the 2,000 ft margin, so the doors open outside the open-bay ring. A pylon store is judged clean | decision, agent |
+| The engagement envelope | The ring is `min(reach, detection)`, never larger. A radar gun that fires at 7,500 ft and sees at 60,000 keeps its 7,500 ft: stealth does not shorten a gun's reach, only what its radar sees | decision, agent |
+| What does not shrink | An infrared SAM, a shoulder-fired team, a gun aimed by eye, a flak barrage and a unit with any such weapon among its radar ones (`DefenseFacts::missile_band_ft` and `gun_band_ft` are 0 unless every missile, or every gun, the unit fires is radar-directed). Stealth does nothing against what finds the aircraft by heat or by eye | decision, agent |
+| A signature-100 aircraft | Exactly the rings it had. An aircraft whose worst-aspect signature is 100 or more (a PT signature of 25 or more, clean) is detected at the whole band, and a ring whose aircraft is seen at the whole band keeps its reach, even where the record's band is shorter than that reach. A zero or missing signature (a record the host has not described) is planned at full size, never as an invisible aircraft | proven by construction (`PlannedEcho::ring_reach_ft`), tested |
+| Not modelled | Look-down clutter, the terrain line of sight and the record's altitude band (all only shrink a real detection, so leaving them out leaves the ring large), the radar horizon (the aircraft radars have none) and jamming. **Jamming is SAM-2's:** `PlannedEcho::jamming_factor` is the one function where a live jammer shrinks every ring's detection range (it returns 1 today) | decision, agent |
+
+**Every place that sizes a ring.** All of them read the aircraft's own `GroundPicture::echo`, which the host sets from its
+combat row before each mission step (`AiActor::set_radar_echo`, set where the strike inputs are set):
+
+| Place | What it decides |
+| --- | --- |
+| `helicopter_threat::known_rings`, `rings_before_shot` | A helicopter's rings: its pop-up and stand-off attack, its hold-off, the known-shooter test of its break, and the rings it flies round. Only an aircraft with a radar signature below 25 changes, which no helicopter in the roster has: their rings are the old ones |
+| `helicopter_threat::jet_rings_bay`, `strike_standoff::plan_release` | A fixed-wing striker's stand-off release (the "Stand-off reach" section above): whether a defence covers the target, whether its usual release and its turn away stand outside every ring, and how far out the plan goes. A bay store uses the open-bay ring |
+| `ThreatPicture::level_for`, `GroundPicture::threat_level` | The perceived threat level (Clear, Guns, Missiles) at the target and release points. A radar site threatens a point only out to where it would see this aircraft, so the heavy's release floor and the pass choice follow it. This uses the clean signature: the store is chosen after the level |
+| `Strike::safe` and `strike_takeover::begin_stand_off` | A takeover's safe test, and how far out it stands off |
+| `family_gunship::hold_off_radius` | The AC-130's hold-off radius |
+| `AiActor::defense_viewpoint` | Which site a helicopter takes its break from |
+| `AiActor::home_detour` (`threat_route`) | A helicopter's way home round the rings: the mission's route planning |
+
+Not changed: the helicopter's ambush ring (a fixed 3 nm, no site is known), retail's own threat geometry (20,000 ft, 30
+miles, 100 degrees: those are retail's, not rings), the SEAD ranking by class, and the surface units' own rules.
+
+**Numbers.** Ring radius with the 2,000 ft margin, by PT radar signature and site (a site's reach is its launch zone
+maximum, its band is `zone0`):
+
+| Site (reach / band, ft) | Signature 100 or 25 up | F-22A (10) | B-2, F-117 (1) | B-2, F-117 with a bay open |
+| --- | ---: | ---: | ---: | ---: |
+| SA-2 (95,000 / 150,000) | 97,000 | 96,868 | 32,000 | 38,742 |
+| SA-6 (75,000 / 80,000) | 77,000 | 52,596 | 18,000 | 21,596 |
+| SA-3 (54,000 / 100,000) | 56,000 | 56,000 | 22,000 | 26,495 |
+| SA-15 (36,000 / 80,000) | 38,000 | 38,000 | 18,000 | 21,596 |
+| 2S6 and SA-19 (24,000 / 60,000) | 26,000 | 26,000 | 14,000 | 16,697 |
+| ZSU-23 (7,500 / 60,000) | 9,500 | 9,500 | 9,500 | 9,500 |
+
+**Which aircraft change.** The PT radar signatures below 100 in the roster are the B-2 and F-117 (1), the F-22A (10), the
+B-1B (40), the F-22N and the Rafale C (50) and the X-31 (80). With the worst aspect only the first three leave the
+full-size ring (a clean signature under 25): the B-1B, F-22N, Rafale and X-31 read 160, 200, 200 and 320 at the worst
+aspect, so their rings are exactly as before, even though SAM-1 shows an SA-6 the Rafale at 9.3 nm nose-on. The A-4E and
+the Phantoms (120), the transports (200 to 300) and the helicopters (400) never shrink. Every other record reads 100.
+
+**What it does in a run** (`--a2g-run UKR QUCOL --pilot ai`, one SA-6 left standing, an AGM-65G, 14 nm out, in
+`ai-strike-stealth-sa6`; baseline log comparison in the SAM-3 checks):
+
+- A B-52 and an F-15E (signature 100) see the SA-6's whole 77,000 ft ring: no release outside it exists inside the
+  store's 30,000 ft zone, they plan nothing, and are shot down without a release, as before.
+- An F-117 releases at the usual 29,562 ft out and flies right over the SA-6 (nearest 1,618 ft) without being hit, as
+  before: SAM-1 hides it, and its fast high pass (551 kt, a wide turn away) finds no safe release inside the store's
+  30,000 ft zone, so it flies as it did.
+- A B-2 now plans a stand-off release, which it could not under the full ring: it releases at 28,289 ft, turns away
+  instead of flying over the SA-6 (nearest 28,649 ft), and lives. Before, it released at the same range and flew over
+  the SA-6 because it had no plan to turn away on.
+- With the SA-6 8,000 ft short of the target (`ai-strike-stealth-b2-bay`) the B-2's usual release (28,289 ft out) is
+  20,289 ft from the SA-6: outside the 18,000 ft ring its closed bay makes and inside the 21,596 ft ring its open doors
+  make. It plans 32,000 ft out instead, opens the doors 28,167 ft from the SA-6, releases from 23,995 ft and lives
+  (before it released from 28,289 ft and overflew the site).
+
+**Determinism and versions.** No new random draw, no new tick order. Two fields join `DefenseFacts` and one
+(`GroundPicture::echo`) joins the picture's checkpoint, so a checkpoint written before this change does not read:
+`SIMULATION_VERSION` (12) and `PROTOCOL_VERSION` (84) are unreleased and cover it, and neither moved. The wire is
+unchanged.
+
+**Open, for John.**
+
+- The aspect is the worst case, which errs on the safe side; following the planned leg (the aspect the site sees along
+  it) would let a signature-1 aircraft pass nearer, and would let the B-1B, Rafale and X-31 shrink too.
+  A broadside (2x) aspect would also shrink the B-1B (0.89 of the band) and leave the Rafale and the X-31 whole.
+- No pass is changed beyond the ring sizes and the bay-open release point. The F-117's fast high pass finds no plan under
+  an SA-6 and flies over it on SAM-1's stealth, which is fine against one site and a risk against two.

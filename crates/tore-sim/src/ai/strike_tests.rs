@@ -81,6 +81,8 @@ pub(super) fn site(missile_ft: f64, gun_ft: f64, radar: bool) -> Option<DefenseF
         missile_reach_ft: missile_ft,
         rotor_reach_ft: missile_ft,
         gun_reach_ft: gun_ft,
+        missile_band_ft: 0.,
+        gun_band_ft: 0.,
         radar,
         working: true,
         ship: false,

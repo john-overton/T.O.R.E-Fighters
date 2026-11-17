@@ -224,6 +224,19 @@ impl SignatureProfile {
             self.aspect.forward * f * f + self.aspect.side * r * r + self.aspect.vertical * u * u;
         base * shape * self.configuration_factor(configuration)
     }
+    /// The largest effective radar signature any observer can see: the same
+    /// [`Self::effective_radar`] read from along each of the aircraft's body
+    /// axes (nose, beam and belly), the greatest taken. An observer in any
+    /// other direction, at any bank, sees no more than this, so a range
+    /// worked from it never falls short (the AI's threat rings,
+    /// `sensors::surface::PlannedEcho`).
+    pub fn worst_effective_radar(&self, configuration: Configuration) -> f64 {
+        let body = Basis::new(0., 0., 0.);
+        [[0., 0., 1.], [1., 0., 0.], [0., 1., 0.]]
+            .into_iter()
+            .map(|axis| self.effective_radar(&body, axis, configuration))
+            .fold(0., f64::max)
+    }
     /// Passive exposure distance for the documented reference radar, using the
     /// same square-root range law as active detection.
     pub fn exposure_nmi(&self, effective: f64) -> f64 {

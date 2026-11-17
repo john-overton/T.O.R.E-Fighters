@@ -1403,7 +1403,7 @@ impl Strike {
                 !cx.picture
                     .threats()
                     .hostile_defenses(cx.side)
-                    .any(|d| d.covers_with_missiles(t))
+                    .any(|d| d.covers_with_missiles_for(t, cx.picture.echo()))
             })
     }
 
@@ -1495,8 +1495,7 @@ impl Strike {
         let release_at = target_at;
         let threat = cx
             .picture
-            .threats()
-            .level(cx.side, &[target_at, release_at], cx.warnings);
+            .threat_level(cx.side, &[target_at, release_at], cx.warnings);
         let facts = target_facts(cx.picture, target);
         let store = match self.forced_station {
             Some(station) => inputs

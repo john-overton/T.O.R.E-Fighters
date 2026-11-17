@@ -226,6 +226,8 @@ fn defense(
         missile_reach_ft: reach(true),
         rotor_reach_ft: rotor_reach(arms, state, arsenal, rotor),
         gun_reach_ft: reach(false),
+        missile_band_ft: arms.radar_band_ft(true),
+        gun_band_ft: arms.radar_band_ft(false),
         radar: arms.radar.is_some(),
         working,
         ship: arms.ship,
