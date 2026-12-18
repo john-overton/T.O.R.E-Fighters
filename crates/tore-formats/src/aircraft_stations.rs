@@ -1456,6 +1456,7 @@ fn default_signature(id: AircraftId) -> &'static [Signature] {
 ///   [`SU34_POD_ROWS`]), and [`weapon_allowed`] refuses the stores that clip
 ///   the drawn airframe on the three weapon rows.
 pub fn adjust_defaults(id: AircraftId, rows: &mut Vec<Hardpoint>) {
+    mig29v_layout(id, rows);
     // The F-5E's desert and snow skins carry the F-5E's default-load changes
     // (VAR-1, John's decision 5: the radar, the dispenser and the empty wing
     // pair), by the same whole-table retail guard; no other base here has a
@@ -1569,6 +1570,43 @@ pub fn adjust_defaults(id: AircraftId, rows: &mut Vec<Hardpoint>) {
             }
         }
         _ => {}
+    }
+}
+
+/// The snow MiG-29's gun row and the three AA-8 rows ([`mig29v_layout`]).
+pub const MIG29V_GUN: usize = 4;
+pub const MIG29V_MISSILES: std::ops::Range<usize> = 5..8;
+/// The retail `MIG29V.PT` positions replaced: the gun at z -5 and all three
+/// AA-8 rows 50 units out; and the regular MiG-29's, which they take.
+const MIG29V_RETAIL_GUN: [i32; 3] = [-5, -5, -5];
+const MIG29V_RETAIL_MISSILE: [i32; 3] = [50, -10, -5];
+pub const MIG29V_GUN_POSITION: [i32; 3] = [-5, -5, 60];
+pub const MIG29V_MISSILE_POSITIONS: [[i32; 3]; 3] = [[20, -10, -5], [25, -10, -5], [50, -10, -5]];
+
+/// The snow MiG-29 takes the regular MiG-29's gun position and AA-8 station
+/// layout (VAR-3c, John, 2026-12-18). Retail `MIG29V.PT` puts the gun at z -5
+/// (mid-fuselage) and all three AA-8 rows at one point 50 units out, so three
+/// pairs drew on top of each other. John: "Spread like the MiG-29" and "Use
+/// the MiG-29's position". Only the positions change (the store, count, mask
+/// and weight class stay the record's). Guarded on the exact retail gun and
+/// missile positions of the nine-row table, so an edited record keeps its own
+/// and repeated application is a no-op.
+fn mig29v_layout(id: AircraftId, rows: &mut [Hardpoint]) {
+    if id != AircraftId::Mig29v
+        || rows.len() < MIG29V_MISSILES.end
+        || rows[MIG29V_GUN].position != MIG29V_RETAIL_GUN
+        || !rows[MIG29V_MISSILES]
+            .iter()
+            .all(|h| h.position == MIG29V_RETAIL_MISSILE)
+    {
+        return;
+    }
+    rows[MIG29V_GUN].position = MIG29V_GUN_POSITION;
+    for (row, position) in rows[MIG29V_MISSILES]
+        .iter_mut()
+        .zip(MIG29V_MISSILE_POSITIONS)
+    {
+        row.position = position;
     }
 }
 
@@ -1860,6 +1898,39 @@ pub fn append(id: AircraftId, rows: &mut Vec<Hardpoint>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// VAR-3c (John, 2026-12-18): the snow MiG-29 takes the MiG-29's gun
+    /// position and AA-8 spread, only from the retail positions, once.
+    #[test]
+    fn the_snow_mig29_takes_the_mig29_layout_only_from_retail() {
+        let retail: Vec<_> = signature(AircraftId::Mig29v)
+            .iter()
+            .map(|s| Hardpoint {
+                location: s.0,
+                flags: s.1,
+                position: s.2,
+                store: Some(s.3.into()),
+                count: s.4,
+                weight_class: s.5,
+                slew: [0; 4],
+            })
+            .collect();
+        let mut rows = retail.clone();
+        mig29v_layout(AircraftId::Mig29v, &mut rows);
+        assert_eq!(rows[MIG29V_GUN].position, [-5, -5, 60]);
+        let x: Vec<_> = rows[MIG29V_MISSILES].iter().map(|h| h.position).collect();
+        assert_eq!(x, [[20, -10, -5], [25, -10, -5], [50, -10, -5]]);
+        let places = |rows: &[Hardpoint]| rows.iter().map(|h| h.position).collect::<Vec<_>>();
+        let once = places(&rows);
+        mig29v_layout(AircraftId::Mig29v, &mut rows);
+        assert_eq!(places(&rows), once);
+        let mut other = retail.clone();
+        mig29v_layout(AircraftId::Mig29, &mut other);
+        assert_eq!(places(&other), places(&retail));
+        let mut edited = retail.clone();
+        edited[6].position[0] += 1;
+        mig29v_layout(AircraftId::Mig29v, &mut edited);
+        assert_eq!(edited[MIG29V_GUN].position, [-5, -5, -5]);
+    }
     #[test]
     fn additions_are_empty_guarded_and_idempotent() {
         for (id, total) in [

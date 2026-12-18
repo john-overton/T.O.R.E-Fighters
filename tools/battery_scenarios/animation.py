@@ -19,7 +19,9 @@ REVIEWED_AIRCRAFT = ("a7", "f4b", "f4j", "f4e", "f4g", "f15", "mig17", "f16c", "
                      # VAR-3a (2026-12-18): the desert and forest siblings that own their shapes.
                      "f16e", "f16f", "m2000e", "f5ee", "f5ev",
                      # VAR-3b (2026-12-18): the X-31 and Rafale skins, each with its own rig.
-                     "f31e", "f31f", "f31v", "rafalee", "rafalef")
+                     "f31e", "f31f", "f31v", "rafalee", "rafalef",
+                     # VAR-3c (2026-12-18): the Su-35, Su-27 and MiG-29 siblings with their own shapes.
+                     "su35b", "su27v", "mig29v")
 
 
 def check_report(work: Path, _output: str) -> list[str]:
@@ -61,6 +63,8 @@ def check_report(work: Path, _output: str) -> list[str]:
         "MIG29.PT": {"flap-roll-combinations.csv": 26},
         "SU27.PT": {"flaperon-combinations.csv": 26},
         "SU35.PT": {"flap-roll-combinations.csv": 26},
+        "SU35B.PT": {"flap-roll-combinations.csv": 26},
+        "SU27V.PT": {"flaperon-combinations.csv": 26},
         "MIG21.PT": {"flap-roll-combinations.csv": 26},
         "A4E.PT": {"dense-gear.csv": 203, "dense-hook.csv": 203, "dense-brake.csv": 203,
                    "flap-roll-combinations.csv": 26, "pitch-roll-combinations.csv": 26},

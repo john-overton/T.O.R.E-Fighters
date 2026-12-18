@@ -780,3 +780,9 @@ contrails draw from the two engines. Battery: `flight-animation-tornado` and
 `flight-variety-tornado` pass. Frames: `.local/m3-aircraft/frames/TOR-4/`. In the
 gear 0.2 frame a sliver of the main leg still shows at the wing root (a transit
 pose; fully stowed nothing draws).
+
+Update (VAR-3c, 2026-12-18): `su35b`, `su27v` and `mig29v` join the reviewed list. `--animation-probe` reports
+0 required failures for each; the Su-35 and Su-27 siblings require elevator, rudder, aileron, gear, flaps, brake
+and exhaust, the MiG-29 snow requires elevator, rudder, aileron, gear and exhaust (flaps and brake are not
+applicable: the shape has none). Flap/roll (`SU35B.PT`) and flaperon (`SU27V.PT`) combination sweeps pass with every
+gap 0. Scenarios: `flight-animation-su35b`, `flight-animation-su27v`, `flight-animation-mig29v`.

@@ -392,13 +392,15 @@ fn the_kept_retail_values_and_default_loads_are_the_records() {
     let su35b = read(&fa2, AircraftId::Su35b);
     assert_eq!(rows(&su35b)[5], ("FAB1000.JT".to_string(), 1));
     assert_eq!(rows(&su35b)[6], ("FAB500.JT".to_string(), 2));
-    // The snow MiG-29: gun at z -5, the three AA-8 rows at one place.
+    // The snow MiG-29: retail has the gun at z -5 and the three AA-8 rows at
+    // one place; VAR-3c (John, 2026-12-18) gives it the MiG-29's gun position
+    // and station spread.
     let mig29v = read(&fa2, AircraftId::Mig29v);
-    assert_eq!(mig29v.hardpoints[4].position, [-5, -5, -5]);
-    for h in &mig29v.hardpoints[5..8] {
+    assert_eq!(mig29v.hardpoints[4].position, [-5, -5, 60]);
+    for (h, x) in mig29v.hardpoints[5..8].iter().zip([20, 25, 50]) {
         assert_eq!(
             (h.store.as_deref(), h.position),
-            (Some("AA8.JT"), [50, -10, -5])
+            (Some("AA8.JT"), [x, -10, -5])
         );
     }
 }
