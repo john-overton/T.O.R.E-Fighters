@@ -17,7 +17,9 @@ REVIEWED_AIRCRAFT = ("a7", "f4b", "f4j", "f4e", "f4g", "f15", "mig17", "f16c", "
                      # VAR-2 (2026-12-18): the true variants run their base's reviewed probe under their own id.
                      "f15j", "a7v", "f18c",
                      # VAR-3a (2026-12-18): the desert and forest siblings that own their shapes.
-                     "f16e", "f16f", "m2000e", "f5ee", "f5ev")
+                     "f16e", "f16f", "m2000e", "f5ee", "f5ev",
+                     # VAR-3b (2026-12-18): the X-31 and Rafale skins, each with its own rig.
+                     "f31e", "f31f", "f31v", "rafalee", "rafalef")
 
 
 def check_report(work: Path, _output: str) -> list[str]:
@@ -65,6 +67,13 @@ def check_report(work: Path, _output: str) -> list[str]:
         "F14.PT": {"sweep-flap-roll-combinations.csv": 126, "pitch-roll-combinations.csv": 26},
         "MIG23.PT": {"sweep-flap-roll-combinations.csv": 126, "rudder-material-correspondence.csv": 7},
         "F31.PT": {"prototype-vector-combinations.csv": 26},
+        # VAR-3b (2026-12-18): the three X-31 skins run the base's prototype vector grid.
+        "F31E.PT": {"prototype-vector-combinations.csv": 26},
+        "F31F.PT": {"prototype-vector-combinations.csv": 26},
+        "F31V.PT": {"prototype-vector-combinations.csv": 26},
+        # VAR-3b (2026-12-18): the Rafale C (Desert) and Rafale M run the base's flap/pitch/roll grid.
+        "RAFALEE.PT": {"flap-pitch-roll-combinations.csv": 126},
+        "RAFALEF.PT": {"flap-pitch-roll-combinations.csv": 126},
         "F22.PT": {"pitch-roll-combinations.csv": 26},
         "F22N.PT": {"pitch-roll-combinations.csv": 26},
         "faxx": {"pitch-roll-combinations.csv": 26, "flap-yaw-combinations.csv": 26},

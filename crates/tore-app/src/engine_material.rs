@@ -109,8 +109,18 @@ pub fn nozzle(id: AircraftId, address: usize) -> bool {
         AircraftId::Rafale => {
             crate::rafale_animation::part(address) == crate::rafale_animation::Part::Nozzle
         }
+        // VAR-3b (2026-12-18): the desert Rafale C's and the Rafale M's four
+        // nozzle faces, from their own shapes' tables.
+        AircraftId::RafaleE | AircraftId::RafaleF => {
+            crate::rafale_animation::nozzle_of(shape_owner(id), address)
+        }
         AircraftId::F14 => matches!(address, 0x48a6 | 0x48d5 | 0x48fc | 0x491b),
         AircraftId::X31 => address == 0x29f7,
+        // VAR-3b (2026-12-18): the X-31 skins' single exit disc (F31E.SH 0x2d01,
+        // subtype 0x44; F31F.SH 0x28ea and F31V.SH 0x3428, subtype 0x64).
+        AircraftId::F31e => address == 0x2d01,
+        AircraftId::F31f => address == 0x28ea,
+        AircraftId::F31v => address == 0x3428,
         AircraftId::Mig29 => matches!(address, 0x468b | 0x46a6 | 0x46d7 | 0x4706),
         AircraftId::Su27 => matches!(address, 0x2117 | 0x22fe),
         AircraftId::Mig21 => address == 0x22e8,
@@ -152,6 +162,9 @@ pub fn nozzle(id: AircraftId, address: usize) -> bool {
 pub fn outlet_count(id: AircraftId) -> usize {
     match shape_owner(id) {
         AircraftId::X31
+        | AircraftId::F31e
+        | AircraftId::F31f
+        | AircraftId::F31v
         | AircraftId::Mig21
         | AircraftId::Mig23
         | AircraftId::M2000
@@ -165,6 +178,8 @@ pub fn outlet_count(id: AircraftId) -> usize {
         | AircraftId::Faxx => 0,
         AircraftId::F18
         | AircraftId::Rafale
+        | AircraftId::RafaleE
+        | AircraftId::RafaleF
         | AircraftId::F14
         | AircraftId::Mig29
         | AircraftId::Su27

@@ -241,6 +241,13 @@ impl Rig {
         match self.id {
             AircraftId::F14 => matches!(address, 0x48a6 | 0x48d5 | 0x48fc | 0x491b),
             AircraftId::X31 => address == 0x29f7,
+            // VAR-3b (2026-12-18): the X-31 skins' exit discs.
+            AircraftId::F31e => address == 0x2d01,
+            AircraftId::F31f => address == 0x28ea,
+            AircraftId::F31v => address == 0x3428,
+            AircraftId::RafaleE | AircraftId::RafaleF => {
+                crate::rafale_animation::nozzle_of(self.id, address)
+            }
             _ => false,
         }
     }

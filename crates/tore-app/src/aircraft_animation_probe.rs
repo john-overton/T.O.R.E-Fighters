@@ -50,6 +50,8 @@ mod tu26;
 mod tu95;
 mod v22;
 mod x31;
+// VAR-3b (2026-12-18): shared whole-surface checks for the X-31 and Rafale skins.
+mod variants;
 mod yak141;
 
 const EPSILON: f32 = 0.0001;
@@ -257,6 +259,12 @@ impl Control {
                     id,
                     Id::F14
                         | Id::X31
+                        // VAR-3b (2026-12-18): the X-31 and Rafale skins.
+                        | Id::F31e
+                        | Id::F31f
+                        | Id::F31v
+                        | Id::RafaleE
+                        | Id::RafaleF
                         | Id::Mig23
                         | Id::F22
                         | Id::F22n
@@ -342,7 +350,11 @@ impl Control {
             }
             Self::Bay => Expectation::Unknown,
             Self::VectorPitch if matches!(id, Id::Av8 | Id::Yak141) => Expectation::Required,
-            Self::VectorPitch | Self::VectorYaw if id == Id::X31 => Expectation::Required,
+            Self::VectorPitch | Self::VectorYaw
+                if matches!(id, Id::X31 | Id::F31e | Id::F31f | Id::F31v) =>
+            {
+                Expectation::Required
+            }
             Self::VectorPitch | Self::VectorYaw => Expectation::Unsupported,
             Self::Conversion if id == Id::V22 => Expectation::Required,
             Self::Conversion => Expectation::Unsupported,
@@ -810,6 +822,12 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
             | AircraftId::Tu26
             | AircraftId::Tu95
             | AircraftId::Su34
+            // VAR-3b (2026-12-18): the X-31 and Rafale skins.
+            | AircraftId::F31e
+            | AircraftId::F31f
+            | AircraftId::F31v
+            | AircraftId::RafaleE
+            | AircraftId::RafaleF
     ) {
         "reviewed-controls-and-attachments"
     } else {
@@ -839,7 +857,7 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
     for (index, control) in Control::ALL.into_iter().enumerate() {
         let expectation = control.expectation(id, &neutral);
         let mut values = control.values();
-        if id == AircraftId::X31 && matches!(control, Control::VectorPitch | Control::VectorYaw) {
+        if is_x31_family(id) && matches!(control, Control::VectorPitch | Control::VectorYaw) {
             values = vec![-1., -0.5, 0., 0.5, 1.];
         }
         if (scope == "reviewed-controls-and-attachments" && matches!(control, Control::Gear))
@@ -856,8 +874,7 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
             .iter()
             .map(|value| {
                 let mut state = neutral.clone();
-                if id == AircraftId::X31
-                    && matches!(control, Control::VectorPitch | Control::VectorYaw)
+                if is_x31_family(id) && matches!(control, Control::VectorPitch | Control::VectorYaw)
                 {
                     // Prototype assistance uses signed angular-rate demand,
                     // independently of powered-lift lever controls.
@@ -1417,6 +1434,18 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
                 );
             }
         }
+        if variants::covers(id) {
+            for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                variants::check(
+                    id,
+                    control,
+                    *value,
+                    (&raw.faces, reference, pose),
+                    scale,
+                    metric,
+                );
+            }
+        }
         if id == AircraftId::Mig31 {
             for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
                 mig31::check(
@@ -1540,6 +1569,8 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
             &airframe, &neutral, &raw.faces, out, source,
         )?);
     }
+    // VAR-3b (2026-12-18): the X-31 and Rafale skins' own combined grids.
+    failures.extend(variants::combinations(id, &airframe, &neutral, out)?);
     if let Some(source) = &mig23_sources {
         failures.extend(mig23::combinations(source, &airframe, &neutral, out)?);
     }
@@ -2229,6 +2260,13 @@ impl Metrics {
         out.push(']');
         Ok(())
     }
+}
+/// The X-31 and its three skins share the prototype vectoring probe.
+fn is_x31_family(id: AircraftId) -> bool {
+    matches!(
+        id,
+        AircraftId::X31 | AircraftId::F31e | AircraftId::F31f | AircraftId::F31v
+    )
 }
 fn x31_combinations(
     airframe: &Airframe,
