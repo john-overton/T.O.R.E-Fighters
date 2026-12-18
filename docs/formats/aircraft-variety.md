@@ -19983,3 +19983,40 @@ their own keys), the respawn search ("Hornet" finds the F/A-18C first), the F-5E
 family), the audio brake-cue name table, and `tools/test_flight_workflow.py` (`rafalee` is a choice now).
 
 **Pins.** `--validate-ordnance` on `m3-variants` (profile `profile-var` refreshed first): aircraft **70** (from 54), recovered weapon stations **29** (from 22), weapon placements **7,540** (from 5,228), tank placements **351** (from 257), designator pod placements **121** (from 81), Cheat-only placements **396** (from 284), 82 weapon and 9 tank records. Per-aircraft weapon placements: F-15J 137, A-7A 109, F/A-18C 170, F-16 desert and forest 133 each, X-31 desert, forest and snow 140 each, F-5E desert and snow 71 each, Mirage 2000 desert 174, Rafale desert 177 and M 177, Su-35 Forest 185, Su-27 snow 182, MiG-29 snow 173 (sum +2,312). Dated in `ordnance_audit.rs`, the `menus-ordnance-availability` expected line, `a2g_catalog.py` and `test_battery_a2g.py`; see [ordnance availability](../baselines/ordnance-availability.md#the-variants-batch-pins-var-1-2026-12-18).
+
+### Update (VAR-2, 2026-12-18): the three true variants finished
+
+The F-15J, the A-7A and the F/A-18C share their base's shape, so the base's rig, probe checks and sensor reviews
+cover them. The animation probe (`aircraft_animation_probe::shared_rig_identity`) runs the base's reviewed
+checks under the variant's own id and reports the variant (`F15J.PT`, `A7V.PT`, `F18C.PT`, scope
+`reviewed-controls-and-attachments`); `flight-animation-f15j`, `flight-animation-a7v` and `flight-animation-f18c`
+join `REVIEWED_AIRCRAFT`. Measured differences (profile `profile-var`, debug build):
+
+- **F-15J.** Takeoff (UKR airport 1), headless flight 600 and the forward cockpit frame are identical to the F-15C
+  (liftoff tick 808, 131.8 kt, 759 ft; frame byte for byte).
+- **A-7A.** The forward cockpit, left, right and back camera frames equal the A-7E's except the HUD gun count
+  (680 against 1,000); the record's `viewOffset` (0, 11, 56 against 0, 20, 60) is read by no camera, so the eye
+  point does not differ in play. The gun holds 1,000 rounds (live fire: 320 fired leaves 680; the A-7E 360 of
+  680). Default load: AIM-9M 2, Mk 82 2 (row 5), Mk 82 4 (row 6; the A-7E has AGM-65G 4), 3,380 lb carried against
+  4,060. The retail gear drag 153 (the A-7E 23) is 0.6 of the weight at full extension, about 19,400 lbf at the
+  default 32,407 lb against the 15,000 lbf thrust: the scripted takeoff lifts off (tick 2293, 148.8 kt, 2,466
+  ft; A-7E tick 2375, 150.5 kt, 2,584 ft) but never climbs past 10.4 ft or 148.8 kt and ends in a crash at tick
+  4,294, and the scripted approach from 1,282 ft crashes short of the runway (descent 29.5 ft/s, 143 kt); the
+  A-7E climbs to 100 ft at tick 3,077 and stops 2,139 ft after touchdown. Kept as the records say (decision 6).
+- **Wheel brake drag.** The default (hybrid) flight reads the fitted `brake_deceleration` (18) for every
+  aircraft; only `--native-flight-tables` reads the record's `wheelBrakesDrag` (A-7A 10, F/A-18C 102). The two
+  values are not player-visible in default flight.
+- **F/A-18C.** PLANE flags 0x53, no seat bit: one chute (`headless-flight --maneuver eject` and `eject-low` print
+  no `crew_ejection` and no `two_seater`, the F/A-18D prints both). Default load rows 4 to 7: centreline F150 tank
+  x1 (row name 0, the F/A-18D's 1), AGM-65G x2 on row 5 (flags 389 against 2021), AIM-120 x4 on rows 6 and 7 (the
+  F/A-18D's AGM-65G); live release of each row matches the base's counts (AIM-120 and AIM-9M fire, the AGM-65G
+  is refused by the practice target exactly as the F/A-18D's). Takeoff roll 922 ft against 1,047 (5,602 lb
+  carried against 7,534); landing rollout 1,601 ft against 1,684.
+
+Update (VAR-2, John's answer, 2026-12-18): the A-7A's gear drag 153 is corrected to the A-7E's 23 ("Use the A-7E's
+23"; an opinionated record correction in `aircraft_corrections.rs`, guarded by the retail value; year 1960 and
+wheel brakes 10 stay). The takeoff and landing numbers above, and the statement that the A-7A cannot climb, are
+the retail-153 measurements. With 23 (UKR airport 1, headless): liftoff tick 2293, 148.8 kt, 2,466 ft (unchanged,
+the gear is on the wheels), 100 ft at tick 2,988 and 171.8 kt (A-7E tick 3,077, 172.4 kt); the scripted landing
+touches down at 158.3 kt and stops 2,138 ft later, 12,591 ticks (A-7E 158.4 kt, 2,139 ft, 12,579 ticks);
+`--headless-flight 600`: 397.6 kt, 0 non-finite, no crash.

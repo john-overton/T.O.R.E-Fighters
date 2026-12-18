@@ -537,9 +537,26 @@ fn moving_parts(airframe: &Airframe, neutral: &State, out: &Path) -> AppResult<(
 
 /// Write an aircraft's sweep evidence without constructing a window or renderer.
 /// Missing required movement fails after writing the report and contact sheets.
+/// The aircraft whose reviewed probe checks a variant with the same shape runs
+/// (VAR-2, 2026-12-18): the F-15J the F-15C's, the A-7A the A-7E's and the
+/// F/A-18C the F/A-18D's. Every other aircraft runs its own.
+fn shared_rig_identity(id: AircraftId) -> AircraftId {
+    match id {
+        AircraftId::F15j => AircraftId::F15,
+        AircraftId::A7v => AircraftId::A7,
+        AircraftId::F18c => AircraftId::F18,
+        other => other,
+    }
+}
+
 pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) -> AppResult<()> {
     fs::create_dir_all(out)?;
     let airframe = Airframe::load(data, id)?;
+    // VAR-2 (2026-12-18): the F-15J, the A-7A and the F/A-18C share their
+    // base's shape and rig, so they run the base's reviewed sweeps and checks
+    // under their own identity; the report names the variant ([`reported`]).
+    let reported = id;
+    let id = shared_rig_identity(id);
     let mut neutral = State::new(&airframe.profile, [0.; 3])?;
     // Inspect the actual loaded aircraft state before selecting mesh poses.
     // Fixed visible wheels must also be down for authoritative contact.
@@ -780,14 +797,14 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
     };
     let mut report = format!(
         "{{\"selection_key\":\"{}\",\"aircraft\":\"{}\",\"shape\":\"{}\",\"source_units_to_feet\":{scale},\"validation_scope\":\"{scope}\",\"neutral_faces\":{},\"controls\":[",
-        id.selection_key(),
-        id.pt(),
+        reported.selection_key(),
+        reported.pt(),
         airframe.profile.shape,
         base.len()
     );
     let mut notes = format!(
         "{} headless animation sweep\nActual Airframe::animation_faces output; no camera, texture shading or renderer.\nRows: sample values in ascending order. Columns: top (X,Y), side (Y,Z), rear (X,Z).\nGrey: unchanged. Orange: moved or newly visible. Pale blue: reference outline.\nCandidate seam gaps are measured only among vertices coincident in the reference pose.\nThey include intentional moving/fixed boundaries and require source review.\nAll geometry distances in JSON are feet. OBJ vertices retain source coordinates.\n\ncontrol expectation status reversible intermediate_unique\n",
-        id.selection_key()
+        reported.selection_key()
     );
     writeln!(
         notes,
@@ -1586,7 +1603,7 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
     fs::write(out.join("index.txt"), notes)?;
     println!(
         "animation probe {}: {} neutral faces, {} required/check failures; {}",
-        id.selection_key(),
+        reported.selection_key(),
         base.len(),
         failures.len(),
         out.display()
@@ -2355,6 +2372,20 @@ fn outline(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// VAR-2: only the three same-shape variants run their base's probe checks;
+    /// every other aircraft (the desert, forest and snow skins included, which
+    /// own their shapes) runs its own.
+    #[test]
+    fn only_the_three_same_shape_variants_share_a_base_probe() {
+        assert_eq!(shared_rig_identity(AircraftId::F15j), AircraftId::F15);
+        assert_eq!(shared_rig_identity(AircraftId::A7v), AircraftId::A7);
+        assert_eq!(shared_rig_identity(AircraftId::F18c), AircraftId::F18);
+        for id in AircraftId::ALL {
+            if !matches!(id, AircraftId::F15j | AircraftId::A7v | AircraftId::F18c) {
+                assert_eq!(shared_rig_identity(id), id, "{id:?}");
+            }
+        }
+    }
     pub(super) fn face(address: usize, positions: Vec<[f32; 3]>) -> Face {
         Face {
             address,

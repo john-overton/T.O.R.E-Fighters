@@ -116,7 +116,8 @@ fn each_variant_differs_from_its_base_only_where_the_plan_names() {
             &[
                 ("field", "_gpullDrag", "20"),
                 ("field", "fuelConsumption", "2"),
-                ("field", "gearDrag", "153"),
+                // VAR-2 (John, 2026-12-18): gearDrag 153 reads as the
+                // A-7E's 23, so it is no longer a difference.
                 ("field", "gpullAOA", "10"),
                 ("field", "wheelBrakesDrag", "10"),
                 ("object", "dmgDebrisPos.x", "0"),
@@ -341,11 +342,18 @@ fn the_siblings_inherit_every_correction_their_base_carries() {
 fn the_kept_retail_values_and_default_loads_are_the_records() {
     let Some(fa2) = fa2() else { return };
     let n = |a: &Aircraft, key: &str| a.number(key) as i64;
-    // A-7A: year 1960, gear drag 153, brakes 10 stay; its default load is
-    // row 6 Mk 82 (four), row 5 Mk 82 (two), row 4 AIM-9M.
+    // A-7A: year 1960 and brakes 10 stay; its gear drag 153 reads as the
+    // A-7E's 23 (VAR-2, John, 2026-12-18, "Use the A-7E's 23"); its default
+    // load is row 6 Mk 82 (four), row 5 Mk 82 (two), row 4 AIM-9M.
     let a7 = read(&fa2, AircraftId::A7v);
     assert_eq!(n(&a7, "year"), 1960);
-    assert_eq!((n(&a7, "gearDrag"), n(&a7, "wheelBrakesDrag")), (153, 10));
+    let a7e = read(&fa2, AircraftId::A7);
+    assert_eq!(
+        n(&a7e, "gearDrag"),
+        i64::from(tore_formats::aircraft::corrections::A7E_GEAR_DRAG)
+    );
+    assert_eq!(n(&a7, "gearDrag"), n(&a7e, "gearDrag"));
+    assert_eq!(n(&a7, "wheelBrakesDrag"), 10);
     assert_eq!(
         rows(&a7)[3..],
         [

@@ -873,3 +873,12 @@ retail record changes (the A-7A's year 1960, gear drag 153 and brakes 10, decisi
 and FAB-500 rows, decision 7; the F/A-18C's single seat; the snow Su-27's and MiG-29's drag and view numbers) and
 nothing else: `crates/tore-import/tests/variants_batch.rs` lists every differing field and asserts the rest equal
 the base's. See [the variants batch](../formats/aircraft-variety.md#variants-batch-identities-var-1-2026-12-18).
+
+Update (VAR-2, 2026-12-18): one A-7A value is no longer kept as retail. `A7V.PT` carries a gear drag of 153
+(the A-7E's is 23), which puts the extended gear's drag above the thrust: the A-7A lifted off but could not climb
+or hold a glide path. John: "Use the A-7E's 23" (reversing decision 6 for this field only). The correction
+`A7V.PT gearDrag 153 to 23` is **opinionated** (a template value; `aircraft_corrections.rs`, applied only while
+the record still holds 153, keyed by the A-7A's own id, the value `A7E_GEAR_DRAG` pinned against the A-7E record by
+`variants_batch.rs`). The A-7A's year 1960 and wheel brakes 10 stay retail (the brakes are unread in default
+flight). With it the scripted takeoff and landing fly (see
+[the VAR-2 update](../formats/aircraft-variety.md#update-var-2-2026-12-18-the-three-true-variants-finished)).
