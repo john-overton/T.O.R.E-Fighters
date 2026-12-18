@@ -650,7 +650,7 @@ pub fn gun_pod_row(id: AircraftId) -> Option<usize> {
 /// took missiles on 2026-10-20, so a load saved with the one weapon row before
 /// it (the centreline bombs) still restores, the new row empty.
 pub fn later_weapon_rows(id: AircraftId) -> usize {
-    match id {
+    match id.base() {
         AircraftId::F15 => 1,
         // F111-5 (2026-11-16): the bay and the two AIM-9 rails, rows 9 to 11,
         // came after a load saved with the four wing rows.
@@ -665,7 +665,7 @@ pub fn later_weapon_rows(id: AircraftId) -> usize {
 /// (`Loadout::load_designator`), so a bomb load on the row displaces it and
 /// the pod can be loaded again from the Load Ordnance page.
 pub fn default_bay_pod(id: AircraftId) -> Option<(usize, &'static str)> {
-    (id.source() == AircraftId::F111).then_some((F111_BAY, F111_BAY_POD))
+    (id.source().base() == AircraftId::F111).then_some((F111_BAY, F111_BAY_POD))
 }
 
 /// These names have authored GAS records, generated in memory at pack load.
@@ -718,6 +718,8 @@ pub fn fuel_bank(hardpoint: usize) -> Option<usize> {
 /// Restrict the new tank identities to the requested real carriers. Existing
 /// GAS types retain the game's compatibility rules, including Cheat loading.
 pub fn tank_allowed(id: AircraftId, row: usize, name: &str) -> bool {
+    // A variant takes its base's tank rules (VAR-1, John's decision 5).
+    let id = id.base();
     match name {
         "F610.GAS" => id == AircraftId::F15 && matches!(row, F15_CENTER | F15_WING_TANKS),
         "F370.GAS" => id == AircraftId::F16C && row == F16_WET,
@@ -761,7 +763,9 @@ pub fn tank_allowed(id: AircraftId, row: usize, name: &str) -> bool {
 /// The Tu-95's wing pylon row (row 8) refuses everything but `AS16.JT`
 /// (BMB-C2). The Tu-26's bay row refuses [`T26_BAY_REFUSED`] (T26-5).
 pub fn weapon_allowed(id: AircraftId, row: usize, source: &str) -> bool {
-    match id.source() {
+    // A variant takes its base's refusals (VAR-1, John's decision 5); the
+    // rows are the base's where the record repeats them.
+    match id.source().base() {
         AircraftId::F15E => match row {
             F15E_BELLY => !F15E_BELLY_REFUSED.contains(&source),
             F15E_WING => source != "AA6.JT",
@@ -986,7 +990,9 @@ pub const TORNADO_SIDE_RAIL_REFUSED: [&str; 4] = ["PL7.JT", "R550.JT", "AT12.JT"
 /// stores drawing) sees the same eight rows and no station index moves.
 /// Repeated application is a no-op.
 pub fn retire(id: AircraftId, rows: &mut Vec<Hardpoint>) {
-    let (index, retail): (usize, Signature) = match id {
+    // The Mirage 2000's desert skin drops the same Rafale-template wingtip
+    // row (VAR-1, John's decision 5), by the same retail-row guard.
+    let (index, retail): (usize, Signature) = match id.base() {
         AircraftId::M2000 => (M2000_TIP, (5, 0x85, [33, -4, -29], "R550.JT", 2, 4)),
         // The Tornado's outer wing pair (John, 2026-11-10, opinionated: "remove
         // end wing stations typically reserved for the pods"): `TOR.PT` row 8,
@@ -1450,6 +1456,12 @@ fn default_signature(id: AircraftId) -> &'static [Signature] {
 ///   [`SU34_POD_ROWS`]), and [`weapon_allowed`] refuses the stores that clip
 ///   the drawn airframe on the three weapon rows.
 pub fn adjust_defaults(id: AircraftId, rows: &mut Vec<Hardpoint>) {
+    mig29v_layout(id, rows);
+    // The F-5E's desert and snow skins carry the F-5E's default-load changes
+    // (VAR-1, John's decision 5: the radar, the dispenser and the empty wing
+    // pair), by the same whole-table retail guard; no other base here has a
+    // sibling.
+    let id = id.base();
     if !is_retail(id, rows) {
         return;
     }
@@ -1558,6 +1570,43 @@ pub fn adjust_defaults(id: AircraftId, rows: &mut Vec<Hardpoint>) {
             }
         }
         _ => {}
+    }
+}
+
+/// The snow MiG-29's gun row and the three AA-8 rows ([`mig29v_layout`]).
+pub const MIG29V_GUN: usize = 4;
+pub const MIG29V_MISSILES: std::ops::Range<usize> = 5..8;
+/// The retail `MIG29V.PT` positions replaced: the gun at z -5 and all three
+/// AA-8 rows 50 units out; and the regular MiG-29's, which they take.
+const MIG29V_RETAIL_GUN: [i32; 3] = [-5, -5, -5];
+const MIG29V_RETAIL_MISSILE: [i32; 3] = [50, -10, -5];
+pub const MIG29V_GUN_POSITION: [i32; 3] = [-5, -5, 60];
+pub const MIG29V_MISSILE_POSITIONS: [[i32; 3]; 3] = [[20, -10, -5], [25, -10, -5], [50, -10, -5]];
+
+/// The snow MiG-29 takes the regular MiG-29's gun position and AA-8 station
+/// layout (VAR-3c, John, 2026-12-18). Retail `MIG29V.PT` puts the gun at z -5
+/// (mid-fuselage) and all three AA-8 rows at one point 50 units out, so three
+/// pairs drew on top of each other. John: "Spread like the MiG-29" and "Use
+/// the MiG-29's position". Only the positions change (the store, count, mask
+/// and weight class stay the record's). Guarded on the exact retail gun and
+/// missile positions of the nine-row table, so an edited record keeps its own
+/// and repeated application is a no-op.
+fn mig29v_layout(id: AircraftId, rows: &mut [Hardpoint]) {
+    if id != AircraftId::Mig29v
+        || rows.len() < MIG29V_MISSILES.end
+        || rows[MIG29V_GUN].position != MIG29V_RETAIL_GUN
+        || !rows[MIG29V_MISSILES]
+            .iter()
+            .all(|h| h.position == MIG29V_RETAIL_MISSILE)
+    {
+        return;
+    }
+    rows[MIG29V_GUN].position = MIG29V_GUN_POSITION;
+    for (row, position) in rows[MIG29V_MISSILES]
+        .iter_mut()
+        .zip(MIG29V_MISSILE_POSITIONS)
+    {
+        row.position = position;
     }
 }
 
@@ -1682,6 +1731,7 @@ pub fn default_counts(id: AircraftId, rows: &mut [Hardpoint]) {
 /// The Su-34's wing row (`SU34.PT` row 7) takes the four rocket pods
 /// [`SU34_EXTRA_PODS`], which clearing its designator bit would otherwise refuse.
 pub fn extra_weapon(id: AircraftId, rows: usize, row: usize, source: &str) -> bool {
+    let id = id.base();
     (id == AircraftId::F16C && rows > F16_WET && row == F16_TIP && source == "AIM120.JT")
         || (id == AircraftId::F117
             && F117_BAY_ROWS.contains(&row)
@@ -1694,7 +1744,39 @@ type Signature = (u8, i32, [i32; 3], &'static str, i32, i32);
 fn signature(id: AircraftId) -> &'static [Signature] {
     // Check every source row, not just the identity. Edited records keep
     // their own station definitions; repeated application is a no-op.
-    match id {
+    // A variant takes its base's table where its record repeats the base's
+    // rows (VAR-1, John's decision 5). The Rafale M (`RAFALEF.PT`) differs in
+    // one default store only (row 5 holds `AS15.JT` where the Rafale C holds
+    // `AGM65G.JT`), so it has its own table and gains the same added row.
+    if id == AircraftId::RafaleF {
+        return &[
+            (1, 0x8, [0, 0, 0], "VIS340.SEE", 1, 0),
+            (1, 0x8, [0, 0, 0], "F18R.SEE", 1, 0),
+            (1, 0x8, [0, 0, -50], "F18.ECM", 1, 0),
+            (2, 0x8, [-4, -5, 59], "DEFA.JT", 250, 0),
+            (0, 0x601, [0, -20, 0], "AAS38.SEE", 1, 22),
+            (1, 0x5e5, [10, -20, 0], "AS15.JT", 4, 46),
+            (4, 0x5e5, [20, -20, 8], "MICA.JT", 2, 30),
+            (4, 0x5e5, [36, -20, -18], "R530.JT", 2, 14),
+            (5, 0x85, [59, -3, -24], "R550.JT", 2, 4),
+        ];
+    }
+    // The snow MiG-29 (`MIG29V.PT`) differs from the Fulcrum-C in its gun
+    // position and the three missile rows (all at the same outer position, 50
+    // ft out), so it has its own table and gains the same added centre row.
+    if id == AircraftId::Mig29v {
+        return &[
+            (1, 0x8, [0, 0, 0], "VIS340.SEE", 1, 0),
+            (1, 0x8, [0, 0, 0], "MIG29I.SEE", 1, 0),
+            (1, 0x8, [0, 0, 0], "MIG29R.SEE", 1, 0),
+            (1, 0x8, [0, 0, 0], "MIG29.ECM", 1, 0),
+            (2, 0x8, [-5, -5, -5], "GSH301.JT", 150, 0),
+            (4, 0x7e5, [50, -10, -5], "AA8.JT", 2, 20),
+            (4, 0x7e5, [50, -10, -5], "AA8.JT", 2, 20),
+            (4, 0x7e5, [50, -10, -5], "AA8.JT", 2, 20),
+        ];
+    }
+    match id.base() {
         AircraftId::F15 => &[
             (1, 8, [0, 0, 0], "VIS340.SEE", 1, 0),
             (1, 8, [0, 0, 0], "F15R.SEE", 1, 0),
@@ -1761,6 +1843,7 @@ fn signature(id: AircraftId) -> &'static [Signature] {
 
 pub fn append(id: AircraftId, rows: &mut Vec<Hardpoint>) {
     let signature = signature(id);
+    let id = id.base();
     if signature.is_empty() {
         return;
     }
@@ -1815,6 +1898,39 @@ pub fn append(id: AircraftId, rows: &mut Vec<Hardpoint>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// VAR-3c (John, 2026-12-18): the snow MiG-29 takes the MiG-29's gun
+    /// position and AA-8 spread, only from the retail positions, once.
+    #[test]
+    fn the_snow_mig29_takes_the_mig29_layout_only_from_retail() {
+        let retail: Vec<_> = signature(AircraftId::Mig29v)
+            .iter()
+            .map(|s| Hardpoint {
+                location: s.0,
+                flags: s.1,
+                position: s.2,
+                store: Some(s.3.into()),
+                count: s.4,
+                weight_class: s.5,
+                slew: [0; 4],
+            })
+            .collect();
+        let mut rows = retail.clone();
+        mig29v_layout(AircraftId::Mig29v, &mut rows);
+        assert_eq!(rows[MIG29V_GUN].position, [-5, -5, 60]);
+        let x: Vec<_> = rows[MIG29V_MISSILES].iter().map(|h| h.position).collect();
+        assert_eq!(x, [[20, -10, -5], [25, -10, -5], [50, -10, -5]]);
+        let places = |rows: &[Hardpoint]| rows.iter().map(|h| h.position).collect::<Vec<_>>();
+        let once = places(&rows);
+        mig29v_layout(AircraftId::Mig29v, &mut rows);
+        assert_eq!(places(&rows), once);
+        let mut other = retail.clone();
+        mig29v_layout(AircraftId::Mig29, &mut other);
+        assert_eq!(places(&other), places(&retail));
+        let mut edited = retail.clone();
+        edited[6].position[0] += 1;
+        mig29v_layout(AircraftId::Mig29v, &mut edited);
+        assert_eq!(edited[MIG29V_GUN].position, [-5, -5, -5]);
+    }
     #[test]
     fn additions_are_empty_guarded_and_idempotent() {
         for (id, total) in [

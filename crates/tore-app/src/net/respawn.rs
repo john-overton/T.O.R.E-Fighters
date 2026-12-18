@@ -1243,13 +1243,27 @@ mod tests {
             list.key("ArrowDown");
         }
         list.key("Tab");
+        // Since VAR-1 (2026-12-18) the F/A-18C is a Hornet too and sorts first.
         list.text("HoRnEt");
+        assert_eq!(
+            list.key("Enter").map(|i| expected[i]),
+            Some(AircraftId::F18c)
+        );
+        list.clear();
+        list.text("18D Hornet");
         assert_eq!(
             list.key("Enter").map(|i| expected[i]),
             Some(AircraftId::F18)
         );
         list.clear();
+        // Since VAR-1 (2026-12-18) the desert F-16A sorts before the plain one.
         list.text("16");
+        assert_eq!(
+            list.key("Enter").map(|i| expected[i]),
+            Some(AircraftId::F16e)
+        );
+        list.clear();
+        list.text("16A Falcon");
         assert_eq!(
             list.key("Enter").map(|i| expected[i]),
             Some(AircraftId::F16A)

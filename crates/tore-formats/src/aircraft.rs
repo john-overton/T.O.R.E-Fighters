@@ -263,6 +263,28 @@ pub enum AircraftId {
     Tu26,
     Tu95,
     Su34,
+    /// Variants batch (VAR-1, 2026-12-18): appended after the Su-34 in the
+    /// order of the variants plan (rule V1), each its own retail record and
+    /// never an alias. The F-15J, A-7A and F/A-18C share their base's shape
+    /// (the F-15C's, A-7E's and F/A-18D's); the other thirteen are the desert,
+    /// forest and snow skins and the Rafale M, each with its own shape and
+    /// the PT numbers of its base ([`AircraftId::base`]).
+    F15j,
+    A7v,
+    F18c,
+    F16e,
+    F16f,
+    F31e,
+    F31f,
+    F31v,
+    F5ee,
+    F5ev,
+    M2000e,
+    RafaleE,
+    RafaleF,
+    Su35b,
+    Su27v,
+    Mig29v,
 }
 /// An aircraft's own names for its targeting sight (the target camera's
 /// title, the Load Ordnance sensor line, the replay's Sensor View) and for
@@ -288,6 +310,32 @@ impl AircraftId {
             other => other,
         }
     }
+    /// The imported aircraft whose record, corrections and flying `self`
+    /// repeats (VAR-1, 2026-12-18; John, decision 5): the F-15J is the F-15C's
+    /// record, the A-7A the A-7E's and the F/A-18C the F/A-18D's, and each
+    /// desert, forest, snow and Rafale M skin is its base's airframe in its
+    /// own shape. A reader that must treat the variant like its base (the
+    /// record corrections, the flight model, the station rows the base's
+    /// signature guards, the rig it shares) asks this; the variant keeps its
+    /// own identity, record and checkpoint code and is never an alias
+    /// ([`Self::source`] is a different question: the retail record a runtime
+    /// variant reads). Every other identity is its own base.
+    pub fn base(self) -> Self {
+        match self {
+            Self::F15j => Self::F15,
+            Self::A7v => Self::A7,
+            Self::F18c => Self::F18,
+            Self::F16e | Self::F16f => Self::F16A,
+            Self::F31e | Self::F31f | Self::F31v => Self::X31,
+            Self::F5ee | Self::F5ev => Self::F5E,
+            Self::M2000e => Self::M2000,
+            Self::RafaleE | Self::RafaleF => Self::Rafale,
+            Self::Su35b => Self::Su35,
+            Self::Su27v => Self::Su27,
+            Self::Mig29v => Self::Mig29,
+            other => other,
+        }
+    }
     pub fn selection_key(self) -> &'static str {
         match self {
             Self::Faxx => "faxx",
@@ -295,7 +343,7 @@ impl AircraftId {
             other => other.pt(),
         }
     }
-    pub const SELECTABLE: [Self; 56] = [
+    pub const SELECTABLE: [Self; 72] = [
         Self::F18,
         Self::Rafale,
         Self::F14,
@@ -352,6 +400,22 @@ impl AircraftId {
         Self::Tu26,
         Self::Tu95,
         Self::Su34,
+        Self::F15j,
+        Self::A7v,
+        Self::F18c,
+        Self::F16e,
+        Self::F16f,
+        Self::F31e,
+        Self::F31f,
+        Self::F31v,
+        Self::F5ee,
+        Self::F5ev,
+        Self::M2000e,
+        Self::RafaleE,
+        Self::RafaleF,
+        Self::Su35b,
+        Self::Su27v,
+        Self::Mig29v,
     ];
     /// Whether the AI can fly this aircraft in a mission (`opinionated`, agent
     /// decision 2026-10-08, revised 2026-10-12). Every selectable aircraft is
@@ -380,7 +444,7 @@ impl AircraftId {
         matches!(self, Self::Ah64 | Self::Mi24 | Self::Ch47)
     }
     /// Retail import identities. Runtime variants reuse these dependencies.
-    pub const ALL: [Self; 54] = [
+    pub const ALL: [Self; 70] = [
         Self::F18,
         Self::Rafale,
         Self::F14,
@@ -435,6 +499,22 @@ impl AircraftId {
         Self::Tu26,
         Self::Tu95,
         Self::Su34,
+        Self::F15j,
+        Self::A7v,
+        Self::F18c,
+        Self::F16e,
+        Self::F16f,
+        Self::F31e,
+        Self::F31f,
+        Self::F31v,
+        Self::F5ee,
+        Self::F5ev,
+        Self::M2000e,
+        Self::RafaleE,
+        Self::RafaleF,
+        Self::Su35b,
+        Self::Su27v,
+        Self::Mig29v,
     ];
     pub fn parse(name: &str) -> Result<Self> {
         match name.to_ascii_lowercase().as_str() {
@@ -494,8 +574,27 @@ impl AircraftId {
             "tu26" | "tu26.pt" => Ok(Self::Tu26),
             "tu95" | "tu95.pt" => Ok(Self::Tu95),
             "su34" | "su34.pt" => Ok(Self::Su34),
+            // The variants batch (VAR-1): each key is its own record's name.
+            // `f18c` is a key for the F/A-18C only; `f18` and `f18.pt` stay
+            // the F/A-18D's, and `rafale` the Rafale C's (never aliased).
+            "f15j" | "f15j.pt" => Ok(Self::F15j),
+            "a7v" | "a7v.pt" => Ok(Self::A7v),
+            "f18c" | "f18c.pt" => Ok(Self::F18c),
+            "f16e" | "f16e.pt" => Ok(Self::F16e),
+            "f16f" | "f16f.pt" => Ok(Self::F16f),
+            "f31e" | "f31e.pt" => Ok(Self::F31e),
+            "f31f" | "f31f.pt" => Ok(Self::F31f),
+            "f31v" | "f31v.pt" => Ok(Self::F31v),
+            "f5ee" | "f5ee.pt" => Ok(Self::F5ee),
+            "f5ev" | "f5ev.pt" => Ok(Self::F5ev),
+            "m2000e" | "m2000e.pt" => Ok(Self::M2000e),
+            "rafalee" | "rafalee.pt" => Ok(Self::RafaleE),
+            "rafalef" | "rafalef.pt" => Ok(Self::RafaleF),
+            "su35b" | "su35b.pt" => Ok(Self::Su35b),
+            "su27v" | "su27v.pt" => Ok(Self::Su27v),
+            "mig29v" | "mig29v.pt" => Ok(Self::Mig29v),
             _ => Err(invalid(
-                "supported aircraft: f18, rafale, f14, a4e, x31, mig29, su27, mig21, su25, mig23, su35, f22, f22n, faxx, c130, ac130, e3, il76, e2, av8, yak141, v22, ah64, mi24, ch47, mig17, f4b, f4j, f4e, f4g, a7, f15, f16c, f16a, f104, a10, b747, a310, mig25, mig31, m2000, f15e, gripen, f5e, tornado, tornadoc (the Tornado IDS Clean), mf1, b52, b2, f117, b1b, tu160, f111, tu26, tu95, su34",
+                "supported aircraft: f18, rafale, f14, a4e, x31, mig29, su27, mig21, su25, mig23, su35, f22, f22n, faxx, c130, ac130, e3, il76, e2, av8, yak141, v22, ah64, mi24, ch47, mig17, f4b, f4j, f4e, f4g, a7, f15, f16c, f16a, f104, a10, b747, a310, mig25, mig31, m2000, f15e, gripen, f5e, tornado, tornadoc (the Tornado IDS Clean), mf1, b52, b2, f117, b1b, tu160, f111, tu26, tu95, su34, f15j, a7v, f18c, f16e, f16f, f31e, f31f, f31v, f5ee, f5ev, m2000e, rafalee, rafalef, su35b, su27v, mig29v",
             )),
         }
     }
@@ -555,6 +654,22 @@ impl AircraftId {
             Self::Tu26 => "TU26.PT",
             Self::Tu95 => "TU95.PT",
             Self::Su34 => "SU34.PT",
+            Self::F15j => "F15J.PT",
+            Self::A7v => "A7V.PT",
+            Self::F18c => "F18C.PT",
+            Self::F16e => "F16E.PT",
+            Self::F16f => "F16F.PT",
+            Self::F31e => "F31E.PT",
+            Self::F31f => "F31F.PT",
+            Self::F31v => "F31V.PT",
+            Self::F5ee => "F5EE.PT",
+            Self::F5ev => "F5EV.PT",
+            Self::M2000e => "M2000E.PT",
+            Self::RafaleE => "RAFALEE.PT",
+            Self::RafaleF => "RAFALEF.PT",
+            Self::Su35b => "SU35B.PT",
+            Self::Su27v => "SU27V.PT",
+            Self::Mig29v => "MIG29V.PT",
         }
     }
     pub fn hud(self) -> &'static str {
@@ -641,6 +756,25 @@ impl AircraftId {
             // Su-25's and MiG-23's).
             Self::Tu26 | Self::Tu95 => "BMBROH.HUD",
             Self::Su34 => "SU33CC.HUD",
+            // The variants batch (VAR-1, 2026-12-18): each follows its own record, which names
+            // its base's HUD file where it names one (the F31 and Rafale skins name none and
+            // take the base's, the same file bytes).
+            Self::F15j => "AV8.HUD",
+            Self::A7v => "A7.HUD",
+            Self::F18c => "F18.HUD",
+            Self::F16e => "F16C.HUD",
+            Self::F16f => "F16C.HUD",
+            Self::F31e => "F31.HUD",
+            Self::F31f => "F31.HUD",
+            Self::F31v => "F31.HUD",
+            Self::F5ee => "F29.HUD",
+            Self::F5ev => "F29.HUD",
+            Self::M2000e => "RAFALE.HUD",
+            Self::RafaleE => "RAFALE.HUD",
+            Self::RafaleF => "RAFALE.HUD",
+            Self::Su35b => "SU35.HUD",
+            Self::Su27v => "AV8.HUD",
+            Self::Mig29v => "SU33CC.HUD",
         }
     }
     pub fn stem(self) -> &'static str {
@@ -708,6 +842,24 @@ impl AircraftId {
             Self::Tu26 => "TU26",
             Self::Tu95 => "TU95",
             Self::Su34 => "SU34",
+            // The variants batch (VAR-1): each record names its own shape (the F-15J, A-7A and
+            // F/A-18C name their bases': f15.SH, a7.SH and f18.SH).
+            Self::F15j => "F15",
+            Self::A7v => "A7",
+            Self::F18c => "F18",
+            Self::F16e => "F16E",
+            Self::F16f => "F16F",
+            Self::F31e => "F31E",
+            Self::F31f => "F31F",
+            Self::F31v => "F31V",
+            Self::F5ee => "F5EE",
+            Self::F5ev => "F5EV",
+            Self::M2000e => "M20E",
+            Self::RafaleE => "RAFE",
+            Self::RafaleF => "RAFF",
+            Self::Su35b => "SU35B",
+            Self::Su27v => "SU27V",
+            Self::Mig29v => "MIG2V",
         }
     }
     pub fn cockpit_stem(self) -> &'static str {
@@ -781,6 +933,23 @@ impl AircraftId {
             // B-52), the Su-34 the Su-33's (su33cc.HUD; BMB-C1).
             Self::Tu26 | Self::Tu95 => "AC130",
             Self::Su34 => "SU33",
+            // The variants batch (VAR-1): each skin flies its base's cockpit family (the
+            // art is named by the HUD record); the F-15J, A-7A and F/A-18C share their
+            // bases' shape stems, so the family follows the stem where it matches.
+            Self::F15j => "AV8",
+            Self::F16e => "F16",
+            Self::F16f => "F16",
+            Self::F31e => "F31",
+            Self::F31f => "F31",
+            Self::F31v => "F31",
+            Self::F5ee => "F29",
+            Self::F5ev => "F29",
+            Self::M2000e => "RAF",
+            Self::RafaleE => "RAF",
+            Self::RafaleF => "RAF",
+            Self::Su35b => "SU35",
+            Self::Su27v => "AV8",
+            Self::Mig29v => "SU33",
             _ => self.stem(),
         }
     }
@@ -842,6 +1011,22 @@ impl AircraftId {
             Self::F111 => "~AC130H.PIC",
             Self::Tu26 | Self::Tu95 => "~AC130H.PIC",
             Self::Su34 => "~SU33H.PIC",
+            Self::F15j => "~AV8H.PIC",
+            Self::A7v => "~A7H.PIC",
+            Self::F18c => "~F18H.PIC",
+            Self::F16e => "~F16H.PIC",
+            Self::F16f => "~F16H.PIC",
+            Self::F31e => "~F31H.PIC",
+            Self::F31f => "~F31H.PIC",
+            Self::F31v => "~F31H.PIC",
+            Self::F5ee => "~F29H.PIC",
+            Self::F5ev => "~F29H.PIC",
+            Self::M2000e => "~RAFH.PIC",
+            Self::RafaleE => "~RAFH.PIC",
+            Self::RafaleF => "~RAFH.PIC",
+            Self::Su35b => "~SU35H.PIC",
+            Self::Su27v => "~AV8H.PIC",
+            Self::Mig29v => "~SU33H.PIC",
         }
     }
     /// Compact identity for lobby columns and server seat logs.
@@ -927,6 +1112,22 @@ impl AircraftId {
             Self::Tu26 => "Tu- 26 Backfire-C",
             Self::Tu95 => "Tu- 95 Bear-H",
             Self::Su34 => "Su-34 Platypus",
+            Self::F15j => "F- 15J Eagle",
+            Self::A7v => "A- 7A Corsair II",
+            Self::F18c => "F/A- 18C Hornet",
+            Self::F16e => "F- 16A (Desert) Falcon",
+            Self::F16f => "F- 16A (Forest) Falcon",
+            Self::F31e => "X-31 (Desert) EFM",
+            Self::F31f => "X-31 (Forest) EFM",
+            Self::F31v => "X-31 (Snow) EFM",
+            Self::F5ee => "F-  5E (Desert) Tiger",
+            Self::F5ev => "F-  5E (Snow) Tiger",
+            Self::M2000e => "Mirage (Desert) 2000",
+            Self::RafaleE => "Rafale (Desert) C",
+            Self::RafaleF => "Rafale M",
+            Self::Su35b => "Su-35 (Forest)",
+            Self::Su27v => "Su-27 (Snow) Flanker-B",
+            Self::Mig29v => "MiG-29 (Snow) Fulcrum-C",
         }
     }
     /// Exact reviewed short/long retail names, absent for the original loose fixtures.
@@ -985,6 +1186,22 @@ impl AircraftId {
             Self::Tu26 => Some(("Tu-26", "Tu- 26 Backfire-C")),
             Self::Tu95 => Some(("Tu-95", "Tu- 95 Bear-H")),
             Self::Su34 => Some(("Su-34", "Su-34 Platypus")),
+            Self::F15j => Some(("F-15J", "F- 15J Eagle")),
+            Self::A7v => Some(("A-7A", "A- 7A Corsair II")),
+            Self::F18c => Some(("F/A-18C", "F/A- 18C Hornet")),
+            Self::F16e => Some(("F-16", "F- 16A (Desert) Falcon")),
+            Self::F16f => Some(("F-16", "F- 16A (Forest) Falcon")),
+            Self::F31e => Some(("X-31", "X-31 (Desert) EFM")),
+            Self::F31f => Some(("X-31", "X-31 (Forest) EFM")),
+            Self::F31v => Some(("X-31", "X-31 (Snow) EFM")),
+            Self::F5ee => Some(("F-5", "F-  5E (Desert) Tiger")),
+            Self::F5ev => Some(("F-5", "F-  5E (Snow) Tiger")),
+            Self::M2000e => Some(("M2000", "Mirage (Desert) 2000")),
+            Self::RafaleE => Some(("RAFALE", "Rafale (Desert) C")),
+            Self::RafaleF => Some(("RAFALE", "Rafale M")),
+            Self::Su35b => Some(("Su-35", "Su-35 (Forest)")),
+            Self::Su27v => Some(("Su-27", "Su-27 (Snow) Flanker-B")),
+            Self::Mig29v => Some(("MiG-29", "MiG-29 (Snow) Fulcrum-C")),
             _ => None,
         }
     }
@@ -1047,6 +1264,25 @@ impl AircraftId {
             Self::Tu26 => Some("TU26R.SEE"),
             Self::Tu95 => Some("TU95R.SEE"),
             Self::Su34 => Some("SU27R.SEE"),
+            // The variants batch (VAR-1): the radar each record names, except the F-5E skins,
+            // which follow their base's John-approved binding (F104R.SEE, the F-5E's decision of
+            // 2026-11-10; the records name F18R.SEE).
+            Self::F15j => Some("F15R.SEE"),
+            Self::A7v => Some("A7R.SEE"),
+            Self::F18c => Some("F18R.SEE"),
+            Self::F16e => Some("F18R.SEE"),
+            Self::F16f => Some("F18R.SEE"),
+            Self::F31e => Some("F18R.SEE"),
+            Self::F31f => Some("F18R.SEE"),
+            Self::F31v => Some("F18R.SEE"),
+            Self::F5ee => Some("F104R.SEE"),
+            Self::F5ev => Some("F104R.SEE"),
+            Self::M2000e => Some("F18R.SEE"),
+            Self::RafaleE => Some("F18R.SEE"),
+            Self::RafaleF => Some("F18R.SEE"),
+            Self::Su35b => Some("SU27R.SEE"),
+            Self::Su27v => Some("SU27R.SEE"),
+            Self::Mig29v => Some("MIG29R.SEE"),
         }
     }
     /// The F-117's own names for the two sensors its record shares with every
@@ -1160,6 +1396,22 @@ impl AircraftId {
             // BMB-C2 clears them); the Su-34 keeps the Su-27's GSh-30-1.
             Self::Tu26 | Self::Tu95 => &["T23_1.JT"],
             Self::Su34 => &["GSH301.JT"],
+            Self::F15j => &["M61.JT"],
+            Self::A7v => &["M61.JT"],
+            Self::F18c => &["M61.JT"],
+            Self::F16e => &["M61.JT"],
+            Self::F16f => &["M61.JT"],
+            Self::F31e => &["M61.JT"],
+            Self::F31f => &["M61.JT"],
+            Self::F31v => &["M61.JT"],
+            Self::F5ee => &["M61.JT"],
+            Self::F5ev => &["M61.JT"],
+            Self::M2000e => &["DEFA.JT"],
+            Self::RafaleE => &["DEFA.JT"],
+            Self::RafaleF => &["DEFA.JT"],
+            Self::Su35b => &["GSH301.JT"],
+            Self::Su27v => &["GSH301.JT"],
+            Self::Mig29v => &["GSH301.JT"],
         }
     }
     /// Reviewed optional left, centre and right cockpit overlays.
@@ -1213,6 +1465,19 @@ impl AircraftId {
                 | Self::Tu26
                 | Self::Tu95
                 | Self::Su34
+                // No PTS in the library: F15J, F18C, F16E/F, F5EE/V, M2000E, RAFALEF, SU35B,
+                // SU27V and MIG29V (A7V, F31E/F/V and RAFALEE have one).
+                | Self::F15j
+                | Self::F18c
+                | Self::F16e
+                | Self::F16f
+                | Self::F5ee
+                | Self::F5ev
+                | Self::M2000e
+                | Self::RafaleF
+                | Self::Su35b
+                | Self::Su27v
+                | Self::Mig29v
         )
     }
 }
@@ -1266,7 +1531,11 @@ impl Aircraft {
         // Plainly copied records get published figures (slice HF3).
         corrections::apply(id, &mut object, &mut plane);
         let size = match id {
-            AircraftId::F14 | AircraftId::F22 | AircraftId::F22n | AircraftId::Mig29 => 636,
+            AircraftId::F14
+            | AircraftId::F22
+            | AircraftId::F22n
+            | AircraftId::Mig29
+            | AircraftId::Mig29v => 636,
             AircraftId::A4E | AircraftId::Mig21 => 612,
             AircraftId::C130 => 468,
             AircraftId::Ac130 => 612,
@@ -1284,8 +1553,8 @@ impl Aircraft {
             AircraftId::F4J => 636,
             AircraftId::F4E => 636,
             AircraftId::F4G => 636,
-            AircraftId::A7 => 612,
-            AircraftId::F15 => 588,
+            AircraftId::A7 | AircraftId::A7v => 612,
+            AircraftId::F15 | AircraftId::F15j => 588,
             AircraftId::F16C => 660,
             AircraftId::F104 => 660,
             AircraftId::A10 => 660,
@@ -1297,7 +1566,7 @@ impl Aircraft {
             AircraftId::M2000 => 660,
             // Record sizes read in the batch-5 source reviews (2026-11-10).
             AircraftId::F15E | AircraftId::Gripen | AircraftId::Tornado => 660,
-            AircraftId::F5E => 612,
+            AircraftId::F5E | AircraftId::F5ee | AircraftId::F5ev => 612,
             AircraftId::Mf1 => 636,
             // Bomber batch A source reviews (2026-11-15): B52.PT 612 (the
             // AC-130's), B2.PT 660, F117.PT 588 (the MiG-31's).
@@ -2217,7 +2486,8 @@ mod profile_tests {
                 .is_err()
             );
         }
-        assert!(AircraftId::parse("F31E.PT").is_err());
+        // F31E.PT is the X-31 desert skin since VAR-1 (its own key); F14B is no record.
+        assert_eq!(AircraftId::parse("F31E.PT").unwrap(), AircraftId::F31e);
         assert!(AircraftId::parse("F14B.PT").is_err());
     }
     #[test]
@@ -2240,18 +2510,26 @@ mod profile_tests {
         }
         // Separate records, never aliases.
         assert_eq!(AircraftId::parse("f15").unwrap(), AircraftId::F15);
-        for key in ["F5EE.PT", "F5EV.PT", "SU24.PT", "MR3.PT", "RAFALE.PT"] {
+        // Update (VAR-1, 2026-12-18): F5EE.PT and F5EV.PT are the F-5E's desert
+        // and snow skins, each its own id and never the F-5E.
+        for key in ["SU24.PT", "MR3.PT", "RAFALE.PT"] {
             assert!(
                 AircraftId::parse(key).is_err()
                     || AircraftId::parse(key).unwrap() == AircraftId::Rafale,
                 "{key}"
             );
         }
+        for (key, id) in [("F5EE.PT", AircraftId::F5ee), ("F5EV.PT", AircraftId::F5ev)] {
+            assert_eq!(AircraftId::parse(key).unwrap(), id);
+            assert_ne!(id, AircraftId::F5E);
+            assert_eq!(id.base(), AircraftId::F5E);
+        }
         // Update (BMB-A1, 2026-11-15): the bomber batch appends three more.
         // Update (BMB-B1, 2026-11-15): batch B appends three more.
         // Update (BMB-C1, 2026-11-15): batch C appends three more.
-        assert_eq!(AircraftId::ALL.len(), 54);
-        assert_eq!(AircraftId::SELECTABLE.len(), 56);
+        // Update (VAR-1, 2026-12-18): the variants batch appends sixteen.
+        assert_eq!(AircraftId::ALL.len(), 70);
+        assert_eq!(AircraftId::SELECTABLE.len(), 72);
         assert_eq!(
             AircraftId::ALL[40..45],
             [
@@ -2417,7 +2695,6 @@ mod profile_tests {
         // Separate records: no neighbour key reaches them.
         for key in [
             "TU26A.PT", "Tu-26", "TU22", "TU95A", "TU95.PTS", "Tu-95", "SU34M", "SU33.PT",
-            "SU35B.PT",
         ] {
             assert!(
                 !matches!(
@@ -2428,11 +2705,11 @@ mod profile_tests {
             );
         }
         assert_eq!(
-            AircraftId::ALL[51..],
+            AircraftId::ALL[51..54],
             [AircraftId::Tu26, AircraftId::Tu95, AircraftId::Su34]
         );
         assert_eq!(
-            AircraftId::SELECTABLE[53..],
+            AircraftId::SELECTABLE[53..56],
             [AircraftId::Tu26, AircraftId::Tu95, AircraftId::Su34]
         );
         // The bindings the coordinator's first pass fixed (BOMBERS-DECISIONS-C).
@@ -2468,6 +2745,329 @@ mod profile_tests {
         );
         for id in [AircraftId::Tu26, AircraftId::Tu95, AircraftId::Su34] {
             assert!(!id.has_pts(), "{id:?}");
+        }
+    }
+    /// The variants batch (VAR-1, 2026-12-18): the sixteen appended identities,
+    /// in the order of rule V1, with the record's own names and the bindings
+    /// the decode read (`.local/m3-imports/scratch/var/decoded.txt`).
+    type Variant = (
+        AircraftId,
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+        usize,
+    );
+    const VARIANTS: [Variant; 16] = [
+        // (id, PT, base PT, short name, long name, stem, HUD, record typeSize)
+        (
+            AircraftId::F15j,
+            "F15J.PT",
+            "F15.PT",
+            "F-15J",
+            "F- 15J Eagle",
+            "F15",
+            "AV8.HUD",
+            588,
+        ),
+        (
+            AircraftId::A7v,
+            "A7V.PT",
+            "A7.PT",
+            "A-7A",
+            "A- 7A Corsair II",
+            "A7",
+            "A7.HUD",
+            612,
+        ),
+        (
+            AircraftId::F18c,
+            "F18C.PT",
+            "F18.PT",
+            "F/A-18C",
+            "F/A- 18C Hornet",
+            "F18",
+            "F18.HUD",
+            660,
+        ),
+        (
+            AircraftId::F16e,
+            "F16E.PT",
+            "F16.PT",
+            "F-16",
+            "F- 16A (Desert) Falcon",
+            "F16E",
+            "F16C.HUD",
+            660,
+        ),
+        (
+            AircraftId::F16f,
+            "F16F.PT",
+            "F16.PT",
+            "F-16",
+            "F- 16A (Forest) Falcon",
+            "F16F",
+            "F16C.HUD",
+            660,
+        ),
+        (
+            AircraftId::F31e,
+            "F31E.PT",
+            "F31.PT",
+            "X-31",
+            "X-31 (Desert) EFM",
+            "F31E",
+            "F31.HUD",
+            660,
+        ),
+        (
+            AircraftId::F31f,
+            "F31F.PT",
+            "F31.PT",
+            "X-31",
+            "X-31 (Forest) EFM",
+            "F31F",
+            "F31.HUD",
+            660,
+        ),
+        (
+            AircraftId::F31v,
+            "F31V.PT",
+            "F31.PT",
+            "X-31",
+            "X-31 (Snow) EFM",
+            "F31V",
+            "F31.HUD",
+            660,
+        ),
+        (
+            AircraftId::F5ee,
+            "F5EE.PT",
+            "F5E.PT",
+            "F-5",
+            "F-  5E (Desert) Tiger",
+            "F5EE",
+            "F29.HUD",
+            612,
+        ),
+        (
+            AircraftId::F5ev,
+            "F5EV.PT",
+            "F5E.PT",
+            "F-5",
+            "F-  5E (Snow) Tiger",
+            "F5EV",
+            "F29.HUD",
+            612,
+        ),
+        (
+            AircraftId::M2000e,
+            "M2000E.PT",
+            "M2000.PT",
+            "M2000",
+            "Mirage (Desert) 2000",
+            "M20E",
+            "RAFALE.HUD",
+            660,
+        ),
+        (
+            AircraftId::RafaleE,
+            "RAFALEE.PT",
+            "RAFALE.PT",
+            "RAFALE",
+            "Rafale (Desert) C",
+            "RAFE",
+            "RAFALE.HUD",
+            660,
+        ),
+        (
+            AircraftId::RafaleF,
+            "RAFALEF.PT",
+            "RAFALE.PT",
+            "RAFALE",
+            "Rafale M",
+            "RAFF",
+            "RAFALE.HUD",
+            660,
+        ),
+        (
+            AircraftId::Su35b,
+            "SU35B.PT",
+            "SU35.PT",
+            "Su-35",
+            "Su-35 (Forest)",
+            "SU35B",
+            "SU35.HUD",
+            660,
+        ),
+        (
+            AircraftId::Su27v,
+            "SU27V.PT",
+            "SU27.PT",
+            "Su-27",
+            "Su-27 (Snow) Flanker-B",
+            "SU27V",
+            "AV8.HUD",
+            660,
+        ),
+        (
+            AircraftId::Mig29v,
+            "MIG29V.PT",
+            "MIG29.PT",
+            "MiG-29",
+            "MiG-29 (Snow) Fulcrum-C",
+            "MIG2V",
+            "SU33CC.HUD",
+            636,
+        ),
+    ];
+    #[test]
+    fn the_variants_batch_parses_by_key_and_follows_its_records() {
+        for (id, pt, base_pt, short, long, stem, hud, size) in VARIANTS {
+            for key in [pt, &pt.to_ascii_lowercase(), &pt.replace(".PT", "")] {
+                assert_eq!(AircraftId::parse(key).unwrap(), id, "{key}");
+            }
+            assert_eq!(id.source(), id);
+            assert_eq!(id.pt(), pt);
+            assert_eq!(id.selection_key(), pt);
+            assert_eq!(id.reviewed_names(), Some((short, long)), "{id:?}");
+            assert_eq!(id.label(), long);
+            assert_eq!(id.stem(), stem);
+            assert_eq!(id.hud(), hud);
+            // Never an alias: the base is its own, different identity.
+            let base = id.base();
+            assert_ne!(base, id, "{id:?}");
+            assert_eq!(base.pt(), base_pt);
+            assert_eq!(base.base(), base);
+            // The record parses as exactly this identity, at its own size.
+            let text = fixture()
+                .replace("F18.PT", pt)
+                .replace("\"Synthetic\"", &format!("\"{short}\""))
+                .replace("Synthetic plane", long)
+                .replacen("word 660", &format!("word {size}"), 1);
+            assert_eq!(Aircraft::parse(text.as_bytes()).unwrap().id, id, "{id:?}");
+            assert!(Aircraft::parse(text.replace(long, "Unreviewed variant").as_bytes()).is_err());
+            assert!(
+                Aircraft::parse(
+                    text.replacen(&format!("word {size}"), "word 659", 1)
+                        .as_bytes()
+                )
+                .is_err(),
+                "{id:?}"
+            );
+        }
+        // Append-only, in rule V1's order, after the Su-34 (codes 56 to 71).
+        let ids = VARIANTS.map(|v| v.0);
+        assert_eq!(AircraftId::ALL[54..], ids);
+        assert_eq!(AircraftId::SELECTABLE[56..], ids);
+        assert_eq!(AircraftId::ALL[53], AircraftId::Su34);
+        // No existing key moved: the base keys still name the bases (AGENTS:
+        // never alias F18C, RAFALEE or RAFALEF).
+        for (key, id) in [
+            ("f18", AircraftId::F18),
+            ("F18.PT", AircraftId::F18),
+            ("rafale", AircraftId::Rafale),
+            ("RAFALE.PT", AircraftId::Rafale),
+            ("f16c", AircraftId::F16C),
+            ("F16.PT", AircraftId::F16A),
+            ("F31.PT", AircraftId::X31),
+            ("F5E.PT", AircraftId::F5E),
+            ("M2000.PT", AircraftId::M2000),
+            ("SU35.PT", AircraftId::Su35),
+            ("SU27.PT", AircraftId::Su27),
+            ("MIG29.PT", AircraftId::Mig29),
+            ("F15.PT", AircraftId::F15),
+            ("A7.PT", AircraftId::A7),
+        ] {
+            assert_eq!(AircraftId::parse(key).unwrap(), id, "{key}");
+        }
+        // Separate records: no neighbour key reaches a variant.
+        for key in [
+            "F15JA.PT",
+            "F18CA.PT",
+            "F16G.PT",
+            "F31G.PT",
+            "RAFALEG.PT",
+            "M2000F.PT",
+        ] {
+            assert!(AircraftId::parse(key).is_err(), "{key}");
+        }
+        // Every other identity is its own base.
+        for id in AircraftId::SELECTABLE[..56].iter().copied() {
+            assert_eq!(id.base(), id, "{id:?}");
+        }
+        // The cockpit families follow each record's HUD, the art of the base.
+        for (id, family, cockpit) in [
+            (AircraftId::F15j, "AV8", "~AV8H.PIC"),
+            (AircraftId::A7v, "A7", "~A7H.PIC"),
+            (AircraftId::F18c, "F18", "~F18H.PIC"),
+            (AircraftId::F16e, "F16", "~F16H.PIC"),
+            (AircraftId::F16f, "F16", "~F16H.PIC"),
+            (AircraftId::F31e, "F31", "~F31H.PIC"),
+            (AircraftId::F31f, "F31", "~F31H.PIC"),
+            (AircraftId::F31v, "F31", "~F31H.PIC"),
+            (AircraftId::F5ee, "F29", "~F29H.PIC"),
+            (AircraftId::F5ev, "F29", "~F29H.PIC"),
+            (AircraftId::M2000e, "RAF", "~RAFH.PIC"),
+            (AircraftId::RafaleE, "RAF", "~RAFH.PIC"),
+            (AircraftId::RafaleF, "RAF", "~RAFH.PIC"),
+            (AircraftId::Su35b, "SU35", "~SU35H.PIC"),
+            (AircraftId::Su27v, "AV8", "~AV8H.PIC"),
+            (AircraftId::Mig29v, "SU33", "~SU33H.PIC"),
+        ] {
+            let base = id.base();
+            assert_eq!(id.cockpit_stem(), family, "{id:?}");
+            assert_eq!(id.cockpit_stem(), base.cockpit_stem(), "{id:?}");
+            assert_eq!(id.cockpit(), cockpit, "{id:?}");
+            assert_eq!(id.cockpit(), base.cockpit(), "{id:?}");
+            assert_eq!(id.hud(), base.hud(), "{id:?}");
+            assert_eq!(id.instrument_panel(), base.instrument_panel(), "{id:?}");
+            assert_eq!(id.cockpit_overlays(), base.cockpit_overlays(), "{id:?}");
+            assert_eq!(id.guns(), base.guns(), "{id:?}");
+        }
+        // The radars: each record's own, the F-5E skins the F-5E's binding
+        // (F104R.SEE, John, 2026-11-10) though their records name F18R.SEE.
+        for id in [AircraftId::F5E, AircraftId::F5ee, AircraftId::F5ev] {
+            assert_eq!(id.radar(), Some("F104R.SEE"), "{id:?}");
+        }
+        for id in [
+            AircraftId::F16e,
+            AircraftId::F31v,
+            AircraftId::M2000e,
+            AircraftId::RafaleF,
+        ] {
+            assert_eq!(id.radar(), Some("F18R.SEE"), "{id:?}");
+        }
+        assert_eq!(AircraftId::F15j.radar(), AircraftId::F15.radar());
+        assert_eq!(AircraftId::A7v.radar(), Some("A7R.SEE"));
+        assert_eq!(AircraftId::F18c.radar(), Some("F18R.SEE"));
+        for id in [AircraftId::Su35b, AircraftId::Su27v] {
+            assert_eq!(id.radar(), Some("SU27R.SEE"), "{id:?}");
+        }
+        assert_eq!(AircraftId::Mig29v.radar(), Some("MIG29R.SEE"));
+        // The parked companions the library carries: A7V.PTS, F31E/F/V.PTS
+        // and RAFALEE.PTS; no other variant has one.
+        for (id, has) in [
+            (AircraftId::A7v, true),
+            (AircraftId::F31e, true),
+            (AircraftId::F31f, true),
+            (AircraftId::F31v, true),
+            (AircraftId::RafaleE, true),
+            (AircraftId::F15j, false),
+            (AircraftId::F18c, false),
+            (AircraftId::F16e, false),
+            (AircraftId::F16f, false),
+            (AircraftId::F5ee, false),
+            (AircraftId::F5ev, false),
+            (AircraftId::M2000e, false),
+            (AircraftId::RafaleF, false),
+            (AircraftId::Su35b, false),
+            (AircraftId::Su27v, false),
+            (AircraftId::Mig29v, false),
+        ] {
+            assert_eq!(id.has_pts(), has, "{id:?}");
         }
     }
     #[test]

@@ -1116,7 +1116,7 @@ impl Configuration {
                 let (mount, mut rack) = place(index, h);
                 // Replacing the Eagle's old missile row with a tank retains
                 // its under-pylon position, not the missiles' shoulder height.
-                if a.id == AircraftId::F15 && index == 5 {
+                if a.id.base() == AircraftId::F15 && index == 5 {
                     rack.location = super::hardpoints::Location::Wing.byte();
                 }
                 tanks.push(TankStation {
@@ -1250,6 +1250,44 @@ impl Configuration {
                 // and GSh-30-1 rows.
                 AircraftId::Tu26 | AircraftId::Tu95 => ["T23_1.JT", "AS16.JT"].contains(&name),
                 AircraftId::Su34 => ["AS14.JT", "AT12.JT", "AA11.JT", "GSH301.JT"].contains(&name),
+                // The variants batch (VAR-1, 2026-12-18): each default load is
+                // its base's, and the records differ only where listed. The
+                // A-7A's rows are the A-7E's (its default Mk 82 rack row 6 is
+                // in the list); the F/A-18C's rows are the F/A-18D's; the Rafale
+                // M's row 5 holds the AS-15 (the Mirage 2000's `AS15.JT` row);
+                // the Forest Su-35's rows 5 and 6 hold the FAB-1000 and FAB-500
+                // bombs the retail record names (John's decision 7).
+                AircraftId::F15j => ["AIM120.JT", "AIM9M.JT", "M61.JT"].contains(&name),
+                AircraftId::A7v => ["AGM65G.JT", "AIM9M.JT", "M61.JT", "MK82.JT"].contains(&name),
+                AircraftId::F18c => {
+                    ["M61.JT", "AIM120.JT", "AGM65G.JT", "AIM9M.JT"].contains(&name)
+                }
+                AircraftId::F16e | AircraftId::F16f => {
+                    ["AGM65G.JT", "AIM120.JT", "AIM9M.JT", "M61.JT"].contains(&name)
+                }
+                AircraftId::F31e | AircraftId::F31f | AircraftId::F31v => {
+                    ["M61.JT", "AIM120.JT", "AGM65G.JT", "AIM9X.JT"].contains(&name)
+                }
+                AircraftId::F5ee | AircraftId::F5ev => {
+                    ["M61.JT", "AIM7.JT", "AIM9B.JT"].contains(&name)
+                }
+                AircraftId::M2000e => ["DEFA.JT", "R530.JT", "R550.JT", "AS15.JT"].contains(&name),
+                AircraftId::RafaleE => {
+                    ["DEFA.JT", "AGM65G.JT", "MICA.JT", "R530.JT", "R550.JT"].contains(&name)
+                }
+                AircraftId::RafaleF => {
+                    ["DEFA.JT", "AS15.JT", "MICA.JT", "R530.JT", "R550.JT"].contains(&name)
+                }
+                AircraftId::Su35b => [
+                    "AA11B.JT",
+                    "AA12.JT",
+                    "FAB1000.JT",
+                    "FAB500.JT",
+                    "GSH301.JT",
+                ]
+                .contains(&name),
+                AircraftId::Su27v => ["AA11.JT", "AA12.JT", "GSH301.JT"].contains(&name),
+                AircraftId::Mig29v => ["AA8.JT", "GSH301.JT"].contains(&name),
             };
             if weapon.movement.acceleration > i32::MAX / 256
                 || weapon.movement.deceleration > i32::MAX / 256
@@ -1306,7 +1344,7 @@ impl Configuration {
                 // The added Eagle carrier retains an empty bomb selection,
                 // even though its laser-bomb (0x80) and SARH (0x40) bits also match
                 // missiles; Loadout::capacity applies the same bomb-only rule.
-                (a.id != AircraftId::F15
+                (a.id.base() != AircraftId::F15
                     || hardpoint != 6
                     || super::ballistics::is_bomb(weapon)
                     || super::guided::is_glide_bomb(weapon))
@@ -1327,7 +1365,7 @@ impl Configuration {
                 .find(|weapon| compatible(weapon))
                 .cloned();
             if selected.is_none() {
-                let fallback = match (a.id, hardpoint) {
+                let fallback = match (a.id.base(), hardpoint) {
                     (AircraftId::Mig23, 5) => Some("AIM9M.JT"),
                     (AircraftId::Mig17, 3) | (AircraftId::F15, 6) => Some("MK82.JT"),
                     // The Mirage F1's belly pair refuses the Magic (the only

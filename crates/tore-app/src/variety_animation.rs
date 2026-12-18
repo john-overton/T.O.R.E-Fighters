@@ -24,7 +24,7 @@ struct Spec {
 }
 fn specification(id: Id) -> Option<Spec> {
     let (code, faces, words, branches, scale): (_, _, &[usize], &[(usize, Part, usize)], _) =
-        match id.source() {
+        match rig_identity(id.source()) {
             Id::C130 => (10812, 144, &[0x3a30], &[(0x3a30, Part::Gear, 6)], 2. / 3.),
             Id::Ac130 => (19666, 339, &[0x5cc0], &[(0x5cc0, Part::Gear, 8)], 2. / 3.),
             Id::E3 => (
@@ -446,6 +446,133 @@ fn specification(id: Id) -> Option<Spec> {
                 &[(0x67cc, Part::Gear, 8)],
                 1. / 3.,
             ),
+            // The variants batch (VAR-1, 2026-12-18): interim rig specs for the
+            // thirteen aircraft with their own shape, measured on the sixteen
+            // records' shapes (`shape_inspect`, the exact CODE size, runtime
+            // face count and state words), like the batch 5 and bomber rows
+            // above. Only the gear word is mapped, so each loads with the
+            // shared fitted gear law until its own rig slice (VAR-3). The
+            // header exponent of all thirteen is 8, so the scale is 1/3 ft a
+            // unit. The F-15J and A-7A share their base's shape and rig
+            // (`rig_identity`), and the F/A-18C the Hornet rig.
+            // Update (VAR-3a, 2026-12-18): F16E, F16F, F5EE, F5EV and M2000E now
+            // load their bases' full rigs through `variant_rebase` (the same rig
+            // code on the sibling's own faces); these rows keep the layout, the
+            // scale and `supported`.
+            // F16E.SH, F16F.SH: six words as `F16.SH` (flames, airbrake, gear,
+            // flaps, rudder), gear adds 25 faces.
+            Id::F16e => (
+                32176,
+                357,
+                &[0x8d80, 0x8d86, 0x8d8c, 0x8d98, 0x8d9e, 0x8da4],
+                &[(0x8d8c, Part::Gear, 25)],
+                1. / 3.,
+            ),
+            Id::F16f => (
+                30432,
+                356,
+                &[0x86b0, 0x86b6, 0x86bc, 0x86c8, 0x86ce, 0x86d4],
+                &[(0x86bc, Part::Gear, 25)],
+                1. / 3.,
+            ),
+            // F31E.SH, F31F.SH, F31V.SH: six words as `F31.SH`. The gear word of
+            // the desert and snow shapes adds 24 faces and swaps out two (the
+            // generic rig keeps those two as the closed gear's faces); the
+            // forest shape's adds 22 and removes none.
+            Id::F31e => (
+                21702,
+                193,
+                &[0x6490, 0x6496, 0x64a2, 0x64ae, 0x64b4, 0x64ba],
+                &[(0x64a2, Part::Gear, 24)],
+                1. / 3.,
+            ),
+            Id::F31f => (
+                20262,
+                197,
+                &[0x5ef0, 0x5ef6, 0x5f02, 0x5f0e, 0x5f14, 0x5f1a],
+                &[(0x5f02, Part::Gear, 22)],
+                1. / 3.,
+            ),
+            Id::F31v => (
+                21670,
+                204,
+                &[0x6470, 0x6476, 0x6482, 0x648e, 0x6494, 0x649a],
+                &[(0x6482, Part::Gear, 24)],
+                1. / 3.,
+            ),
+            // F5EE.SH, F5EV.SH: six words as `F5E.SH`, gear adds 6 faces (three
+            // plates).
+            Id::F5ee => (
+                21440,
+                253,
+                &[0x6390, 0x6396, 0x639c, 0x63a8, 0x63ae, 0x63b4],
+                &[(0x639c, Part::Gear, 6)],
+                1. / 3.,
+            ),
+            Id::F5ev => (
+                20848,
+                253,
+                &[0x6140, 0x6146, 0x614c, 0x6158, 0x615e, 0x6164],
+                &[(0x614c, Part::Gear, 6)],
+                1. / 3.,
+            ),
+            // M20E.SH: six words as `M20.SH`, gear adds 6 faces. The Mirage
+            // 2000's per-axis shape scale applies through `axis_scale`.
+            Id::M2000e => (
+                18768,
+                221,
+                &[0x5920, 0x5926, 0x592c, 0x5938, 0x593e, 0x5944],
+                &[(0x592c, Part::Gear, 6)],
+                1. / 3.,
+            ),
+            // RAFE.SH: six words as `RAF.SH`, gear 0x5e62 adds 12 faces.
+            // RAFF.SH: seven words, gear 0x6092 adds 20 faces and swaps out ten
+            // (the carrier gear; the closed gear's faces stay as the shared
+            // closed group).
+            Id::RafaleE => (
+                20102,
+                209,
+                &[0x5e50, 0x5e56, 0x5e62, 0x5e6e, 0x5e74, 0x5e7a],
+                &[(0x5e62, Part::Gear, 12)],
+                1. / 3.,
+            ),
+            Id::RafaleF => (
+                20668,
+                221,
+                &[0x6080, 0x6086, 0x6092, 0x609e, 0x60a4, 0x60aa, 0x60b0],
+                &[(0x6092, Part::Gear, 20)],
+                1. / 3.,
+            ),
+            // SU35B.SH: five words as `SU35.SH` (plume, airbrake, gear, two
+            // flap words), gear adds 18 faces.
+            // Update (VAR-3c, 2026-12-18): the three sibling rows below now only
+            // pin the layout, the scale and `supported`; the rigs are
+            // `su35b_animation`, `su27v_animation` and `mig29v_animation`.
+            Id::Su35b => (
+                27418,
+                332,
+                &[0x7af0, 0x7af6, 0x7afc, 0x7b08, 0x7b0e],
+                &[(0x7afc, Part::Gear, 18)],
+                1. / 3.,
+            ),
+            // SU27V.SH: six words as `SU27.SH`, gear adds 8 faces.
+            Id::Su27v => (
+                12800,
+                146,
+                &[0x41d0, 0x41d6, 0x41dc, 0x41e8, 0x41ee, 0x41f4],
+                &[(0x41dc, Part::Gear, 8)],
+                1. / 3.,
+            ),
+            // MIG2V.SH: two words only, the afterburner plume 0x38b0 (adds 16
+            // faces) and the gear 0x38b6 (adds 6: the nose plate and the two
+            // main plates).
+            Id::Mig29v => (
+                10434,
+                121,
+                &[0x38b0, 0x38b6],
+                &[(0x38b6, Part::Gear, 6)],
+                1. / 3.,
+            ),
             _ => return None,
         };
     Some(Spec {
@@ -507,6 +634,10 @@ enum SpecificRig {
     Su25(crate::su25_animation::Rig),
     Su27(crate::su27_animation::Rig),
     Su35(crate::su35_animation::Rig),
+    /// VAR-3c (2026-12-18): the sibling shapes' own rigs.
+    Su35b(crate::su35b_animation::Rig),
+    Su27v(crate::su27v_animation::Rig),
+    Mig29v(crate::mig29v_animation::Rig),
     A310(crate::a310_animation::Rig),
     C130(crate::c130_animation::Rig),
     Ac130(crate::ac130_animation::Rig),
@@ -555,6 +686,9 @@ enum SpecificRig {
     /// SU34-3: the canards, tailerons, outer ailerons, flap morph, airbrake,
     /// gear and plume (the Su-35's laws on the Su-34's own faces).
     Su34(crate::su34_animation::Rig),
+    /// VAR-3b (2026-12-18): the desert Rafale C and the Rafale M (hook,
+    /// gear-bay ceilings) on their own shapes' addresses.
+    Rafale(crate::rafale_animation::Rig),
 }
 pub struct Rig {
     id: Id,
@@ -566,11 +700,18 @@ pub struct Rig {
 /// Tornado's. Only that variant maps to its source: `Id::source` also maps the
 /// Faxx to the F-22N, whose plain rig would lose the Faxx's split-leaf rudder
 /// and flaps (TOR-13 regression).
+///
+/// The F-15J and the A-7A (VAR-1, 2026-12-18) share their base's shape, so they
+/// drive the F-15C's and the A-7E's rig under their own identity (as the
+/// F-16A shares the F-16C's): the rig reads only the shape's words and faces.
+/// The desert, forest and snow skins have their own shapes and own the interim
+/// rigs above.
 fn rig_identity(id: Id) -> Id {
-    if id == Id::TornadoClean {
-        Id::Tornado
-    } else {
-        id
+    match id {
+        Id::TornadoClean => Id::Tornado,
+        Id::F15j => Id::F15,
+        Id::A7v => Id::A7,
+        other => other,
     }
 }
 
@@ -657,6 +798,33 @@ impl Rig {
                     id,
                     scale,
                     SpecificRig::Su27(rig),
+                    shape,
+                ));
+            }
+            Id::Su35b => {
+                let (rig, shape) = crate::su35b_animation::Rig::load(bytes, shape)?;
+                return Ok(Self::with_specific(
+                    id,
+                    scale,
+                    SpecificRig::Su35b(rig),
+                    shape,
+                ));
+            }
+            Id::Su27v => {
+                let (rig, shape) = crate::su27v_animation::Rig::load(bytes, shape)?;
+                return Ok(Self::with_specific(
+                    id,
+                    scale,
+                    SpecificRig::Su27v(rig),
+                    shape,
+                ));
+            }
+            Id::Mig29v => {
+                let (rig, shape) = crate::mig29v_animation::Rig::load(bytes, shape)?;
+                return Ok(Self::with_specific(
+                    id,
+                    scale,
+                    SpecificRig::Mig29v(rig),
                     shape,
                 ));
             }
@@ -796,6 +964,64 @@ impl Rig {
                     id,
                     spec.scale,
                     SpecificRig::F16(rig),
+                    shape,
+                ));
+            }
+            // The F-16 desert and forest siblings (VAR-3a, 2026-12-18) run the
+            // F-16C's rig on their own shapes through an address translation.
+            Id::F16e | Id::F16f => {
+                let (rb, parts) = if id == Id::F16e {
+                    (
+                        &crate::variant_rebase::F16E,
+                        &crate::f16_animation::F16E_PARTS,
+                    )
+                } else {
+                    (
+                        &crate::variant_rebase::F16F,
+                        &crate::f16_animation::BASE_PARTS,
+                    )
+                };
+                let (rig, shape) = crate::f16_animation::Rig::load_as(bytes, shape, rb, parts)?;
+                return Ok(Self::with_specific(
+                    id,
+                    spec.scale,
+                    SpecificRig::F16(rig),
+                    shape,
+                ));
+            }
+            // The F-5E desert and forest siblings (VAR-3a, 2026-12-18).
+            Id::F5ee | Id::F5ev => {
+                let (rb, fit) = if id == Id::F5ee {
+                    (
+                        &crate::variant_rebase::F5EE,
+                        &crate::f5e_animation::BASE_FIT,
+                    )
+                } else {
+                    (
+                        &crate::variant_rebase::F5EV,
+                        &crate::f5e_animation::F5EV_FIT,
+                    )
+                };
+                let (rig, shape) = crate::f5e_animation::Rig::load_as(bytes, shape, rb, fit)?;
+                return Ok(Self::with_specific(
+                    id,
+                    spec.scale,
+                    SpecificRig::F5E(rig),
+                    shape,
+                ));
+            }
+            // The desert Mirage 2000 (VAR-3a, 2026-12-18).
+            Id::M2000e => {
+                let (rig, shape) = crate::m2000_animation::Rig::load_as(
+                    bytes,
+                    shape,
+                    &crate::variant_rebase::M20E,
+                    &crate::m2000_animation::M20E_FIT,
+                )?;
+                return Ok(Self::with_specific(
+                    id,
+                    spec.scale,
+                    SpecificRig::M2000(rig),
                     shape,
                 ));
             }
@@ -979,6 +1205,26 @@ impl Rig {
                     shape,
                 ));
             }
+            // VAR-3b (2026-12-18): the desert, forest and snow X-31s drive the
+            // X-31's rig on their own shapes' addresses.
+            Id::F31e | Id::F31f | Id::F31v => {
+                let (rig, shape) = crate::x31_animation::Rig::load_for(id, bytes, shape)?;
+                return Ok(Self::with_specific(
+                    id,
+                    spec.scale,
+                    SpecificRig::X31(rig),
+                    shape,
+                ));
+            }
+            Id::RafaleE | Id::RafaleF => {
+                let (rig, shape) = crate::rafale_animation::Rig::load_for(id, bytes, shape)?;
+                return Ok(Self::with_specific(
+                    id,
+                    spec.scale,
+                    SpecificRig::Rafale(rig),
+                    shape,
+                ));
+            }
             _ => {}
         }
         if tore_formats::module::code(bytes)?.0.len() != spec.code
@@ -1083,11 +1329,14 @@ impl Rig {
                 | SpecificRig::B747(_) => false,
                 SpecificRig::Mig29(_) => crate::mig29_animation::flame(address),
                 SpecificRig::Mig23(_) => crate::mig23_animation::flame(address),
-                SpecificRig::X31(_) => crate::x31_animation::flame(address),
+                SpecificRig::X31(rig) => rig.flame(address),
                 SpecificRig::Mig21(_) => crate::mig21_animation::flame(address),
                 SpecificRig::Su25(_) => crate::su25_animation::flame(address),
                 SpecificRig::Su27(_) => crate::su27_animation::flame(address),
                 SpecificRig::Su35(_) => crate::su35_animation::flame(address),
+                SpecificRig::Su35b(_) => crate::su35b_animation::flame(address),
+                SpecificRig::Su27v(_) => crate::su27v_animation::flame(address),
+                SpecificRig::Mig29v(_) => crate::mig29v_animation::flame(address),
                 SpecificRig::Su34(_) => crate::su34_animation::flame(address),
                 SpecificRig::Yak141(_) => crate::yak141_animation::flame(address),
                 SpecificRig::V22(_) => crate::v22_animation::flame(address),
@@ -1118,6 +1367,7 @@ impl Rig {
                 SpecificRig::F111(_) => crate::f111_animation::flame(address),
                 SpecificRig::Tu26(_) => crate::tu26_animation::flame(address),
                 SpecificRig::Tu95(_) => crate::tu95_animation::flame(address),
+                SpecificRig::Rafale(rig) => rig.flame(address),
             };
         }
         self.groups
@@ -1172,6 +1422,9 @@ impl Rig {
                 SpecificRig::Su25(rig) => rig.animate(source, state),
                 SpecificRig::Su27(rig) => rig.animate(source, state),
                 SpecificRig::Su35(rig) => rig.animate(source, state),
+                SpecificRig::Su35b(rig) => rig.animate(source, state),
+                SpecificRig::Su27v(rig) => rig.animate(source, state),
+                SpecificRig::Mig29v(rig) => rig.animate(source, state),
                 SpecificRig::Su34(rig) => rig.animate(source, state),
                 SpecificRig::A310(rig) => rig.animate(source, state),
                 SpecificRig::C130(rig) => rig.animate(source, state),
@@ -1200,6 +1453,7 @@ impl Rig {
                 SpecificRig::F111(rig) => rig.animate(source, state),
                 SpecificRig::Tu26(rig) => rig.animate(source, state),
                 SpecificRig::Tu95(rig) => rig.animate(source, state),
+                SpecificRig::Rafale(rig) => rig.animate(source, state),
             };
         }
         let mut face = source.clone();
@@ -1321,8 +1575,10 @@ mod tests {
         assert_ne!(Id::Faxx.source(), Id::Faxx, "source() maps the Faxx away");
         assert_eq!(rig_identity(Id::F22n), Id::F22n);
         assert_eq!(rig_identity(Id::TornadoClean), Id::Tornado);
+        assert_eq!(rig_identity(Id::F15j), Id::F15);
+        assert_eq!(rig_identity(Id::A7v), Id::A7);
         for id in Id::ALL {
-            if id != Id::TornadoClean {
+            if !matches!(id, Id::TornadoClean | Id::F15j | Id::A7v) {
                 assert_eq!(rig_identity(id), id, "{id:?}");
             }
         }

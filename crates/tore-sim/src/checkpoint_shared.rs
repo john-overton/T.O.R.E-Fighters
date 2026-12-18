@@ -103,6 +103,22 @@ crate::checkpoint_enum!(tore_formats::aircraft::AircraftId {
     Tu26 = 53,
     Tu95 = 54,
     Su34 = 55,
+    F15j = 56,
+    A7v = 57,
+    F18c = 58,
+    F16e = 59,
+    F16f = 60,
+    F31e = 61,
+    F31f = 62,
+    F31v = 63,
+    F5ee = 64,
+    F5ev = 65,
+    M2000e = 66,
+    RafaleE = 67,
+    RafaleF = 68,
+    Su35b = 69,
+    Su27v = 70,
+    Mig29v = 71,
 });
 
 crate::checkpoint_tuple!(Side(side));

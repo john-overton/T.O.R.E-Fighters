@@ -135,16 +135,27 @@ impl Configuration {
                 .number()?
                 & 0x4
                 != 0,
+            // A variant carries its base's handling profile and hook flag
+            // (VAR-1, 2026-12-18; John's decision 5): the F/A-18C is
+            // carrier capable as the F/A-18D, the X-31, Su-27, Su-35 and
+            // MiG-29 skins fly their base's control profile.
+            // The Rafale M's record is the one variant that adds a hook its
+            // base lacks (PLANE flags 0x53 against the Rafale C's 0x11; VAR-3b,
+            // 2026-12-18), so it is carrier capable on its own record.
             hook_available: matches!(
-                a.id,
+                a.id.base(),
                 tore_formats::aircraft::AircraftId::F18
                     | tore_formats::aircraft::AircraftId::F14
                     | tore_formats::aircraft::AircraftId::A4E
                     | tore_formats::aircraft::AircraftId::F22n
                     | tore_formats::aircraft::AircraftId::Faxx
-            ),
+            ) || (a.id == tore_formats::aircraft::AircraftId::RafaleF
+                && a.fields
+                    .get("flags")
+                    .and_then(|f| f.number().ok())
+                    .is_some_and(|flags| flags & 0x02 != 0)),
             controls: if matches!(
-                a.id,
+                a.id.base(),
                 tore_formats::aircraft::AircraftId::F14
                     | tore_formats::aircraft::AircraftId::A4E
                     | tore_formats::aircraft::AircraftId::X31

@@ -1155,3 +1155,31 @@ aileron, flaps, gear, brake and exhaust `required moved`, rudder `not-applicable
 25-pose pitch/roll grid, a 25-pose flap/roll grid, dense elevator, aileron and flap sweeps, a
 7-value brake sweep and a 202-value gear sweep (grounded at 8.67 ft at gear 1, stow overshoot
 at most 0.17 ft), every row passing. Not a claim of original control travel or retraction timing.
+
+## X-31 and Rafale skins (VAR-3b)
+
+Update (VAR-3b, 2026-12-18, fitted): F31E (Desert), F31F (Forest), F31V (Snow),
+RAFALEE (Desert) and RAFALEF (Rafale M) replace their interim gear-only rigs with the full rig
+of their base, `x31_animation` and `rafale_animation`. Each skin is its own re-modelled
+shape, not the base's faces with another texture, so each has its own layout table (face
+addresses, seam and hinge coordinates) and shares the base's code. The state-word roles are
+the base's (plume, brake, gear, flap, second flap, rudder; RAFF adds the hook word `0x609e`).
+
+| Skin | Shape | Faces | Notes |
+| --- | --- | --- | --- |
+| X-31 Desert | `F31E.SH` | 193 | belly plates swapped for bay ceilings with the gear; three paddle pairs, canards, rudder, brake, plume as the X-31 |
+| X-31 Forest | `F31F.SH` | 197 | no belly plate swap |
+| X-31 Snow | `F31V.SH` | 204 | as Desert |
+| Rafale C Desert | `RAFE.SH` | 209 | as the Rafale C |
+| Rafale M | `RAFF.SH` | 221 | adds the arresting hook (four faces, hidden stowed, hinged under the tail, stows upward to 0.5029 rad as the F/A-18's hook does) and ten belly plates swapped for eight bay ceilings with the gear; the left and right flap seams sit at y -22 and -23 as the retail shape draws them |
+
+The animated surfaces move whole: gear legs and doors, brake plates, canards, paddles and the
+hook as rigid panels about their hinges, flaps and the outer wing flaperons pinned along their
+own seam. Retail quirks kept, not repaired: the three X-31 shapes have holes in the outer
+upper wing skin (missing triangles on each side), the Rafale M's two flap seams differ by one
+foot. `RafaleF.hook_available()` follows the PLANE flags hook bit (0x02, set in 0x53); the
+Rafale C family has no hook. No arrested-landing mechanics exist in the simulation for any
+aircraft: hook-equipped means the Hook switch works, the hook animates and the replay records it.
+Acceptance: `--animation-probe` reports `reviewed-controls-and-attachments`, 0 required/check
+failures for each, the X-31 skins with the 25-pose vector grid, the Rafale skins with the
+125-pose flap/pitch/roll grid. Not a claim of original control travel.

@@ -10,6 +10,83 @@ use std::collections::BTreeSet;
 use tore_formats::aircraft::scale::scale_point;
 
 const ID: AircraftId = AircraftId::M2000;
+/// The witness numbers of one shape, in shape units: the Mirage 2000's own and
+/// the desert Mirage's (`M20E.SH`, VAR-3a), which sets the wedge, fin, gear,
+/// airbrake and plume a few units off. Measured on each shape.
+struct Mark {
+    /// The wedge hinge edge (mid axis) and trailing edge y.
+    hinge_y: f32,
+    trail_y: f32,
+    /// The fin's hinge foot and head (fixed), and the trailing witnesses.
+    foot: [f32; 3],
+    head: [f32; 3],
+    trailing: [[f32; 3]; 3],
+    /// Main plate hinge edge y (near, far), top z, foot z; nose forward y and
+    /// foot z, nose hinge z; the ground clearance in units (the lowest foot).
+    main_y: [f32; 2],
+    main_top: f32,
+    main_foot: f32,
+    nose_front: f32,
+    nose_foot: f32,
+    nose_hinge_z: f32,
+    clearance: f32,
+    /// Airbrake hinge, free edge (y, z) and the dorsal spine.
+    brake_hinge: [f32; 3],
+    brake_free: [f32; 3],
+    spine: [[f32; 3]; 2],
+    /// Plume exit plane, tip, and the z of the horizontal plates.
+    flame_root: f32,
+    flame_tip: f32,
+    flame_z: f32,
+}
+const BASE_MARK: Mark = Mark {
+    hinge_y: -29.,
+    trail_y: -32.,
+    foot: [0., -35., 4.],
+    head: [0., -40., 19.],
+    trailing: [[0., -39., 5.], [0., -42., 19.], [0., -42., 21.]],
+    main_y: [-12., -18.],
+    main_top: -3.,
+    main_foot: -12.,
+    nose_front: 37.,
+    nose_foot: -12.,
+    nose_hinge_z: -5.,
+    clearance: 12.,
+    brake_hinge: [0., 24., 5.],
+    brake_free: [0., 17., 10.],
+    spine: [[0., 25., 5.], [0., -1., 4.]],
+    flame_root: -44.,
+    flame_tip: -80.,
+    flame_z: 0.,
+};
+const M20E_MARK: Mark = Mark {
+    hinge_y: -32.,
+    trail_y: -36.,
+    foot: [0., -38., 4.],
+    head: [0., -43., 19.],
+    trailing: [[0., -42., 4.], [0., -45., 19.], [0., -45., 20.]],
+    main_y: [-16., -22.],
+    main_top: -4.,
+    main_foot: -13.,
+    nose_front: 33.,
+    nose_foot: -12.,
+    nose_hinge_z: -5.,
+    clearance: 13.,
+    brake_hinge: [0., 20., 5.],
+    brake_free: [0., 13., 10.],
+    spine: [[0., 22., 5.], [0., -4., 4.]],
+    flame_root: -48.,
+    flame_tip: -83.,
+    flame_z: -1.,
+};
+fn mark(id: AircraftId) -> &'static Mark {
+    if id == AircraftId::M2000e {
+        &M20E_MARK
+    } else {
+        &BASE_MARK
+    }
+}
+
 const ELEVON_R: [usize; 6] = [0x3969, 0x394a, 0x2176, 0x2391, 0x2190, 0x2233];
 const ELEVON_L: [usize; 6] = [0x3a31, 0x3a50, 0x1e87, 0x23c3, 0x1ea1, 0x1f1b];
 const RUDDER: [usize; 4] = [0x3bc6, 0x3be5, 0x2b64, 0x2b7c];
@@ -52,18 +129,24 @@ impl Side {
     /// Hinge-edge vertex pairs (top layer z -2, bottom layer z -4) at the wedge
     /// root, the strip seam and the tip. The tip pair is one vertex, which is on
     /// the mid axis itself.
-    fn pairs(&self) -> [([f32; 3], [f32; 3]); 3] {
+    fn pairs(&self, mk: &Mark) -> [([f32; 3], [f32; 3]); 3] {
         let seam = if self.right { 17. } else { 18. };
         let x = |v: f32| if self.right { v } else { -v };
         [
-            (sp([x(3.), -29., -2.]), sp([x(3.), -29., -4.])),
-            (sp([x(seam), -29., -2.]), sp([x(seam), -29., -4.])),
-            (sp([x(33.), -29., -3.]), sp([x(33.), -29., -3.])),
+            (sp([x(3.), mk.hinge_y, -2.]), sp([x(3.), mk.hinge_y, -4.])),
+            (
+                sp([x(seam), mk.hinge_y, -2.]),
+                sp([x(seam), mk.hinge_y, -4.]),
+            ),
+            (sp([x(33.), mk.hinge_y, -3.]), sp([x(33.), mk.hinge_y, -3.])),
         ]
     }
     /// Trailing-edge vertices on the inboard and the outboard strip.
-    fn trailing(&self) -> [[f32; 3]; 2] {
-        [self.fix([3., -32., -3.]), self.fix([33., -32., -3.])]
+    fn trailing(&self, mk: &Mark) -> [[f32; 3]; 2] {
+        [
+            self.fix([3., mk.trail_y, -3.]),
+            self.fix([33., mk.trail_y, -3.]),
+        ]
     }
     /// Direction of a positive command on the trailing edge's Z: elevator up,
     /// aileron up on the right and down on the left, flaps down.
@@ -168,7 +251,7 @@ fn group<'a>(faces: &'a [Face], ids: &[usize]) -> BTreeMap<FaceKey, &'a Face> {
 
 /// Whole-wedge checks shared by the control sweep and the combination grid:
 /// the seam between strips, rigidity and the hinge-pair midpoints.
-fn wedge(side: &Side, reference: &[Face], pose: &[Face], scale: f32, m: &mut Metrics) {
+fn wedge(mk: &Mark, side: &Side, reference: &[Face], pose: &[Face], scale: f32, m: &mut Metrics) {
     let old = group(reference, side.ids);
     let new = group(pose, side.ids);
     if let Some(g) = shared_vertex_gaps(&old, &new, scale).first() {
@@ -176,7 +259,7 @@ fn wedge(side: &Side, reference: &[Face], pose: &[Face], scale: f32, m: &mut Met
     }
     let error = rigidity(reference, pose, side.ids, scale);
     m.reviewed_rigid_panel_error = m.reviewed_rigid_panel_error.max(error.min(1e9));
-    for pair in side.pairs() {
+    for pair in side.pairs(mk) {
         match pair_gap(&old, &new, pair, scale) {
             Some(gap) => m.max_reviewed_anchor_gap = m.max_reviewed_anchor_gap.max(gap),
             None => m.reviewed_anchor_missing = true,
@@ -184,7 +267,7 @@ fn wedge(side: &Side, reference: &[Face], pose: &[Face], scale: f32, m: &mut Met
     }
 }
 
-fn rudder_group(reference: &[Face], pose: &[Face], scale: f32, m: &mut Metrics) {
+fn rudder_group(mk: &Mark, reference: &[Face], pose: &[Face], scale: f32, m: &mut Metrics) {
     let old = group(reference, &RUDDER);
     let new = group(pose, &RUDDER);
     if let Some(g) = shared_vertex_gaps(&old, &new, scale).first() {
@@ -193,7 +276,7 @@ fn rudder_group(reference: &[Face], pose: &[Face], scale: f32, m: &mut Metrics) 
     let error = rigidity(reference, pose, &RUDDER, scale);
     m.reviewed_rigid_panel_error = m.reviewed_rigid_panel_error.max(error.min(1e9));
     // The only fixed vertices are on the hinge edge: both stay put.
-    for point in [sp([0., -35., 4.]), sp([0., -40., 19.])] {
+    for point in [sp(mk.foot), sp(mk.head)] {
         let gap = pinned(reference, pose, &RUDDER, point, scale);
         m.reviewed_anchor_missing |= !gap.is_finite();
         if gap.is_finite() {
@@ -223,7 +306,7 @@ fn group_skin_gap(reference: &[Face], pose: &[Face], ids: &[usize], scale: f32, 
 /// The three gear plates stay whole rigid pieces, hinge on their own edges,
 /// stow inward (mains) and aft (nose) and never hang below the gear-down pose.
 /// Gear down is the ground contact: the lowest point is the scaled low point.
-fn gear(value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Metrics) {
+fn gear(mk: &Mark, value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Metrics) {
     if value == 0. {
         m.reviewed_wheel_failed |= pose.iter().any(|f| GEAR.contains(&f.address));
         return;
@@ -239,13 +322,22 @@ fn gear(value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Metri
     for (ids, points) in [
         (
             &GEAR_MAIN_R[..],
-            vec![sp([7., -12., -3.]), sp([7., -18., -3.])],
+            vec![
+                sp([7., mk.main_y[0], mk.main_top]),
+                sp([7., mk.main_y[1], mk.main_top]),
+            ],
         ),
         (
             &GEAR_MAIN_L[..],
-            vec![sp([-7., -12., -3.]), sp([-7., -18., -3.])],
+            vec![
+                sp([-7., mk.main_y[0], mk.main_top]),
+                sp([-7., mk.main_y[1], mk.main_top]),
+            ],
         ),
-        (&GEAR_NOSE[..], vec![sp([0., 37., -5.])]),
+        (
+            &GEAR_NOSE[..],
+            vec![sp([0., mk.nose_front, mk.nose_hinge_z])],
+        ),
     ] {
         for point in points {
             let gap = pinned(reference, pose, ids, point, scale);
@@ -263,11 +355,14 @@ fn gear(value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Metri
         // Ground contact: the lowest point of the gear-down pose is the
         // scaled 12 unit low point the flight model stands the aircraft on
         // (12 units at a third of a foot, times the height factor).
-        let want = -12. / 3. * zs;
+        let want = -mk.clearance / 3. * zs;
         m.reviewed_wheel_failed |= (pose_low * scale - want).abs() > 1e-3;
     } else {
         // Direction: a main's foot moves inward and a nose foot moves aft.
-        for (witness, inward) in [(sp([7., -12., -12.]), -1f32), (sp([-7., -12., -12.]), 1.)] {
+        for (witness, inward) in [
+            (sp([7., mk.main_y[0], mk.main_foot]), -1f32),
+            (sp([-7., mk.main_y[0], mk.main_foot]), 1.),
+        ] {
             let ids = if inward < 0. {
                 &GEAR_MAIN_R
             } else {
@@ -279,7 +374,7 @@ fn gear(value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Metri
                 m.reviewed_direction_failures += usize::from((q[0] - witness[0]) * inward <= 0.);
             }
         }
-        let foot = sp([0., 37., -12.]);
+        let foot = sp([0., mk.nose_front, mk.nose_foot]);
         let qs = f4::witness_positions(&group(reference, &GEAR_NOSE), &keyed(pose), foot);
         m.reviewed_direction_failures += usize::from(qs.is_empty());
         for q in qs {
@@ -291,9 +386,9 @@ fn gear(value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Metri
         // the wing root or the fuselage): nothing hangs below it, and the
         // mains stay within the half span they started at.
         for (ids, hinge_z) in [
-            (&GEAR_MAIN_R[..], sp([0., 0., -3.])[2]),
-            (&GEAR_MAIN_L[..], sp([0., 0., -3.])[2]),
-            (&GEAR_NOSE[..], sp([0., 0., -5.])[2]),
+            (&GEAR_MAIN_R[..], sp([0., 0., mk.main_top])[2]),
+            (&GEAR_MAIN_L[..], sp([0., 0., mk.main_top])[2]),
+            (&GEAR_NOSE[..], sp([0., 0., mk.nose_hinge_z])[2]),
         ] {
             m.reviewed_wheel_failed |= lowest(pose, ids) < hinge_z - 1e-3;
         }
@@ -309,7 +404,7 @@ fn gear(value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Metri
 
 /// The dorsal plate: open (1) is the source pose, closing turns the whole
 /// plate about its forward edge, never raising its free (aft) edge.
-fn brake(value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Metrics) {
+fn brake(mk: &Mark, value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Metrics) {
     if value == 0. {
         m.reviewed_direction_failures +=
             usize::from(pose.iter().any(|f| BRAKE.contains(&f.address)));
@@ -329,7 +424,8 @@ fn brake(value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Metr
     let error = rigidity(reference, pose, &BRAKE, scale);
     m.reviewed_rigid_panel_error = m.reviewed_rigid_panel_error.max(error.min(1e9));
     // The forward edge (y 24) is the hinge and never moves.
-    for point in [sp([-1., 24., 5.]), sp([1., 24., 5.])] {
+    let hinge = mk.brake_hinge;
+    for point in [sp([-1., hinge[1], hinge[2]]), sp([1., hinge[1], hinge[2]])] {
         let gap = pinned(reference, pose, &BRAKE, point, scale);
         m.reviewed_anchor_missing |= !gap.is_finite();
         if gap.is_finite() {
@@ -338,7 +434,8 @@ fn brake(value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Metr
     }
     let old = group(reference, &BRAKE);
     let new = group(pose, &BRAKE);
-    for witness in [sp([-1., 17., 10.]), sp([1., 17., 10.])] {
+    let free = mk.brake_free;
+    for witness in [sp([-1., free[1], free[2]]), sp([1., free[1], free[2]])] {
         let qs = f4::witness_positions(&old, &new, witness);
         m.reviewed_direction_failures += usize::from(qs.is_empty());
         for q in qs {
@@ -349,7 +446,7 @@ fn brake(value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Metr
 
 /// The plume grows from the nozzle exit plane (y -44): the exit corners stay,
 /// the tips pull forward as the demand falls, and shared edges stay together.
-fn exhaust(value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Metrics) {
+fn exhaust(mk: &Mark, value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Metrics) {
     if value == 0. {
         m.reviewed_direction_failures +=
             usize::from(pose.iter().any(|f| FLAME.contains(&f.address)));
@@ -359,10 +456,10 @@ fn exhaust(value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Me
     let old = group(reference, &FLAME);
     let new = group(pose, &FLAME);
     for witness in [
-        sp([0., -44., 3.]),
-        sp([0., -44., -4.]),
-        sp([4., -44., 0.]),
-        sp([-3., -44., 0.]),
+        sp([0., mk.flame_root, 3.]),
+        sp([0., mk.flame_root, -4.]),
+        sp([4., mk.flame_root, mk.flame_z]),
+        sp([-3., mk.flame_root, mk.flame_z]),
     ] {
         let qs = f4::witness_positions(&old, &new, witness);
         m.reviewed_anchor_missing |= qs.is_empty();
@@ -371,10 +468,10 @@ fn exhaust(value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Me
         }
     }
     for witness in [
-        sp([0., -80., 3.]),
-        sp([0., -80., -4.]),
-        sp([4., -80., 0.]),
-        sp([-3., -80., 0.]),
+        sp([0., mk.flame_tip, 3.]),
+        sp([0., mk.flame_tip, -4.]),
+        sp([4., mk.flame_tip, mk.flame_z]),
+        sp([-3., mk.flame_tip, mk.flame_z]),
     ] {
         let qs = f4::witness_positions(&old, &new, witness);
         m.reviewed_direction_failures += usize::from(qs.is_empty());
@@ -387,6 +484,7 @@ fn exhaust(value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Me
 }
 
 pub(super) fn check(
+    id: AircraftId,
     c: Control,
     value: f64,
     geometry: (&[Face], &[Face], &[Face]),
@@ -394,16 +492,17 @@ pub(super) fn check(
     m: &mut Metrics,
 ) {
     let (_, reference, pose) = geometry;
+    let mk = mark(id);
     match c {
-        Control::Gear => return gear(value, reference, pose, scale, m),
-        Control::Brake => return brake(value, reference, pose, scale, m),
-        Control::Exhaust => return exhaust(value, reference, pose, scale, m),
+        Control::Gear => return gear(mk, value, reference, pose, scale, m),
+        Control::Brake => return brake(mk, value, reference, pose, scale, m),
+        Control::Exhaust => return exhaust(mk, value, reference, pose, scale, m),
         _ => {}
     }
     match c {
         Control::Elevator | Control::Aileron | Control::Flaps => {
             for side in &SIDES {
-                wedge(side, reference, pose, scale, m);
+                wedge(mk, side, reference, pose, scale, m);
                 let old = group(reference, side.ids);
                 let new = group(pose, side.ids);
                 if value == 0. {
@@ -415,7 +514,7 @@ pub(super) fn check(
                     }
                     continue;
                 }
-                for witness in side.trailing() {
+                for witness in side.trailing(mk) {
                     let qs = f4::witness_positions(&old, &new, witness);
                     m.reviewed_direction_failures += usize::from(qs.is_empty());
                     for q in qs {
@@ -427,7 +526,7 @@ pub(super) fn check(
             }
         }
         Control::Rudder => {
-            rudder_group(reference, pose, scale, m);
+            rudder_group(mk, reference, pose, scale, m);
             let old = group(reference, &RUDDER);
             let new = group(pose, &RUDDER);
             if value == 0. {
@@ -440,7 +539,7 @@ pub(super) fn check(
                 return;
             }
             // Trailing vertices swing to +X for a positive command.
-            for witness in [sp([0., -39., 5.]), sp([0., -42., 19.]), sp([0., -42., 21.])] {
+            for witness in mk.trailing.map(sp) {
                 let qs = f4::witness_positions(&old, &new, witness);
                 m.reviewed_direction_failures += usize::from(qs.is_empty());
                 for q in qs {
@@ -460,6 +559,7 @@ pub(super) fn combinations(
 ) -> AppResult<Vec<String>> {
     let original = airframe.animation_faces(neutral);
     let scale = airframe.animation_scale();
+    let mk = mark(airframe.profile.id);
     let mut failures = Vec::new();
     let mut rows = String::from(
         "pitch,roll,finite,anchor_gap_ft,skin_gap_ft,rigidity_ft,seam_opening_ft,crossings,direction_failures\n",
@@ -474,7 +574,7 @@ pub(super) fn combinations(
             let mut m = measure(&original, &pose, scale);
             let mut opening = 0f32;
             for side in &SIDES {
-                wedge(side, &original, &pose, scale, &mut m);
+                wedge(mk, side, &original, &pose, scale, &mut m);
                 opening = opening.max(seam_opening(&original, &pose, side.ids, scale));
                 // Direction: the net command on a trailing edge has the sign of
                 // 3 * pitch (pull raises both) plus 2 * roll (up on the right,
@@ -483,7 +583,7 @@ pub(super) fn combinations(
                 if net != 0. {
                     let old = group(&original, side.ids);
                     let new = group(&pose, side.ids);
-                    for witness in side.trailing() {
+                    for witness in side.trailing(mk) {
                         let qs = f4::witness_positions(&old, &new, witness);
                         m.reviewed_direction_failures += usize::from(qs.is_empty());
                         for q in qs {
@@ -579,6 +679,7 @@ fn dense_gear(
         let pose = airframe.animation_faces(&state);
         let mut m = measure(&reference, &pose, scale);
         check(
+            airframe.profile.id,
             Control::Gear,
             value,
             (original, &reference, &pose),
@@ -627,9 +728,10 @@ fn dense_brake(
     let mut open = neutral.clone();
     Control::Brake.apply(&mut open, 1.);
     let reference = airframe.animation_faces(&open);
-    let hinge = sp([0., 24., 5.]);
+    let mk = mark(airframe.profile.id);
+    let hinge = sp(mk.brake_hinge);
     let spine = {
-        let (a, b) = (sp([0., 25., 5.]), sp([0., -1., 4.]));
+        let (a, b) = (sp(mk.spine[0]), sp(mk.spine[1]));
         [b[1] - a[1], b[2] - a[2]]
     };
     let mut csv = String::from("value,rigidity_ft,hinge_gap_ft,free_edge_off_spine_ft,passed\n");
@@ -638,7 +740,7 @@ fn dense_brake(
         state.brake = value;
         let pose = airframe.animation_faces(&state);
         let rigid = rigidity(&reference, &pose, &BRAKE, scale);
-        let hinge_gap = pinned(&reference, &pose, &BRAKE, hinge_edge(), scale);
+        let hinge_gap = pinned(&reference, &pose, &BRAKE, hinge_edge(mk), scale);
         let front = pose
             .iter()
             .find(|f| BRAKE.contains(&f.address))
@@ -659,6 +761,6 @@ fn dense_brake(
     Ok(failures)
 }
 
-fn hinge_edge() -> [f32; 3] {
-    sp([1., 24., 5.])
+fn hinge_edge(mk: &Mark) -> [f32; 3] {
+    sp([1., mk.brake_hinge[1], mk.brake_hinge[2]])
 }

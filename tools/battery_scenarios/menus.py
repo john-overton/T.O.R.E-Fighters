@@ -510,7 +510,8 @@ def scenarios() -> list[Scenario]:
             # T95-5 (2026-11-16): 5,365 weapon placements, measured: the Tu-95's bay row refuses 30 stores that do not clear the opened bay (TU95.PT 36 to 6); every other pin is unchanged.
             # SU34-5 (2026-11-16): 5,357 weapon placements and 80 designator pod placements, measured: the Su-34 holds 99 (from 137); its rows 6 and 7 lose the designator bit 0x400 (B7), which also admits the multi-pod rocket stores (8 placements), and 30 stores are refused by name (22 on row 6, four on row 7, four on the tips). The coordinator recomputes the total at integration (B4).
             # Batch B and C integration (round 7, 2026-11-16, measured): 54 aircraft, 22 recovered stations, 5,228 weapon (5,395 - 51 B-1B - 10 Tu-160 + 3 F-111F - 45 Tu-26 - 30 Tu-95 - 34 Su-34), 257 tank, 81 designator pod and 284 Cheat-only placements; dated in ordnance_audit.rs.
-            expect=[r"ordnance audit: 54 aircraft, 22 recovered weapon stations, 5228 weapon placements, 257 tank placements, 82 weapon and 9 tank records; passed"],
+            # VAR-1 (2026-12-18, measured): 70 aircraft after the sixteen variants joined, 29 recovered stations, 7,540 weapon (5,228 plus 2,312), 351 tank, 121 designator pod and 396 Cheat-only placements; dated in ordnance_audit.rs.
+            expect=[r"ordnance audit: 70 aircraft, 29 recovered weapon stations, 7540 weapon placements, 351 tank placements, 82 weapon and 9 tank records; passed"],
             notes="All reviewed source stations, compatible supported weapons/tanks, empty defaults and accepted-load restoration. The audit fails when a supported weapon or tank record is missing or a pinned count moves (ordnance_audit.rs).",
         )
     )

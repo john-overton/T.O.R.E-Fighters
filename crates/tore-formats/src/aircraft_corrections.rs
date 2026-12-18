@@ -180,7 +180,8 @@ pub(crate) fn raise_g_limit(
     plane: &mut BTreeMap<String, Token>,
     envelopes: &mut Vec<Envelope>,
 ) -> bool {
-    if id != AircraftId::M2000 {
+    // The Mirage 2000's desert skin repeats its record (VAR-1, decision 5).
+    if id.base() != AircraftId::M2000 {
         return false;
     }
     let range = |key: &str| plane.get(key).and_then(|t| t.number().ok());
@@ -1208,7 +1209,10 @@ pub(crate) fn fit_envelopes(
     let one_g = |envelopes: &[Envelope]| envelopes.iter().find(|e| e.g == 1).cloned();
     let row_g = |envelopes: &[Envelope], g: i32| envelopes.iter().find(|e| e.g == g).cloned();
     let (min, max) = (range(plane, "envMin"), range(plane, "envMax"));
-    match id {
+    // A variant repeats its base's record (VAR-1, 2026-12-18; John's decision
+    // 5): the F-5E's desert and snow skins take the F-5E's G limit and
+    // ceiling by the same retail-row guards.
+    match id.base() {
         AircraftId::Tornado => {
             let mut done = false;
             if min == Some(TORNADO_RETAIL_G_MIN)
@@ -1610,6 +1614,19 @@ const _: () = assert!(TU95_EMPTY_LB + TU95_INTERNAL_FUEL_LB < TU95_MAX_TAKEOFF_L
 const _: () = assert!(SU34_EMPTY_LB + SU34_INTERNAL_FUEL_LB < 97_000);
 // The Tornado's retail internal fuel (11,221 lb) fits under the real maximum.
 const _: () = assert!(TORNADO_EMPTY_LB + 11_221 < TORNADO_MAX_TAKEOFF_LB);
+
+/// The A-7E's record gear drag (`A7.PT`). The A-7A record (`A7V.PT`) carries
+/// 153 for the same airframe; a variants-batch retail-reading test pins this
+/// constant against the A-7E record.
+pub const A7E_GEAR_DRAG: i32 = 23;
+/// The A-7A record's gear drag (VAR-2, **opinionated**, John, 2026-12-18, "Use
+/// the A-7E's 23", reversing decision 6 for this one field): 153 is a
+/// template value (the record's year 1960 is another) that puts the
+/// extended gear's drag at 0.6 of the weight, about 19,400 lbf at the default
+/// 32,407 lb against 15,000 lbf of thrust, so the A-7A lifted off at 149 kt
+/// and could neither climb nor hold a glide path. TORE reads the A-7E's value
+/// for the same airframe. Year 1960 and wheel brakes 10 stay retail.
+pub const A7V_RETAIL_GEAR_DRAG: i32 = 153;
 
 /// Every correction, by aircraft.
 pub const CORRECTIONS: &[Correction] = &[
@@ -2235,6 +2252,16 @@ pub const CORRECTIONS: &[Correction] = &[
         retail: 40_755,
         corrected: SU34_THRUST_LBF,
     },
+    // VAR-2 (opinionated, John, 2026-12-18, "Use the A-7E's 23"): the A-7A's
+    // template gear drag is the A-7E's. Keyed by the variant's own id (the
+    // A-7E has no correction).
+    Correction {
+        id: AircraftId::A7v,
+        block: Block::Plane,
+        key: "gearDrag",
+        retail: A7V_RETAIL_GEAR_DRAG,
+        corrected: A7E_GEAR_DRAG,
+    },
 ];
 
 /// Applies the corrections for `id` when the record still carries every
@@ -2244,7 +2271,18 @@ pub(crate) fn apply(
     object: &mut BTreeMap<String, Token>,
     plane: &mut BTreeMap<String, Token>,
 ) -> bool {
-    let rows: Vec<_> = CORRECTIONS.iter().filter(|c| c.id == id).collect();
+    // A variant takes every correction its base carries (VAR-1, 2026-12-18;
+    // John's decision 5, "they fly exactly like the corrected base"): the
+    // Mirage 2000's one engine and real thrust, the F-5E's fuel, ceiling and
+    // flows, by the same retail-value guard (a record that differs is read as
+    // it is).
+    // A row keyed by the variant's own id applies too (the A-7A's gear drag,
+    // VAR-2).
+    let base = id.base();
+    let rows: Vec<_> = CORRECTIONS
+        .iter()
+        .filter(|c| c.id == base || c.id == id)
+        .collect();
     if rows.is_empty() {
         return false;
     }
@@ -2291,6 +2329,30 @@ mod tests {
             ("thrust".to_string(), token(26_280)),
         ]);
         (object, plane)
+    }
+
+    /// VAR-2 (John, 2026-12-18): the A-7A's template gear drag 153 reads as the
+    /// A-7E's 23, only while the record still holds 153; the A-7E has no
+    /// correction and a changed A-7A record is read as it is.
+    #[test]
+    fn the_a7as_template_gear_drag_reads_as_the_a7es() {
+        let plane = |drag: i32| {
+            BTreeMap::from([
+                ("gearDrag".to_string(), token(drag)),
+                ("wheelBrakesDrag".to_string(), token(10)),
+            ])
+        };
+        let mut object = BTreeMap::new();
+        let mut a7v = plane(153);
+        assert!(apply(AircraftId::A7v, &mut object, &mut a7v));
+        assert_eq!(a7v["gearDrag"].number().unwrap(), A7E_GEAR_DRAG);
+        assert_eq!(a7v["wheelBrakesDrag"].number().unwrap(), 10);
+        let mut edited = plane(99);
+        assert!(!apply(AircraftId::A7v, &mut object, &mut edited));
+        assert_eq!(edited["gearDrag"].number().unwrap(), 99);
+        let mut a7e = plane(153);
+        assert!(!apply(AircraftId::A7, &mut object, &mut a7e));
+        assert_eq!(a7e["gearDrag"].number().unwrap(), 153);
     }
 
     #[test]

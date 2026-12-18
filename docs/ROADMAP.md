@@ -1190,6 +1190,14 @@ connected to simulation, rendering and recordings. The
 from the remaining animation and wider systems acceptance. No new AI pilot
 behavior or new-family AI acceptance is claimed.
 
+Update (VAR-4, 2026-12-18): the retail roster stands at 70 identities (72 selectable
+profiles with the F/A-XX and the Tornado IDS (Clean)). The last 16 are the variants
+batch: the F-15J, A-7A and F/A-18C and thirteen desert, forest, snow and naval skins
+of the F-16, X-31, F-5E, Mirage 2000, Rafale, Su-35, Su-27 and MiG-29, each its own
+identity ([acceptance](baselines/aircraft-variants.md)). Drones and the other
+unimported records are not flyable yet (John, 2026-12-18: "we will cross that
+bridge later").
+
 [Selectable external tanks](spec/external-fuel-tanks.md) now separate installed
 quantities, shell mass and fuel. The F-14 source probe validates zero, one and
 two tanks through accepted-load restoration. The F-4J gun pod likewise keeps
@@ -1477,6 +1485,6 @@ Formats: ESA, LIB, DCL, PAL, PIC, FNT, DLG, MNU, LAY, XMI, MUS, 5K, 11K, T2, PT,
 | Working title | Whenever, before M1 tag |
 | TS repo stays runnable as reference or is archived at M0 | M0 |
 | Multiplayer sequencing | Settled 2026-09-23 by John: starts in M2, see [rollout](#milestone-2-multiplayer) |
-| Initial aircraft scope | Expanded to the twelve ported aircraft listed in M1c; the ported roster has since grown to 36 (see the ai-experience roster) |
+| Initial aircraft scope | Expanded to the twelve ported aircraft listed in M1c; the ported roster has since grown to 36 (see the ai-experience roster), and to 70 retail identities by 2026-12-18 (the variants batch, [acceptance](baselines/aircraft-variants.md)) |
 | Save format and mod manifest schema | M4 |
 | Installer scope: mounted disc or folder, proper installers, unsigned first builds | Settled 2026-09-21, see M1g |

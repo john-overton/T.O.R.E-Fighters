@@ -1378,3 +1378,31 @@ ordnance audit: 2 novelty records, 284 Cheat-only placements, refused without Ch
 
 The `menus-ordnance-availability` expected line carries 5,228 and 22 recovered stations. The
 `a2g-catalog` and `test_battery_a2g.py` lines match any weapon and pod count.
+
+
+## The variants batch: pins (VAR-1, 2026-12-18)
+
+Measured by `--validate-ordnance` on `m3-variants` (based on `m3-aircraft` 5d790bea), profile `profile-var`
+refreshed first. The sixteen variants join the roster (`ALL` 54 to 70), each with its own record, so the audit reads
+each one's rows. A variant whose rows repeat its base's has its base's per-aircraft totals.
+
+| Count | Before | Measured | Why |
+| --- | ---: | ---: | --- |
+| Aircraft | 54 | 70 | the sixteen variants |
+| Weapon placements | 5,228 | 7,540 | +2,312: F-15J 137, A-7A 109, F/A-18C 170, F-16 desert and forest 133 each, X-31 desert, forest and snow 140 each, F-5E desert and snow 71 each, Mirage 2000 desert 174, Rafale desert and M 177 each, Su-35 Forest 185, Su-27 snow 182, MiG-29 snow 173 |
+| Recovered stations | 22 | 29 | +7 optional weapon rows (the F-15J's two, the X-31 skins' and the F-5E skins' one each, and so on) |
+| Tank placements | 257 | 351 | +94 from the variants' tank rows, including the appended Rafale and MiG-29 centre rows |
+| Designator pod placements | 81 | 121 | +40 |
+| Cheat-only placements | 284 | 396 | +112 |
+| Records | 82 / 9 | 82 / 9 | unchanged |
+
+```text
+ordnance audit: 70 aircraft, 29 recovered weapon stations, 7540 weapon placements, 351 tank placements, 82 weapon and 9 tank records; passed
+ordnance audit: 1 designator pods, 121 pod placements, one to an aircraft, loaded and restored through the saved mission; passed
+ordnance audit: 2 novelty records, 396 Cheat-only placements, refused without Cheat loading, listed only in the Cheat catalog; passed
+```
+
+The `menus-ordnance-availability` expected line carries 7540, 29 and 351. The `a2g-catalog` scenario and
+`test_battery_a2g.py` read 70 aircraft, 29 recovered stations, 351 tank and 396 Cheat-only placements (any weapon
+and pod count). The audit's per-aircraft checks (the extra-tank, Sparrow, R-27 and old-save cases keyed on the
+F-15C, MiG-29, Rafale, Su-27 and Su-35) read `base()`, so a variant is held to its base's expectations.

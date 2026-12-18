@@ -606,3 +606,8 @@ release) lives in the mission and is untouched. The press count is carried in th
 recording byte moves, since a press is still the trigger bit. Pinned by `presses_made_while_the_bay_doors_open_are_held_and_fire_one_a_tick`
 and `a_station_outside_a_bay_holds_no_presses`; battery `a2g-ripple-taps` (the B-52, 8 taps at 0.2, 0.1 and 0.05 s: 8 releases each).
 
+
+Update (VAR-3b, 2026-12-18): the three X-31 skins and the Rafale C (Desert) and Rafale M run
+their base's rig with their own per-shape layouts, see
+[X-31 and Rafale skins](variety-animation.md#x-31-and-rafale-skins-var-3b). The Rafale M
+(`RAFALEF`) alone of the Rafale family has the carrier hook (device `Hook`, flags bit 0x02).

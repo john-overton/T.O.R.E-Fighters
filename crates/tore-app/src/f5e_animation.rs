@@ -33,6 +33,7 @@
 //! John's question), so the hinge points below are plain shape units; `sp`
 //! still routes them through `scale_point` so a later scale decision cannot
 //! detach a hinge.
+use crate::variant_rebase::Rebase;
 use crate::{AppResult, additional_animation::turn, flight::State};
 use std::collections::BTreeSet;
 use std::f64::consts::FRAC_PI_2;
@@ -42,6 +43,8 @@ use tore_formats::{
 };
 
 const ID: AircraftId = AircraftId::F5E;
+/// The F-5E itself: no renaming.
+pub const BASE: Rebase = Rebase::identity(21488, 253, WORDS);
 const WORDS: [usize; 6] = [0x63c0, 0x63c6, 0x63cc, 0x63d8, 0x63de, 0x63e4];
 
 /// Stabilators: one flat 4-vertex plate per side at z -4, both windings
@@ -111,12 +114,10 @@ pub(crate) const NOZZLES: [usize; 2] = [0x42a6, 0x4454];
 /// anhedral is zero and the spindle is not tilted (the taileron standard,
 /// docs/formats/aircraft-control-surfaces.md).
 const STAB_SPINDLE_R: [f32; 3] = [5., -30., -4.];
-const STAB_SPINDLE_L: [f32; 3] = [-5., -30., -4.];
 /// Aileron hinge: the straight line y -5 along X at the mid height of the
 /// strip's hinge vertices (z -3 and -4), the same wedge axis as the Mirage
 /// elevons.
 const AILERON_HINGE_R: [f32; 3] = [31., -5., -3.5];
-const AILERON_HINGE_L: [f32; 3] = [-31., -5., -3.5];
 const AILERON_AXIS: [f32; 3] = [1., 0., 0.];
 /// Flap hinge: the line from the root (7, -4) to the seam (31, -5) at z -3.5,
 /// so it is a fraction of a degree off the aileron's. Each axis points
@@ -124,8 +125,6 @@ const AILERON_AXIS: [f32; 3] = [1., 0., 0.];
 /// angle lowers the trailing edge on both sides.
 const FLAP_HINGE_R: [f32; 3] = [7., -4., -3.5];
 const FLAP_AXIS_R: [f32; 3] = [24., -1., 0.];
-const FLAP_HINGE_L: [f32; 3] = [-7., -4., -3.5];
-const FLAP_AXIS_L: [f32; 3] = [24., 1., 0.];
 /// Rudder hinge edge, the fin's trailing edge: from (0,-31,4) up to (0,-29,22).
 /// A positive angle swings the trailing edge toward +X (right), as the fleet's
 /// rudders.
@@ -208,13 +207,14 @@ fn one(shape: &Shape, address: usize) -> AppResult<&Face> {
 
 /// A state word adds exactly `added` and removes exactly `removed`.
 fn branch(
+    rb: &Rebase,
     bytes: &[u8],
     neutral: &BTreeSet<usize>,
     word: usize,
     added: &[usize],
     removed: &[usize],
 ) -> AppResult<()> {
-    let pose = Shape::with_state(bytes, &[(word, 1)].into())?;
+    let pose = rb.pose(bytes, word, 1)?;
     let active: BTreeSet<_> = pose.faces.iter().map(|f| f.address).collect();
     if active.difference(neutral).copied().collect::<BTreeSet<_>>()
         != added.iter().copied().collect()
@@ -395,22 +395,141 @@ pub(crate) fn gear_positions(f: &mut Face, gear: f64, steering: f64) {
     }
 }
 
-pub struct Rig;
+/// The fitted geometry a shape's surfaces are turned about: the F-5E's own and
+/// the forest F-5E's, whose stabilator root, aileron and flap hinge edges and
+/// plume tips sit a unit off the F-5E's (VAR-3a). Shape units, right-hand
+/// values; the left side mirrors x.
+pub struct Fit {
+    plates: [(usize, usize, [[f32; 3]; 4]); 8],
+    stab_spindle: [f32; 3],
+    aileron_hinge: [f32; 3],
+    aileron_axis: [f32; 3],
+    flap_hinge: [f32; 3],
+    flap_axis: [f32; 3],
+    flame_tip: f32,
+}
+fn mirror(p: [f32; 3]) -> [f32; 3] {
+    [-p[0], p[1], p[2]]
+}
+pub const BASE_FIT: Fit = Fit {
+    plates: PLATES,
+    stab_spindle: STAB_SPINDLE_R,
+    aileron_hinge: AILERON_HINGE_R,
+    aileron_axis: AILERON_AXIS,
+    flap_hinge: FLAP_HINGE_R,
+    flap_axis: FLAP_AXIS_R,
+    flame_tip: FLAME_TIP,
+};
+
+/// The forest F-5E (`F5EV.SH`): the stabilator root runs y -22 to -37 (spindle
+/// at its midpoint, y -29.5), the aileron hinge edge from (31, -4) to (43, -5)
+/// and the flap hinge edge along y -4 (flap trailing root at y -10), and the
+/// plume tips at y -78. Every surface is still one whole plate; the hinge
+/// points and axes follow the plates' own hinge edges.
+pub const F5EV_FIT: Fit = Fit {
+    plates: [
+        (
+            0x3a9d,
+            0x3f2c,
+            [
+                [5., -22., -4.],
+                [20., -30., -4.],
+                [20., -35., -4.],
+                [5., -37., -4.],
+            ],
+        ),
+        (
+            0x3b8c,
+            0x40eb,
+            [
+                [5., -22., -4.],
+                [20., -30., -4.],
+                [20., -35., -4.],
+                [5., -37., -4.],
+            ],
+        ),
+        (
+            0x3b45,
+            0x4067,
+            [
+                [31., -4., -3.],
+                [43., -5., -3.],
+                [43., -7., -4.],
+                [31., -8., -4.],
+            ],
+        ),
+        (
+            0x3b9f,
+            0x41ce,
+            [
+                [31., -8., -4.],
+                [43., -7., -4.],
+                [43., -5., -4.],
+                [31., -4., -4.],
+            ],
+        ),
+        (
+            0x44d9,
+            0x45c0,
+            [
+                [7., -4., -3.],
+                [31., -4., -3.],
+                [31., -8., -4.],
+                [7., -10., -4.],
+            ],
+        ),
+        (
+            0x44f8,
+            0x45df,
+            [
+                [7., -4., -4.],
+                [7., -10., -4.],
+                [31., -8., -4.],
+                [31., -4., -4.],
+            ],
+        ),
+        PLATES[6],
+        PLATES[7],
+    ],
+    stab_spindle: [5., -29.5, -4.],
+    aileron_hinge: [31., -4., -3.5],
+    aileron_axis: [12., -1., 0.],
+    flap_hinge: [7., -4., -3.5],
+    flap_axis: [24., 0., 0.],
+    flame_tip: -78.,
+};
+
+pub struct Rig {
+    fit: &'static Fit,
+}
 impl Rig {
+    #[cfg(test)]
+    pub fn base() -> Self {
+        Self { fit: &BASE_FIT }
+    }
     /// Checks the parsed neutral shape and the state words against the reviewed
     /// source, then adds the gear, speed brake and plume plates (each a whole
     /// reviewed quad, both windings) to the shape. Every surface is a neutral
     /// face the rig turns; the flap words and the rudder word stay pinned and
     /// never set.
-    pub fn load(bytes: &[u8], mut shape: Shape) -> AppResult<(Self, Shape)> {
-        if tore_formats::module::code(bytes)?.0.len() != 21488
-            || shape.faces.len() != 253
-            || shape.state_words != WORDS.into_iter().collect()
-        {
+    pub fn load(bytes: &[u8], shape: Shape) -> AppResult<(Self, Shape)> {
+        Self::load_as(bytes, shape, &BASE, &BASE_FIT)
+    }
+    /// The same rig on a sibling's shape (VAR-3a): `rb` renames its faces to
+    /// this rig's addresses and `fit` carries the few geometry values that
+    /// differ from the F-5E's.
+    pub fn load_as(
+        bytes: &[u8],
+        shape: Shape,
+        rb: &Rebase,
+        fit: &'static Fit,
+    ) -> AppResult<(Self, Shape)> {
+        if !rb.layout_matches(bytes, &shape)? {
             return Err("unreviewed F5E.SH layout".into());
         }
+        let mut shape = rb.shape(shape);
         let axis = crate::variety_animation::axis_scale(ID);
-        for (right, left, corners) in &PLATES {
+        for (right, left, corners) in &fit.plates {
             plate(&shape, *right, corners, false)?;
             if left != right {
                 plate(&shape, *left, corners, true)?;
@@ -420,18 +539,16 @@ impl Rig {
         // The flap words remove exactly that wing's strip and add nothing.
         // They pin the strips as the surfaces the source treats as flaps; the
         // rig never sets them.
-        branch(bytes, &neutral, 0x63d8, &[], &FLAP_L)?;
-        branch(bytes, &neutral, 0x63de, &[], &FLAP_R)?;
+        branch(rb, bytes, &neutral, 0x63d8, &[], &FLAP_L)?;
+        branch(rb, bytes, &neutral, 0x63de, &[], &FLAP_R)?;
         // The rudder word swaps the quad for a copy offset toward +X.
-        branch(bytes, &neutral, 0x63e4, &RUDDER_WORD, &RUDDER)?;
+        branch(rb, bytes, &neutral, 0x63e4, &RUDDER_WORD, &RUDDER)?;
         // The gear, speed brake and plume words add exactly the reviewed
         // plates and remove nothing.
-        branch(bytes, &neutral, 0x63cc, &GEAR, &[])?;
-        branch(bytes, &neutral, 0x63c6, &BRAKE, &[])?;
-        branch(bytes, &neutral, 0x63c0, &FLAME, &[])?;
-        let pose = |word: usize| -> AppResult<Shape> {
-            Ok(Shape::with_state(bytes, &[(word, 1)].into())?.scaled(axis))
-        };
+        branch(rb, bytes, &neutral, 0x63cc, &GEAR, &[])?;
+        branch(rb, bytes, &neutral, 0x63c6, &BRAKE, &[])?;
+        branch(rb, bytes, &neutral, 0x63c0, &FLAME, &[])?;
+        let pose = |word: usize| -> AppResult<Shape> { Ok(rb.pose(bytes, word, 1)?.scaled(axis)) };
         let (gear, brake, flame) = (pose(0x63cc)?, pose(0x63c6)?, pose(0x63c0)?);
         let corners = |ids: &[usize], shape: &Shape, allowed: &[[f32; 3]]| -> AppResult<()> {
             for &address in ids {
@@ -496,7 +613,10 @@ impl Rig {
         for (ids, left) in [(&FLAME_L, true), (&FLAME_R, false)] {
             for &address in ids {
                 let face = one(&flame, address)?;
-                let (lo, hi) = (sp([0., FLAME_TIP, 0.])[1], sp([0., FLAME_ROOT - 1., 0.])[1]);
+                let (lo, hi) = (
+                    sp([0., fit.flame_tip, 0.])[1],
+                    sp([0., FLAME_ROOT - 1., 0.])[1],
+                );
                 if face.positions.len() != 4
                     || face.positions.iter().any(|p| {
                         p[1] < lo || p[1] > hi || (if left { p[0] > 0. } else { p[0] < 0. })
@@ -527,7 +647,7 @@ impl Rig {
         {
             shape.faces.push(source);
         }
-        Ok((Self, shape))
+        Ok((Self { fit }, shape))
     }
 
     /// The face for the pilot's commands, or `None` where it is not drawn:
@@ -570,18 +690,31 @@ impl Rig {
             }
             return Some(result);
         }
+        let fit = self.fit;
         let (pivot, axis, angle) = if stab_right(a) {
-            (STAB_SPINDLE_R, [1., 0., 0.], stab_angle(state))
+            (fit.stab_spindle, [1., 0., 0.], stab_angle(state))
         } else if stab_left(a) {
-            (STAB_SPINDLE_L, [1., 0., 0.], stab_angle(state))
+            (mirror(fit.stab_spindle), [1., 0., 0.], stab_angle(state))
         } else if aileron_right(a) {
-            (AILERON_HINGE_R, AILERON_AXIS, aileron_angle(true, state))
+            (
+                fit.aileron_hinge,
+                fit.aileron_axis,
+                aileron_angle(true, state),
+            )
         } else if aileron_left(a) {
-            (AILERON_HINGE_L, AILERON_AXIS, aileron_angle(false, state))
+            (
+                mirror(fit.aileron_hinge),
+                mirror(fit.aileron_axis).map(|v| -v),
+                aileron_angle(false, state),
+            )
         } else if flap_right(a) {
-            (FLAP_HINGE_R, FLAP_AXIS_R, flap_angle(state))
+            (fit.flap_hinge, fit.flap_axis, flap_angle(state))
         } else if flap_left(a) {
-            (FLAP_HINGE_L, FLAP_AXIS_L, flap_angle(state))
+            (
+                mirror(fit.flap_hinge),
+                mirror(fit.flap_axis).map(|v| -v),
+                flap_angle(state),
+            )
         } else if rudder(a) {
             (RUDDER_HINGE, RUDDER_AXIS, rudder_angle(state))
         } else {
@@ -645,7 +778,7 @@ mod tests {
     }
     #[test]
     fn neutral_commands_leave_every_surface_exactly_where_it_is() {
-        let rig = Rig;
+        let rig = Rig::base();
         let s = state();
         for (right, left, _) in &PLATES {
             for mirror in [false, true] {
@@ -656,7 +789,7 @@ mod tests {
     }
     #[test]
     fn stabilators_turn_whole_for_pitch_only_and_ignore_roll() {
-        let rig = Rig;
+        let rig = Rig::base();
         let mut s = state();
         s.aileron = 1.;
         s.rudder = 1.;
@@ -699,7 +832,7 @@ mod tests {
     }
     #[test]
     fn ailerons_roll_oppositely_and_ignore_pitch_and_flaps() {
-        let rig = Rig;
+        let rig = Rig::base();
         let mut s = state();
         s.elevator = 1.;
         s.flaps = 1.;
@@ -724,7 +857,7 @@ mod tests {
     }
     #[test]
     fn flaps_droop_both_sides_together_and_keep_their_hinge_line() {
-        let rig = Rig;
+        let rig = Rig::base();
         let mut s = state();
         s.flaps = 1.;
         let r = plate_face(0x44f8, 0x45df, false);
@@ -749,9 +882,60 @@ mod tests {
             assert!((got - want).abs() < 1e-4, "hinge midpoint moved");
         }
     }
+    /// The forest F-5E's own hinge edges (VAR-3a): each aileron and flap stays
+    /// whole and the mid point of each hinge-edge pair (top layer z -3, bottom
+    /// layer z -4) stays on its turning axis.
+    #[test]
+    fn the_forest_surfaces_turn_whole_about_their_own_hinge_edges() {
+        let rig = Rig { fit: &F5EV_FIT };
+        let mut s = state();
+        s.aileron = 1.;
+        s.flaps = 1.;
+        s.elevator = 1.;
+        for (top, bottom, hinge, mirror) in [
+            (0x3b45, 0x3b9f, [[31., -4.], [43., -5.]], false),
+            (0x44d9, 0x44f8, [[7., -4.], [31., -4.]], false),
+            (0x4067, 0x41ce, [[31., -4.], [43., -5.]], true),
+            (0x45c0, 0x45df, [[7., -4.], [31., -4.]], true),
+        ] {
+            let moved = |address: usize| {
+                let (_, _, corners) = F5EV_FIT
+                    .plates
+                    .iter()
+                    .find(|p| p.0 == address || p.1 == address)
+                    .expect("reviewed plate");
+                let pts: Vec<[f32; 3]> = corners
+                    .iter()
+                    .map(|&p| if mirror { [-p[0], p[1], p[2]] } else { p })
+                    .collect();
+                let source = face(address, &pts);
+                let out = rig.animate(&source, &s).unwrap();
+                assert!(spread(&source, &out) < 1e-3, "{address:x} bent");
+                (source, out)
+            };
+            let (a, a_out) = moved(top);
+            let (b, b_out) = moved(bottom);
+            for [x, y] in hinge {
+                let x = if mirror { -x } else { x };
+                let at = |f: &Face, z: f32| {
+                    let h = sp([x, y, z]);
+                    f.positions
+                        .iter()
+                        .position(|p| p.iter().zip(h).all(|(u, v)| (*u - v).abs() < 1e-4))
+                        .expect("hinge vertex in the plate")
+                };
+                let (ia, ib) = (at(&a, -3.), at(&b, -4.));
+                for k in 0..3 {
+                    let before = (a.positions[ia][k] + b.positions[ib][k]) / 2.;
+                    let after = (a_out.positions[ia][k] + b_out.positions[ib][k]) / 2.;
+                    assert!((after - before).abs() < 1e-3, "{top:x} hinge pair moved");
+                }
+            }
+        }
+    }
     #[test]
     fn the_rudder_turns_whole_about_its_hinge_edge() {
-        let rig = Rig;
+        let rig = Rig::base();
         let mut s = state();
         for rudder in [-1., -0.5, 0.5, 1.] {
             s.rudder = rudder;
@@ -822,7 +1006,7 @@ mod tests {
     }
     #[test]
     fn the_gear_plates_hide_at_zero_and_show_the_source_pose_at_one() {
-        let rig = Rig;
+        let rig = Rig::base();
         let mut s = state();
         for plate in [
             main_plate(0x49cc, 14.),
@@ -837,7 +1021,7 @@ mod tests {
     }
     #[test]
     fn each_main_plate_swings_inward_about_its_top_edge_and_stows_flat_under_the_wing_root() {
-        let rig = Rig;
+        let rig = Rig::base();
         let mut s = state();
         for (address, x, inward) in [
             (0x49cc, 14., -1f32),
@@ -880,7 +1064,7 @@ mod tests {
     }
     #[test]
     fn the_nose_plate_swings_forward_and_up_about_its_aft_top_corner_and_steers() {
-        let rig = Rig;
+        let rig = Rig::base();
         let mut s = state();
         let plate = nose_plate(0x4aa2);
         for gear in [0.75, 0.5, 0.25, 1e-6] {
@@ -915,7 +1099,7 @@ mod tests {
     }
     #[test]
     fn the_speed_brake_hides_at_zero_and_closes_onto_the_dorsal_ridge() {
-        let rig = Rig;
+        let rig = Rig::base();
         let mut s = state();
         let plate = brake_plate(0x4802);
         s.brake = 0.;
@@ -945,7 +1129,7 @@ mod tests {
     }
     #[test]
     fn the_plume_hides_with_no_exhaust_and_stretches_from_the_exit_plane() {
-        let rig = Rig;
+        let rig = Rig::base();
         let mut s = state();
         let plate = flame_plate(0x48a7);
         s.exhaust = 0.;

@@ -13,7 +13,15 @@ from battery import Scenario
 REVIEWED_AIRCRAFT = ("a7", "f4b", "f4j", "f4e", "f4g", "f15", "mig17", "f16c", "f104", "a310", "c130", "ac130", "e3", "a10", "av8", "ah64", "mi24", "ch47",
                      "yak141", "v22", "il76", "e2", "b747",
                      "f18", "rafale", "mig29", "su27", "su35", "mig21", "su25", "f22", "f22n", "faxx", "x31", "mig23", "f14", "a4e", "mig25",
-                     "f16a", "mig31", "m2000", "f15e", "gripen", "f5e", "mf1", "tornado", "tornadoc", "b52", "b2", "f117", "b1b", "tu160", "f111", "tu26", "tu95", "su34")
+                     "f16a", "mig31", "m2000", "f15e", "gripen", "f5e", "mf1", "tornado", "tornadoc", "b52", "b2", "f117", "b1b", "tu160", "f111", "tu26", "tu95", "su34",
+                     # VAR-2 (2026-12-18): the true variants run their base's reviewed probe under their own id.
+                     "f15j", "a7v", "f18c",
+                     # VAR-3a (2026-12-18): the desert and forest siblings that own their shapes.
+                     "f16e", "f16f", "m2000e", "f5ee", "f5ev",
+                     # VAR-3b (2026-12-18): the X-31 and Rafale skins, each with its own rig.
+                     "f31e", "f31f", "f31v", "rafalee", "rafalef",
+                     # VAR-3c (2026-12-18): the Su-35, Su-27 and MiG-29 siblings with their own shapes.
+                     "su35b", "su27v", "mig29v")
 
 
 def check_report(work: Path, _output: str) -> list[str]:
@@ -55,12 +63,21 @@ def check_report(work: Path, _output: str) -> list[str]:
         "MIG29.PT": {"flap-roll-combinations.csv": 26},
         "SU27.PT": {"flaperon-combinations.csv": 26},
         "SU35.PT": {"flap-roll-combinations.csv": 26},
+        "SU35B.PT": {"flap-roll-combinations.csv": 26},
+        "SU27V.PT": {"flaperon-combinations.csv": 26},
         "MIG21.PT": {"flap-roll-combinations.csv": 26},
         "A4E.PT": {"dense-gear.csv": 203, "dense-hook.csv": 203, "dense-brake.csv": 203,
                    "flap-roll-combinations.csv": 26, "pitch-roll-combinations.csv": 26},
         "F14.PT": {"sweep-flap-roll-combinations.csv": 126, "pitch-roll-combinations.csv": 26},
         "MIG23.PT": {"sweep-flap-roll-combinations.csv": 126, "rudder-material-correspondence.csv": 7},
         "F31.PT": {"prototype-vector-combinations.csv": 26},
+        # VAR-3b (2026-12-18): the three X-31 skins run the base's prototype vector grid.
+        "F31E.PT": {"prototype-vector-combinations.csv": 26},
+        "F31F.PT": {"prototype-vector-combinations.csv": 26},
+        "F31V.PT": {"prototype-vector-combinations.csv": 26},
+        # VAR-3b (2026-12-18): the Rafale C (Desert) and Rafale M run the base's flap/pitch/roll grid.
+        "RAFALEE.PT": {"flap-pitch-roll-combinations.csv": 126},
+        "RAFALEF.PT": {"flap-pitch-roll-combinations.csv": 126},
         "F22.PT": {"pitch-roll-combinations.csv": 26},
         "F22N.PT": {"pitch-roll-combinations.csv": 26},
         "faxx": {"pitch-roll-combinations.csv": 26, "flap-yaw-combinations.csv": 26},
@@ -72,6 +89,12 @@ def check_report(work: Path, _output: str) -> list[str]:
                     "dense-elevator.csv": 22, "dense-aileron.csv": 22, "dense-flaps.csv": 22},
         "GRIPEN.PT": {"dense-gear.csv": 203, "pitch-roll-combinations.csv": 26},
         "F5E.PT": {"dense-gear.csv": 203, "pitch-roll-combinations.csv": 26},
+        # VAR-3a (2026-12-18): the siblings run their bases' rigs on their own shapes, so the same sweeps.
+        "F16E.PT": {"flap-roll-combinations.csv": 26},
+        "F16F.PT": {"flap-roll-combinations.csv": 26},
+        "M2000E.PT": {"dense-gear.csv": 203, "pitch-roll-combinations.csv": 26},
+        "F5EE.PT": {"dense-gear.csv": 203, "pitch-roll-combinations.csv": 26},
+        "F5EV.PT": {"dense-gear.csv": 203, "pitch-roll-combinations.csv": 26},
         "MF1.PT": {"dense-gear.csv": 203, "pitch-roll-combinations.csv": 26},
         # B-2 (B2-3, B2-4): the elevons, the drag rudders against the speed brake, the gear.
         # B2-5 adds the bay sweep (8 values) for the fitted bay doors.

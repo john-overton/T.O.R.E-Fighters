@@ -1,5 +1,6 @@
 //! F16C source-owned surfaces with explicitly fitted flaperon and gear travel.
 //! Source identities/endpoints are bounded at load. Imported instructions never run.
+use crate::variant_rebase::Rebase;
 use crate::{AppResult, additional_animation::turn, flight::State};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -8,10 +9,15 @@ use std::{
 use tore_formats::shape::{Face, Shape};
 
 const WORDS: [usize; 6] = [0x8ad0, 0x8ad6, 0x8adc, 0x8ae8, 0x8aee, 0x8af4];
+/// The F-16C itself (and the F-16A, which shares its shape): no renaming.
+pub const BASE: Rebase = Rebase::identity(31488, 356, WORDS);
+/// The F16E's plume: the long plate and the cross plate, both windings (four of
+/// the base's six plates; the F16F has all six).
+pub(crate) const FLAME_F16E: [usize; 4] = [0x65a6, 0x65d9, 0x660c, 0x6633];
 const RUDDER: [usize; 2] = [0x6323, 0x634a];
 const TAIL_LEFT: [usize; 2] = [0x5606, 0x564b];
 const TAIL_RIGHT: [usize; 2] = [0x52cd, 0x52e6];
-const FLAME: [usize; 6] = [0x65a6, 0x65d9, 0x660c, 0x6633, 0x665a, 0x6681];
+pub(crate) const FLAME: [usize; 6] = [0x65a6, 0x65d9, 0x660c, 0x6633, 0x665a, 0x6681];
 const BRAKE_CLOSED: [usize; 8] = [
     0x64af, 0x64c4, 0x64d9, 0x64ee, 0x6503, 0x6518, 0x652d, 0x6542,
 ];
@@ -36,9 +42,27 @@ pub fn flame(address: usize) -> bool {
     FLAME.contains(&address)
 }
 
+/// Which of the plume and closed-airbrake faces a shape has: the F16E has four
+/// plume plates of the six and one winding of each closed airbrake facet (the
+/// other windings are permanent skin).
+pub struct Parts {
+    pub flame: &'static [usize],
+    pub brake_closed: &'static [usize],
+}
+pub const BASE_PARTS: Parts = Parts {
+    flame: &FLAME,
+    brake_closed: &BRAKE_CLOSED,
+};
+pub const F16E_PARTS: Parts = Parts {
+    flame: &FLAME_F16E,
+    brake_closed: &[0x64c4, 0x64d9, 0x6503, 0x652d],
+};
 pub struct Rig {
     flaps: BTreeMap<usize, Morph>,
     brakes: BTreeMap<usize, Morph>,
+    /// The plume plates this shape has (the F16E's has four of the six).
+    flame: &'static [usize],
+    brake_closed: &'static [usize],
 }
 fn one(shape: &Shape, address: usize) -> AppResult<&Face> {
     let mut matches = shape.faces.iter().filter(|f| f.address == address);
@@ -62,6 +86,7 @@ fn roots(shape: &Shape, addresses: &[usize], points: &[[f32; 3]]) -> AppResult<(
     Ok(())
 }
 fn branch(
+    rb: &Rebase,
     bytes: &[u8],
     neutral: &BTreeSet<usize>,
     word: usize,
@@ -69,7 +94,7 @@ fn branch(
     added: &[usize],
     removed: &[usize],
 ) -> AppResult<Shape> {
-    let pose = Shape::with_state(bytes, &[(word, value)].into())?;
+    let pose = rb.pose(bytes, word, value)?;
     let active: BTreeSet<_> = pose.faces.iter().map(|f| f.address).collect();
     if active.difference(neutral).copied().collect::<BTreeSet<_>>()
         != added.iter().copied().collect()
@@ -84,19 +109,29 @@ fn branch(
     Ok(pose)
 }
 impl Rig {
-    pub fn load(bytes: &[u8], mut shape: Shape) -> AppResult<(Self, Shape)> {
-        if tore_formats::module::code(bytes)?.0.len() != 31488
-            || shape.faces.len() != 356
-            || shape.state_words != WORDS.into_iter().collect()
-        {
+    pub fn load(bytes: &[u8], shape: Shape) -> AppResult<(Self, Shape)> {
+        Self::load_as(bytes, shape, &BASE, &BASE_PARTS)
+    }
+    /// The same rig on a sibling's shape (VAR-3a): `rb` renames the sibling's
+    /// faces to this rig's addresses and `flame` names the plume plates the
+    /// shape has.
+    pub fn load_as(
+        bytes: &[u8],
+        shape: Shape,
+        rb: &Rebase,
+        parts: &Parts,
+    ) -> AppResult<(Self, Shape)> {
+        let (flame, brake_closed) = (parts.flame, parts.brake_closed);
+        if !rb.layout_matches(bytes, &shape)? {
             return Err("unreviewed F16.SH animation layout".into());
         }
+        let mut shape = rb.shape(shape);
         roots(&shape, &RUDDER, &[[0., -40., 11.], [0., -54., 37.]])?;
         roots(&shape, &TAIL_LEFT, &[[-10., -32., 1.], [-10., -59., 1.]])?;
         roots(&shape, &TAIL_RIGHT, &[[10., -32., 1.], [10., -59., 1.]])?;
         let neutral: BTreeSet<_> = shape.faces.iter().map(|f| f.address).collect();
         for (value, ids) in [(1, [0x6249, 0x6270]), (-1, [0x62b6, 0x62dd])] {
-            let pose = branch(bytes, &neutral, 0x8af4, value, &ids, &RUDDER)?;
+            let pose = branch(rb, bytes, &neutral, 0x8af4, value, &ids, &RUDDER)?;
             roots(&pose, &ids, &[[0., -40., 11.], [0., -54., 37.]])?;
         }
         let mut flaps = BTreeMap::new();
@@ -122,8 +157,8 @@ impl Rig {
         ] {
             let added: Vec<_> = bindings.iter().map(|b| b.1).collect();
             let removed: Vec<_> = bindings.iter().map(|b| b.0).collect();
-            let down = branch(bytes, &neutral, word, -1, &added, &removed)?;
-            branch(bytes, &neutral, word, 1, &[], &removed)?;
+            let down = branch(rb, bytes, &neutral, word, -1, &added, &removed)?;
+            branch(rb, bytes, &neutral, word, 1, &[], &removed)?;
             for (address, target, order) in bindings {
                 roots(&shape, &[address], flap_roots(address))?;
                 let base = one(&shape, address)?;
@@ -155,7 +190,7 @@ impl Rig {
                 );
             }
         }
-        let gear = branch(bytes, &neutral, 0x8adc, 1, &GEAR, &[])?;
+        let gear = branch(rb, bytes, &neutral, 0x8adc, 1, &GEAR, &[])?;
         roots(&gear, &[0x5a30, 0x5a5d], &[[-9., -6., -5.]])?;
         roots(&gear, &[0x5c30, 0x5c5d], &[[9., -6., -5.]])?;
         roots(&gear, &[0x5a8a, 0x5ab1], &[[-6., -9., -8.], [-6., 0., -8.]])?;
@@ -169,10 +204,10 @@ impl Rig {
             &[[-8., -10., -4.], [-8., 7., -4.]],
         )?;
         roots(&gear, &[0x5b89, 0x5ba0], &[[9., -11., -4.], [9., 6., -4.]])?;
-        let brake = branch(bytes, &neutral, 0x8ad6, 1, &BRAKE_OPEN, &BRAKE_CLOSED)?;
+        let brake = branch(rb, bytes, &neutral, 0x8ad6, 1, &BRAKE_OPEN, brake_closed)?;
         let mut brakes = BTreeMap::new();
         let mut closed_vertices = BTreeSet::new();
-        for address in BRAKE_CLOSED {
+        for &address in brake_closed {
             closed_vertices.extend(
                 one(&shape, address)?
                     .positions
@@ -213,8 +248,8 @@ impl Rig {
                 },
             );
         }
-        let flame = branch(bytes, &neutral, 0x8ad0, 1, &FLAME, &[])?;
-        for source in flame.faces.iter().filter(|f| FLAME.contains(&f.address)) {
+        let plume = branch(rb, bytes, &neutral, 0x8ad0, 1, flame, &[])?;
+        for source in plume.faces.iter().filter(|f| flame.contains(&f.address)) {
             if source
                 .positions
                 .iter()
@@ -232,10 +267,10 @@ impl Rig {
                 .filter(|f| BRAKE_OPEN.contains(&f.address)),
         );
         shape.faces.extend(
-            flame
+            plume
                 .faces
                 .into_iter()
-                .filter(|f| FLAME.contains(&f.address)),
+                .filter(|f| flame.contains(&f.address)),
         );
         for source in gear.faces.into_iter().filter(|f| GEAR.contains(&f.address)) {
             if MAIN_LEFT.contains(&source.address)
@@ -253,7 +288,12 @@ impl Rig {
                 shape.faces.push(source);
             }
         }
-        let rig = Self { flaps, brakes };
+        let rig = Self {
+            flaps,
+            brakes,
+            flame,
+            brake_closed,
+        };
         validate_gear(&shape)?;
         Ok((rig, shape))
     }
@@ -326,7 +366,7 @@ impl Rig {
                 angle,
             );
             update_normal(source, &mut result);
-        } else if BRAKE_CLOSED.contains(&address) {
+        } else if self.brake_closed.contains(&address) {
             if state.brake > 0. {
                 return None;
             }
@@ -342,7 +382,7 @@ impl Rig {
             }
             gear_positions(&mut result, state.gear);
             update_normal(source, &mut result);
-        } else if FLAME.contains(&address) {
+        } else if self.flame.contains(&address) {
             if state.exhaust <= 0. {
                 return None;
             }
@@ -604,6 +644,8 @@ mod tests {
         Rig {
             flaps: BTreeMap::new(),
             brakes: BTreeMap::new(),
+            flame: &FLAME,
+            brake_closed: &BRAKE_CLOSED,
         }
     }
     #[test]

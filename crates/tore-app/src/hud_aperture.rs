@@ -26,7 +26,11 @@ pub fn mask(source: &Sprite, id: AircraftId) -> Vec<u8> {
         // 2026-11-10, F15E-7), no longer interim.
         // Mirage F1: rafale.HUD is the decided binding (opinionated, John,
         // 2026-11-10, MF1-7), no longer interim; "RAF" above is its glass.
-        _ => id,
+        // The variants batch (VAR-1, 2026-12-18): every variant flies its
+        // base's cockpit art, so its glass is the base's (the F/A-18C, the
+        // A-7A, the F-16A, X-31, F-5E and Su-35 skins; the others resolve
+        // through the aliases above).
+        _ => id.base(),
     };
     let (expected, polygon): ((usize, usize), &[Point]) = match id {
         AircraftId::F18 => (
@@ -419,6 +423,23 @@ pub fn mask(source: &Sprite, id: AircraftId) -> Vec<u8> {
         | AircraftId::M2000
         | AircraftId::F15E
         | AircraftId::Mf1 => unreachable!("resolved cockpit alias"),
+        // The variants batch resolved to their bases above.
+        AircraftId::F15j
+        | AircraftId::A7v
+        | AircraftId::F18c
+        | AircraftId::F16e
+        | AircraftId::F16f
+        | AircraftId::F31e
+        | AircraftId::F31f
+        | AircraftId::F31v
+        | AircraftId::F5ee
+        | AircraftId::F5ev
+        | AircraftId::M2000e
+        | AircraftId::RafaleE
+        | AircraftId::RafaleF
+        | AircraftId::Su35b
+        | AircraftId::Su27v
+        | AircraftId::Mig29v => unreachable!("resolved to the base"),
     };
     if (source.width, source.height) != expected {
         return out;

@@ -12,7 +12,7 @@ bombs:
 * each laser designator pod loads on every station that takes it, one to an aircraft,
   and survives the saved mission;
 * the normal catalog offers exactly what some station of the aircraft accepts,
-  for every one of the 54 aircraft, and never Boulder or Moose;
+  for every one of the 70 aircraft, and never Boulder or Moose;
 * Cheat loading lists every supported record and both novelty bombs, and no
   station gives the novelty bombs capacity or accepts them without Cheat
   loading, nor keeps them when Cheat loading goes off.
@@ -54,13 +54,16 @@ AIRCRAFT = re.compile(
 # empty row: 22 recovered stations (from 23); weapon, tank and Cheat-only placements are unchanged.
 # Batch B and C integration (round 7, 2026-11-16, measured): 5,228 weapon placements, 22 recovered stations,
 # 81 designator pod placements and 284 Cheat-only placements on the merged tree; dated in ordnance_audit.rs.
-AUDIT = re.compile(r"^ordnance audit: 54 aircraft, 22 recovered weapon stations, \d+ weapon placements, "
-                   r"257 tank placements, (\d+) weapon and 9 tank records; passed$", re.M)
+# VAR-1 (2026-12-18, measured): 70 aircraft after the sixteen variants joined, 29 recovered stations,
+# 351 tank, 121 designator pod and 396 Cheat-only placements (7,540 weapon placements, matched by any
+# number here); dated in ordnance_audit.rs.
+AUDIT = re.compile(r"^ordnance audit: 70 aircraft, 29 recovered weapon stations, \d+ weapon placements, "
+                   r"351 tank placements, (\d+) weapon and 9 tank records; passed$", re.M)
 # Aircraft with a bomb or rocket station the A2G records fit; the cargo and
 # radar aircraft carry nothing.
 LOADED = ("F18.PT", "A4E.PT", "F4B.PT", "SU25.PT", "A10.PT", "F16C.PT", "F15.PT", "F16.PT")
 EMPTY = ("C130.PT", "E3.PT", "IL76.PT", "E2.PT", "CH47.PT", "B747.PT", "A310.PT")
-A2G_RECORDS = 14  # the records X1 added to the 40 before it (the roster is 54 now)
+A2G_RECORDS = 14  # the records X1 added to the 40 before it (the roster is 70 now)
 
 
 def catalog_problems(output: str) -> list[str]:
@@ -69,8 +72,8 @@ def catalog_problems(output: str) -> list[str]:
     audit = AUDIT.search(output)
     if audit is None or int(audit.group(1)) < 40 + A2G_RECORDS:
         problems.append(f"the audit read {audit and audit.group(1)} supported records, want at least {40 + A2G_RECORDS}")
-    if len(rows) != 54:
-        problems.append(f"{len(rows)} aircraft listed a catalog, want 54")
+    if len(rows) != 70:
+        problems.append(f"{len(rows)} aircraft listed a catalog, want 70")
     # Cheat loading lists every supported record and both novelty bombs (and
     # the SUU-16 gun pod only where the aircraft has one: the F-4J), so every
     # aircraft lists the same number but for one.
@@ -94,9 +97,9 @@ def scenarios() -> list[Scenario]:
             args=["--validate-ordnance", "--no-audio"],
             timeout=600,
             expect=[
-                r"ordnance audit: 54 aircraft, 22 recovered weapon stations, \d+ weapon placements, 257 tank placements, \d+ weapon and 9 tank records; passed",
+                r"ordnance audit: 70 aircraft, 29 recovered weapon stations, \d+ weapon placements, 351 tank placements, \d+ weapon and 9 tank records; passed",
                 r"ordnance audit: 1 designator pods, \d+ pod placements, one to an aircraft, loaded and restored through the saved mission; passed",
-                r"ordnance audit: 2 novelty records, 284 Cheat-only placements, refused without Cheat loading, listed only in the Cheat catalog; passed",
+                r"ordnance audit: 2 novelty records, 396 Cheat-only placements, refused without Cheat loading, listed only in the Cheat catalog; passed",
             ],
             forbid=[r"PROBLEM"],
             check=catalog_problems,

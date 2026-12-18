@@ -120,6 +120,84 @@ const PANELS: [Panel; 7] = [
     },
 ];
 
+/// The forest F-5E (`F5EV.SH`): the stabilator root runs y -22 to -37, the
+/// aileron hinge edge from (31, -4) to (43, -5), the flap hinge edge along y -4
+/// with its root trailing corner at y -10 (VAR-3a).
+const FOREST_PANELS: [Panel; 7] = [
+    Panel {
+        name: "right stabilator",
+        ids: &STAB_R,
+        right: true,
+        pairs: &[([5., -22., -4.], [5., -37., -4.])],
+        trailing: &[[5., -37., -4.], [20., -35., -4.]],
+        control: Control::Elevator,
+    },
+    Panel {
+        name: "left stabilator",
+        ids: &STAB_L,
+        right: false,
+        pairs: &[([5., -22., -4.], [5., -37., -4.])],
+        trailing: &[[5., -37., -4.], [20., -35., -4.]],
+        control: Control::Elevator,
+    },
+    Panel {
+        name: "right aileron",
+        ids: &AILERON_R,
+        right: true,
+        pairs: &[
+            ([31., -4., -3.], [31., -4., -4.]),
+            ([43., -5., -3.], [43., -5., -4.]),
+        ],
+        trailing: &[[31., -8., -4.], [43., -7., -4.]],
+        control: Control::Aileron,
+    },
+    Panel {
+        name: "left aileron",
+        ids: &AILERON_L,
+        right: false,
+        pairs: &[
+            ([31., -4., -3.], [31., -4., -4.]),
+            ([43., -5., -3.], [43., -5., -4.]),
+        ],
+        trailing: &[[31., -8., -4.], [43., -7., -4.]],
+        control: Control::Aileron,
+    },
+    Panel {
+        name: "right flap",
+        ids: &FLAP_R,
+        right: true,
+        pairs: &[
+            ([7., -4., -3.], [7., -4., -4.]),
+            ([31., -4., -3.], [31., -4., -4.]),
+        ],
+        trailing: &[[7., -10., -4.], [31., -8., -4.]],
+        control: Control::Flaps,
+    },
+    Panel {
+        name: "left flap",
+        ids: &FLAP_L,
+        right: false,
+        pairs: &[
+            ([7., -4., -3.], [7., -4., -4.]),
+            ([31., -4., -3.], [31., -4., -4.]),
+        ],
+        trailing: &[[7., -10., -4.], [31., -8., -4.]],
+        control: Control::Flaps,
+    },
+    Panel {
+        name: "rudder",
+        ids: &RUDDER,
+        right: true,
+        // The quad's hinge edge (both vertices on the axis) as two degenerate pairs.
+        pairs: &[
+            ([0., -31., 4.], [0., -31., 4.]),
+            ([0., -29., 22.], [0., -29., 22.]),
+        ],
+        trailing: &[[0., -37., 4.], [0., -32., 22.]],
+        control: Control::Rudder,
+    },
+];
+
 impl Panel {
     fn fix(&self, p: [f32; 3]) -> [f32; 3] {
         sp(if self.right { p } else { [-p[0], p[1], p[2]] })
@@ -418,7 +496,14 @@ fn brake(value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Metr
 /// Each plume grows from its nozzle exit plane (y -48): the roots (y -49)
 /// never pass the exit plane, the tips pull forward as the demand falls, and
 /// the shared edges stay together.
-fn exhaust(value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Metrics) {
+fn exhaust(
+    id: AircraftId,
+    value: f64,
+    reference: &[Face],
+    pose: &[Face],
+    scale: f32,
+    m: &mut Metrics,
+) {
     if value == 0. {
         m.reviewed_direction_failures +=
             usize::from(pose.iter().any(|f| FLAME.contains(&f.address)));
@@ -448,13 +533,15 @@ fn exhaust(value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Me
                 .max(((q[0] - witness[0]).abs() + (q[2] - witness[2]).abs()) * scale);
         }
     }
+    // The plume tips: y -79, or y -78 on the forest F-5E.
+    let tip = if id == AircraftId::F5ev { -78. } else { -79. };
     for witness in [
-        sp([-3., -79., 3.]),
-        sp([-3., -79., -3.]),
-        sp([3., -79., 3.]),
-        sp([3., -79., -3.]),
-        sp([-6., -79., 0.]),
-        sp([5., -79., 0.]),
+        sp([-3., tip, 3.]),
+        sp([-3., tip, -3.]),
+        sp([3., tip, 3.]),
+        sp([3., tip, -3.]),
+        sp([-6., tip, 0.]),
+        sp([5., tip, 0.]),
     ] {
         let qs = f4::witness_positions(&old, &new, witness);
         m.reviewed_direction_failures += usize::from(qs.is_empty());
@@ -466,7 +553,16 @@ fn exhaust(value: f64, reference: &[Face], pose: &[Face], scale: f32, m: &mut Me
     }
 }
 
+fn panels(id: AircraftId) -> &'static [Panel; 7] {
+    if id == AircraftId::F5ev {
+        &FOREST_PANELS
+    } else {
+        &PANELS
+    }
+}
+
 pub(super) fn check(
+    id: AircraftId,
     c: Control,
     value: f64,
     geometry: (&[Face], &[Face], &[Face]),
@@ -477,7 +573,7 @@ pub(super) fn check(
     match c {
         Control::Gear => return gear(value, reference, pose, scale, m),
         Control::Brake => return brake(value, reference, pose, scale, m),
-        Control::Exhaust => return exhaust(value, reference, pose, scale, m),
+        Control::Exhaust => return exhaust(id, value, reference, pose, scale, m),
         _ => {}
     }
     if !matches!(
@@ -486,7 +582,7 @@ pub(super) fn check(
     ) {
         return;
     }
-    for panel in &PANELS {
+    for panel in panels(id) {
         let old = group(reference, panel.ids);
         let new = group(pose, panel.ids);
         whole(panel, reference, pose, scale, m);
@@ -527,7 +623,7 @@ pub(super) fn combinations(
             let pose = airframe.animation_faces(&state);
             let mut m = measure(&original, &pose, scale);
             let mut opening = 0f32;
-            for panel in &PANELS {
+            for panel in panels(airframe.profile.id) {
                 whole(panel, &original, &pose, scale, &mut m);
                 opening = opening.max(seam_opening(&original, &pose, panel.ids, scale));
                 let command = match panel.control {
@@ -601,7 +697,7 @@ pub(super) fn combinations(
             }
         }
         let pose = airframe.animation_faces(&state);
-        for panel in PANELS.iter().filter(|p| {
+        for panel in panels(airframe.profile.id).iter().filter(|p| {
             matches!(
                 (edit, p.control),
                 (0 | 1, Control::Elevator)
@@ -651,6 +747,7 @@ fn dense_gear(
         let pose = airframe.animation_faces(&state);
         let mut m = measure(&reference, &pose, scale);
         check(
+            airframe.profile.id,
             Control::Gear,
             value,
             (original, &reference, &pose),

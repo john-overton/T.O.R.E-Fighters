@@ -50,7 +50,7 @@ first ones to confirm.
 
 ## What remains, by object type
 
-- **Aircraft.** 45 of 145 are flyable by players and AI (13 original roster, 23
+- **Aircraft.** 70 of 145 are flyable by players and AI (VAR-4, 2026-12-18: the 54 retail PT records of the earlier batches plus the 16 of the [variants batch](../baselines/aircraft-variants.md); the list that follows is the 2026-11-10 text, when it was 45: 13 original roster, 23
   variety, and the MiG-25, F-16A, MiG-31, Mirage 2000, F-15E, Gripen, F-5E,
   Mirage F1 and Tornado IDS M3 additions; 2026-11-10, X-10 of batch 5; Update
   (MF1-10, 2026-11-11): the Mirage F1 is counted now, its acceptance is

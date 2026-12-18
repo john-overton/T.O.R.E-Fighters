@@ -19,7 +19,7 @@
 //! The shape arrives already scaled per axis (M2K-2). Every hinge point named
 //! here is in shape units and is scaled with `scale_point`, so a panel turned
 //! about it stays rigid.
-use crate::{AppResult, additional_animation::turn, flight::State};
+use crate::{AppResult, additional_animation::turn, flight::State, variant_rebase::Rebase};
 use std::collections::BTreeSet;
 use std::f64::consts::FRAC_PI_2;
 use tore_formats::{
@@ -29,6 +29,8 @@ use tore_formats::{
 
 const WORDS: [usize; 6] = [0x5890, 0x5896, 0x589c, 0x58a8, 0x58ae, 0x58b4];
 const ID: AircraftId = AircraftId::M2000;
+/// The Mirage 2000 itself: no renaming.
+pub const BASE: Rebase = Rebase::identity(18624, 206, WORDS);
 
 /// Right elevon: inboard strip (x 3 to 17, two quads) and outboard strip (x 17
 /// to 33, four triangles), the two layers of one thin trailing wedge.
@@ -54,7 +56,6 @@ const GEAR: [usize; 6] = [0x380b, 0x382a, 0x3876, 0x3895, 0x38e1, 0x3900];
 /// Main hinge: each plate's own top edge, a line along Y at z = -3 on the
 /// plate's x (shape units), inside the wing root. Fitted (see the spec).
 const MAIN_HINGE_R: [f32; 3] = [7., -15., -3.];
-const MAIN_HINGE_L: [f32; 3] = [-7., -15., -3.];
 /// Nose hinge: a lateral axis through the plate's forward top corner (0, 37, -5).
 const NOSE_HINGE: [f32; 3] = [0., 37., -5.];
 /// Vertical steering axis through the nose plate's centre.
@@ -123,13 +124,14 @@ fn one(shape: &Shape, address: usize) -> AppResult<&Face> {
 }
 
 fn branch(
+    rb: &Rebase,
     bytes: &[u8],
     neutral: &BTreeSet<usize>,
     word: usize,
     added: &[usize],
     removed: &[usize],
 ) -> AppResult<Shape> {
-    let pose = Shape::with_state(bytes, &[(word, 1)].into())?;
+    let pose = rb.pose(bytes, word, 1)?;
     let active: BTreeSet<_> = pose.faces.iter().map(|f| f.address).collect();
     if active.difference(neutral).copied().collect::<BTreeSet<_>>()
         != added.iter().copied().collect()
@@ -153,26 +155,30 @@ fn is(p: [f32; 3], shape_units: [f32; 3]) -> bool {
 /// Every vertex of an elevon face lies on the trailing wedge: the hinge edge
 /// (y -29 at z -2, -3 or -4) or the trailing edge (y -32, z -3). This is what
 /// makes the mid axis y -29, z -3 a line the whole wedge can turn about.
-fn wedge_vertex(p: [f32; 3], x_limits: (f32, f32)) -> bool {
+fn wedge_vertex(fit: &Fit, p: [f32; 3], x_limits: (f32, f32)) -> bool {
     let lo = scale_point(ID, [x_limits.0, 0., 0.])[0] - 1e-3;
     let hi = scale_point(ID, [x_limits.1, 0., 0.])[0] + 1e-3;
     let at = |y: f32, z: f32| {
         p[1] == scale_point(ID, [0., y, 0.])[1] && p[2] == scale_point(ID, [0., 0., z])[2]
     };
-    (lo..=hi).contains(&p[0]) && (at(-29., -2.) || at(-29., -3.) || at(-29., -4.) || at(-32., -3.))
+    (lo..=hi).contains(&p[0])
+        && (at(fit.hinge_y, -2.)
+            || at(fit.hinge_y, -3.)
+            || at(fit.hinge_y, -4.)
+            || at(fit.trail_y, -3.))
 }
 
 /// Closed airbrake angle, radians: the turn about the forward hinge that lays the
 /// raised plate along the dorsal spine line (shape units (0,25,5) to (0,-1,4),
 /// the ridge the plate stands on), worked out on the scaled shape so the plate
 /// lies along the scaled spine. Fitted.
-pub(crate) fn brake_closed() -> f64 {
+fn brake_closed_with(fit: &Fit) -> f64 {
     let direction = |a: [f32; 3], b: [f32; 3]| {
         let (a, b) = (scale_point(ID, a), scale_point(ID, b));
         f64::atan2(f64::from(b[2] - a[2]), f64::from(b[1] - a[1]))
     };
-    let open = direction(BRAKE_HINGE, [0., 17., 10.]);
-    let spine = direction([0., 25., 5.], [0., -1., 4.]);
+    let open = direction(fit.brake_hinge, fit.brake_open);
+    let spine = direction(fit.spine[0], fit.spine[1]);
     (spine - open).rem_euclid(std::f64::consts::TAU)
 }
 
@@ -181,50 +187,150 @@ pub(crate) fn brake_closed() -> f64 {
 /// nose plate turns about a lateral axis at its forward top corner and swings
 /// rearward. The nose plate also steers about its vertical axis. Hidden
 /// (not drawn) at gear 0 by [`Rig::animate`].
+#[cfg(test)]
 pub(crate) fn gear_positions(f: &mut Face, gear: f64, steering: f64) {
+    gear_positions_with(&BASE_FIT, f, gear, steering);
+}
+fn gear_positions_with(fit: &Fit, f: &mut Face, gear: f64, steering: f64) {
     let angle = FRAC_PI_2 * (1. - gear.clamp(0., 1.));
     let a = f.address;
     if GEAR_NOSE.contains(&a) {
         if steering != 0. {
             turn(
                 f,
-                scale_point(ID, NOSE_STEER),
+                scale_point(ID, fit.nose_steer),
                 scale_point(ID, [0., 0., 1.]),
                 -steering,
             );
         }
         turn(
             f,
-            scale_point(ID, NOSE_HINGE),
+            scale_point(ID, fit.nose_hinge),
             scale_point(ID, [1., 0., 0.]),
             -angle,
         );
     } else if GEAR_MAIN_R.contains(&a) {
         turn(
             f,
-            scale_point(ID, MAIN_HINGE_R),
+            scale_point(ID, fit.main_hinge),
             scale_point(ID, [0., 1., 0.]),
             angle,
         );
     } else {
         turn(
             f,
-            scale_point(ID, MAIN_HINGE_L),
+            scale_point(
+                ID,
+                [-fit.main_hinge[0], fit.main_hinge[1], fit.main_hinge[2]],
+            ),
             scale_point(ID, [0., 1., 0.]),
             -angle,
         );
     }
 }
 
-pub struct Rig;
+/// The fitted geometry one shape's surfaces are turned about (shape units,
+/// right-hand values; the left side mirrors x). The Mirage 2000's own and the
+/// desert Mirage's (`M20E.SH`), whose model is the same airframe with the
+/// elevon wedge, the fin, the gear, the airbrake and the plume set a few units
+/// aft or forward (VAR-3a).
+pub struct Fit {
+    /// The wedge's hinge edge and trailing edge y.
+    hinge_y: f32,
+    trail_y: f32,
+    /// The fin: hinge foot, hinge head, trailing foot, trailing head, tip
+    /// corner; and the hinge axis from foot to head.
+    rudder: [[f32; 3]; 5],
+    rudder_axis: [f32; 3],
+    /// Main plate: its top edge's mid point (the hinge) and y/z extent
+    /// `[y near, y far, z top, z foot]`; nose plate hinge, steering axis and
+    /// extent `[y aft, y forward, z foot, z top]`.
+    main_hinge: [f32; 3],
+    main_plate: [f32; 4],
+    nose_hinge: [f32; 3],
+    nose_steer: [f32; 3],
+    nose_plate: [f32; 4],
+    /// Airbrake: forward hinge edge mid point, free edge mid point open, and
+    /// the dorsal spine line the closed plate lies along.
+    brake_hinge: [f32; 3],
+    brake_open: [f32; 3],
+    spine: [[f32; 3]; 2],
+    flame_root: f32,
+    flame_tip: f32,
+}
+pub const BASE_FIT: Fit = Fit {
+    hinge_y: ELEVON_HINGE[1],
+    trail_y: -32.,
+    rudder: [
+        RUDDER_HINGE,
+        [0., -40., 19.],
+        [0., -39., 5.],
+        [0., -42., 19.],
+        [0., -42., 21.],
+    ],
+    rudder_axis: RUDDER_AXIS,
+    main_hinge: MAIN_HINGE_R,
+    main_plate: [-12., -18., -3., -12.],
+    nose_hinge: NOSE_HINGE,
+    nose_steer: NOSE_STEER,
+    nose_plate: [32., 37., -12., -5.],
+    brake_hinge: BRAKE_HINGE,
+    brake_open: [0., 17., 10.],
+    spine: [[0., 25., 5.], [0., -1., 4.]],
+    flame_root: FLAME_ROOT,
+    flame_tip: FLAME_TIP,
+};
+/// The desert Mirage (`M20E.SH`). Measured on the shape: the wedge hinges at
+/// y -32 and trails to y -36, the fin's hinge runs (0,-38,4) to (0,-43,19) with
+/// its trailing foot at z 4, the main plates stand y -16 to -22 (z -4 to -13),
+/// the nose plate y 28 to 33, the airbrake hinges at y 20 and opens to y 13 over
+/// a spine running (0,22,5) to (0,-4,4), and the plume runs y -48 to -83.
+pub const M20E_FIT: Fit = Fit {
+    hinge_y: -32.,
+    trail_y: -36.,
+    rudder: [
+        [0., -38., 4.],
+        [0., -43., 19.],
+        [0., -42., 4.],
+        [0., -45., 19.],
+        [0., -45., 20.],
+    ],
+    rudder_axis: [0., -5., 15.],
+    main_hinge: [7., -19., -4.],
+    main_plate: [-16., -22., -4., -13.],
+    nose_hinge: [0., 33., -5.],
+    nose_steer: [0., 30.5, -5.],
+    nose_plate: [28., 33., -12., -5.],
+    brake_hinge: [0., 20., 5.],
+    brake_open: [0., 13., 10.],
+    spine: [[0., 22., 5.], [0., -4., 4.]],
+    flame_root: -48.,
+    flame_tip: -83.,
+};
+
+pub struct Rig {
+    fit: &'static Fit,
+}
 impl Rig {
-    pub fn load(bytes: &[u8], mut shape: Shape) -> AppResult<(Self, Shape)> {
-        if tore_formats::module::code(bytes)?.0.len() != 18624
-            || shape.faces.len() != 206
-            || shape.state_words != WORDS.into_iter().collect()
-        {
+    #[cfg(test)]
+    pub fn base() -> Self {
+        Self { fit: &BASE_FIT }
+    }
+    pub fn load(bytes: &[u8], shape: Shape) -> AppResult<(Self, Shape)> {
+        Self::load_as(bytes, shape, &BASE, &BASE_FIT)
+    }
+    /// The same rig on a sibling's shape (VAR-3a): `rb` renames its faces to
+    /// this rig's addresses and `fit` carries its geometry.
+    pub fn load_as(
+        bytes: &[u8],
+        shape: Shape,
+        rb: &Rebase,
+        fit: &'static Fit,
+    ) -> AppResult<(Self, Shape)> {
+        if !rb.layout_matches(bytes, &shape)? {
             return Err("unreviewed M20.SH layout".into());
         }
+        let mut shape = rb.shape(shape);
         let axis = crate::variety_animation::axis_scale(ID);
         // Elevons: every face is a reviewed three or four vertex piece of the
         // trailing wedge, and each side's six faces are exactly one wedge.
@@ -232,7 +338,10 @@ impl Rig {
             for &address in ids {
                 let face = one(&shape, address)?;
                 if !matches!(face.positions.len(), 3 | 4)
-                    || !face.positions.iter().all(|&p| wedge_vertex(p, x_limits))
+                    || !face
+                        .positions
+                        .iter()
+                        .all(|&p| wedge_vertex(fit, p, x_limits))
                 {
                     return Err(format!("unreviewed M20.SH elevon face {address:x}").into());
                 }
@@ -242,10 +351,10 @@ impl Rig {
         // vertex of the wedge that is on it.
         if !one(&shape, 0x2391)?
             .positions
-            .contains(&scale_point(ID, [33., -29., -3.]))
+            .contains(&scale_point(ID, [33., fit.hinge_y, -3.]))
             || !one(&shape, 0x23c3)?
                 .positions
-                .contains(&scale_point(ID, [-33., -29., -3.]))
+                .contains(&scale_point(ID, [-33., fit.hinge_y, -3.]))
         {
             return Err("unreviewed M20.SH elevon tip".into());
         }
@@ -253,21 +362,14 @@ impl Rig {
         // share its top trailing corner.
         for &address in &RUDDER {
             let face = one(&shape, address)?;
-            let ok = face.positions.iter().all(|&p| {
-                [
-                    [0., -35., 4.],
-                    [0., -40., 19.],
-                    [0., -39., 5.],
-                    [0., -42., 19.],
-                    [0., -42., 21.],
-                ]
+            let ok = face
+                .positions
                 .iter()
-                .any(|&q| is(p, q))
-            });
+                .all(|&p| fit.rudder.iter().any(|&q| is(p, q)));
             let quad = address == 0x3bc6 || address == 0x3be5;
             if !ok
-                || !face.positions.contains(&scale_point(ID, [0., -40., 19.]))
-                || (quad && !face.positions.contains(&scale_point(ID, [0., -35., 4.])))
+                || !face.positions.contains(&scale_point(ID, fit.rudder[1]))
+                || (quad && !face.positions.contains(&scale_point(ID, fit.rudder[0])))
             {
                 return Err(format!("unreviewed M20.SH rudder face {address:x}").into());
             }
@@ -276,17 +378,24 @@ impl Rig {
         // The flap words remove exactly the inboard strips, 0x58a8 the left and
         // 0x58ae the right, and add nothing. They pin the strips as the
         // surfaces the source treats as flaps; the rig never sets them.
-        branch(bytes, &original, 0x58a8, &[], &INBOARD_L)?;
-        branch(bytes, &original, 0x58ae, &[], &INBOARD_R)?;
+        branch(rb, bytes, &original, 0x58a8, &[], &INBOARD_L)?;
+        branch(rb, bytes, &original, 0x58ae, &[], &INBOARD_R)?;
         // The rudder word swaps the quad for a copy offset in +X.
-        branch(bytes, &original, 0x58b4, &RUDDER_WORD, &[0x3bc6, 0x3be5])?;
+        branch(
+            rb,
+            bytes,
+            &original,
+            0x58b4,
+            &RUDDER_WORD,
+            &[0x3bc6, 0x3be5],
+        )?;
         // The gear, airbrake and plume words add exactly the reviewed plates and
         // remove nothing. Each plate is one whole four-corner quad (both
         // windings) whose corners are checked against the reviewed source
         // values, so the rig refuses a shape that differs.
-        let gear = branch(bytes, &original, 0x589c, &GEAR, &[])?.scaled(axis);
-        let brake = branch(bytes, &original, 0x5896, &BRAKE, &[])?.scaled(axis);
-        let flame = branch(bytes, &original, 0x5890, &FLAME, &[])?.scaled(axis);
+        let gear = branch(rb, bytes, &original, 0x589c, &GEAR, &[])?.scaled(axis);
+        let brake = branch(rb, bytes, &original, 0x5896, &BRAKE, &[])?.scaled(axis);
+        let flame = branch(rb, bytes, &original, 0x5890, &FLAME, &[])?.scaled(axis);
         let corners = |ids: &[usize], shape: &Shape, allowed: &[[f32; 3]]| -> AppResult<()> {
             for &address in ids {
                 let face = one(shape, address)?;
@@ -301,36 +410,23 @@ impl Rig {
             }
             Ok(())
         };
-        let plate = |x: f32| {
+        let [y0, y1, z0, z1] = fit.main_plate;
+        let plate = |x: f32| [[x, y0, z0], [x, y1, z0], [x, y1, z1], [x, y0, z1]];
+        corners(&GEAR_MAIN_R, &gear, &plate(fit.main_hinge[0]))?;
+        corners(&GEAR_MAIN_L, &gear, &plate(-fit.main_hinge[0]))?;
+        corners(&GEAR_NOSE, &gear, &{
+            let [y0, y1, z0, z1] = fit.nose_plate;
+            [[0., y0, z0], [0., y0, z1], [0., y1, z1], [0., y1, z0]]
+        })?;
+        corners(&BRAKE, &brake, &{
+            let (open, hinge) = (fit.brake_open, fit.brake_hinge);
             [
-                [x, -12., -3.],
-                [x, -18., -3.],
-                [x, -18., -12.],
-                [x, -12., -12.],
+                [-1., open[1], open[2]],
+                [-1., hinge[1], hinge[2]],
+                [1., hinge[1], hinge[2]],
+                [1., open[1], open[2]],
             ]
-        };
-        corners(&GEAR_MAIN_R, &gear, &plate(7.))?;
-        corners(&GEAR_MAIN_L, &gear, &plate(-7.))?;
-        corners(
-            &GEAR_NOSE,
-            &gear,
-            &[
-                [0., 32., -12.],
-                [0., 32., -5.],
-                [0., 37., -5.],
-                [0., 37., -12.],
-            ],
-        )?;
-        corners(
-            &BRAKE,
-            &brake,
-            &[
-                [-1., 17., 10.],
-                [-1., 24., 5.],
-                [1., 24., 5.],
-                [1., 17., 10.],
-            ],
-        )?;
+        })?;
         // The plume is two crossed pairs of plates, the inner pair from the
         // nozzle exit plane to y -57 and the outer pair on to y -80, all
         // within the reviewed extent; the exit plane is the root that stays.
@@ -345,8 +441,8 @@ impl Rig {
                 tip = tip.min(p[1]);
             }
         }
-        if root != scale_point(ID, [0., FLAME_ROOT, 0.])[1]
-            || tip != scale_point(ID, [0., FLAME_TIP, 0.])[1]
+        if root != scale_point(ID, [0., fit.flame_root, 0.])[1]
+            || tip != scale_point(ID, [0., fit.flame_tip, 0.])[1]
         {
             return Err("unreviewed M20.SH plume extent".into());
         }
@@ -369,7 +465,7 @@ impl Rig {
         {
             shape.faces.push(source);
         }
-        Ok((Self, shape))
+        Ok((Self { fit }, shape))
     }
     pub fn animate(&self, source: &Face, state: &State) -> Option<Face> {
         let a = source.address;
@@ -381,7 +477,7 @@ impl Rig {
             let angle = elevon_angle(elevon_right(a), state);
             turn(
                 &mut result,
-                scale_point(ID, ELEVON_HINGE),
+                scale_point(ID, [0., self.fit.hinge_y, -3.]),
                 scale_point(ID, ELEVON_AXIS),
                 angle,
             );
@@ -390,15 +486,15 @@ impl Rig {
             // fin trailing edge; a fixed vertex is kept only on that edge.
             turn(
                 &mut result,
-                scale_point(ID, RUDDER_HINGE),
-                scale_point(ID, RUDDER_AXIS),
+                scale_point(ID, self.fit.rudder[0]),
+                scale_point(ID, self.fit.rudder_axis),
                 RUDDER_TRAVEL * state.rudder.clamp(-1., 1.),
             );
         } else if GEAR.contains(&a) {
             if state.gear <= 0. {
                 return None;
             }
-            gear_positions(&mut result, state.gear, state.nosewheel_angle());
+            gear_positions_with(self.fit, &mut result, state.gear, state.nosewheel_angle());
         } else if BRAKE.contains(&a) {
             if state.brake <= 0. {
                 return None;
@@ -407,9 +503,9 @@ impl Rig {
             // about its forward edge down onto the spine.
             turn(
                 &mut result,
-                scale_point(ID, BRAKE_HINGE),
+                scale_point(ID, self.fit.brake_hinge),
                 scale_point(ID, [1., 0., 0.]),
-                brake_closed() * (1. - state.brake.clamp(0., 1.)),
+                brake_closed_with(self.fit) * (1. - state.brake.clamp(0., 1.)),
             );
         } else if FLAME.contains(&a) {
             if state.exhaust <= 0. {
@@ -417,7 +513,7 @@ impl Rig {
             }
             // The plume grows from the nozzle exit plane; every plate scales
             // from the same root, so the shared edges stay together.
-            let root = scale_point(ID, [0., FLAME_ROOT, 0.])[1];
+            let root = scale_point(ID, [0., self.fit.flame_root, 0.])[1];
             for p in &mut result.positions {
                 p[1] = root + (p[1] - root) * state.exhaust.clamp(0., 1.) as f32;
             }
@@ -451,7 +547,7 @@ mod tests {
         }
     }
     fn rig() -> Rig {
-        Rig
+        Rig::base()
     }
     fn spread(a: &[[f32; 3]], b: &[[f32; 3]]) -> f32 {
         let d =

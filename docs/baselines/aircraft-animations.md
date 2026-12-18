@@ -471,12 +471,14 @@ gaps in the per-aircraft contracts remain outside this acceptance.
 
 ## Fleet coverage
 
-The code inventory covers all 47 playable profiles (45 until the Tornado IDS joined, 2026-11-11; 46 until the Tornado IDS (Clean) variant, `tornadoc`, which drives the Tornado's own rig, joined, 2026-11-12) in the ignored local report
+The code inventory covers all 47 playable profiles (72 since the variants batch, 2026-12-18; 45 until the Tornado IDS joined, 2026-11-11; 46 until the Tornado IDS (Clean) variant, `tornadoc`, which drives the Tornado's own rig, joined, 2026-11-12) in the ignored local report
 `.local/animation-audit/mapping-inventory.md`. At the start of this pass all 23
 variety imports lacked pitch, roll and flap mappings. All 46 profiles have bounded geometry acceptance in the table below (45 until the Tornado IDS, 2026-11-11), with
 explicit device gaps such as AC-130 hook geometry and helicopter blade feathering. Every profile has a baseline
 motion survey followed by individual attachment and pose acceptance. Existing
 transforms were not accepted merely because they were present.
+
+Update (VAR-4, 2026-12-18): the reviewed list (`REVIEWED_AIRCRAFT`) now holds 72 profiles, the 70 retail identities plus the F/A-XX and the Tornado IDS (Clean); the 16 variants of the variants batch each have a `flight-animation-<id>` scenario and an `--animation-probe` with 0 required failures ([acceptance](aircraft-variants.md)).
 
 Review order: A-7; F-4B/J/E/G; F-15/F-16/F-104/MiG-17/A-10; transports, AWACS and
 airliners; VTOL/tiltrotor/helicopters; then the earlier fighter rigs. Shared shape
@@ -780,3 +782,9 @@ contrails draw from the two engines. Battery: `flight-animation-tornado` and
 `flight-variety-tornado` pass. Frames: `.local/m3-aircraft/frames/TOR-4/`. In the
 gear 0.2 frame a sliver of the main leg still shows at the wing root (a transit
 pose; fully stowed nothing draws).
+
+Update (VAR-3c, 2026-12-18): `su35b`, `su27v` and `mig29v` join the reviewed list. `--animation-probe` reports
+0 required failures for each; the Su-35 and Su-27 siblings require elevator, rudder, aileron, gear, flaps, brake
+and exhaust, the MiG-29 snow requires elevator, rudder, aileron, gear and exhaust (flaps and brake are not
+applicable: the shape has none). Flap/roll (`SU35B.PT`) and flaperon (`SU27V.PT`) combination sweeps pass with every
+gap 0. Scenarios: `flight-animation-su35b`, `flight-animation-su27v`, `flight-animation-mig29v`.

@@ -69,8 +69,11 @@ fn the_f5e_flies_the_x29_hud_and_cockpit_by_name() {
     assert_eq!(id.cockpit(), "~F29H.PIC");
     assert_eq!(id.instrument_panel(), "~F29_P.PIC");
     // No other flyable identity uses the family: the F-5E is the first.
+    // Update (VAR-1, 2026-12-18): the desert and snow skins `F5EE.PT` and
+    // `F5EV.PT` are their own identities on the same family, as the F-5E's
+    // variants (the record's names say so).
     for other in AircraftId::ALL {
-        if other != id {
+        if other != id && other.base() != id {
             assert_ne!(other.cockpit_stem(), "F29", "{other:?}");
             assert_ne!(other.hud(), "F29.HUD", "{other:?}");
         }

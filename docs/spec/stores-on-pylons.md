@@ -1128,7 +1128,7 @@ does not relabel those weapons or add cosmetic missiles. Real Apache launcher
 support remains separate work; these are fitted pylons for the game's
 available stores, not a claim of exact real-aircraft carriage or retail parity.
 
-The CPU stores preview checks all 47 selectable aircraft (46 until the Tornado IDS (Clean), TOR-13) with default and
+The CPU stores preview checks all selectable aircraft (72 since the variants batch, 2026-12-18; 47 when this was written, 46 until the Tornado IDS (Clean), TOR-13) with default and
 maximum current-candidate weapon loads, retaining installed tanks. This
 includes the Mi-24, CH-47, V-22, AV-8, Yak-141, A-10, Su-25, A-7, C-130,
 AC-130, Il-76, E-2 and E-3. Aircraft with no external weapon load stay clean;
