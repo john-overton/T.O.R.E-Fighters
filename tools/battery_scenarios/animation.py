@@ -13,7 +13,9 @@ from battery import Scenario
 REVIEWED_AIRCRAFT = ("a7", "f4b", "f4j", "f4e", "f4g", "f15", "mig17", "f16c", "f104", "a310", "c130", "ac130", "e3", "a10", "av8", "ah64", "mi24", "ch47",
                      "yak141", "v22", "il76", "e2", "b747",
                      "f18", "rafale", "mig29", "su27", "su35", "mig21", "su25", "f22", "f22n", "faxx", "x31", "mig23", "f14", "a4e", "mig25",
-                     "f16a", "mig31", "m2000", "f15e", "gripen", "f5e", "mf1", "tornado", "tornadoc", "b52", "b2", "f117", "b1b", "tu160", "f111", "tu26", "tu95", "su34")
+                     "f16a", "mig31", "m2000", "f15e", "gripen", "f5e", "mf1", "tornado", "tornadoc", "b52", "b2", "f117", "b1b", "tu160", "f111", "tu26", "tu95", "su34",
+                     # VAR-3a (2026-12-18): the desert and forest siblings that own their shapes.
+                     "f16e", "f16f", "m2000e", "f5ee", "f5ev")
 
 
 def check_report(work: Path, _output: str) -> list[str]:
@@ -72,6 +74,12 @@ def check_report(work: Path, _output: str) -> list[str]:
                     "dense-elevator.csv": 22, "dense-aileron.csv": 22, "dense-flaps.csv": 22},
         "GRIPEN.PT": {"dense-gear.csv": 203, "pitch-roll-combinations.csv": 26},
         "F5E.PT": {"dense-gear.csv": 203, "pitch-roll-combinations.csv": 26},
+        # VAR-3a (2026-12-18): the siblings run their bases' rigs on their own shapes, so the same sweeps.
+        "F16E.PT": {"flap-roll-combinations.csv": 26},
+        "F16F.PT": {"flap-roll-combinations.csv": 26},
+        "M2000E.PT": {"dense-gear.csv": 203, "pitch-roll-combinations.csv": 26},
+        "F5EE.PT": {"dense-gear.csv": 203, "pitch-roll-combinations.csv": 26},
+        "F5EV.PT": {"dense-gear.csv": 203, "pitch-roll-combinations.csv": 26},
         "MF1.PT": {"dense-gear.csv": 203, "pitch-roll-combinations.csv": 26},
         # B-2 (B2-3, B2-4): the elevons, the drag rudders against the speed brake, the gear.
         # B2-5 adds the bay sweep (8 values) for the fitted bay doors.

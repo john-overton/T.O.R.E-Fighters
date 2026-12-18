@@ -455,6 +455,10 @@ fn specification(id: Id) -> Option<Spec> {
             // header exponent of all thirteen is 8, so the scale is 1/3 ft a
             // unit. The F-15J and A-7A share their base's shape and rig
             // (`rig_identity`), and the F/A-18C the Hornet rig.
+            // Update (VAR-3a, 2026-12-18): F16E, F16F, F5EE, F5EV and M2000E now
+            // load their bases' full rigs through `variant_rebase` (the same rig
+            // code on the sibling's own faces); these rows keep the layout, the
+            // scale and `supported`.
             // F16E.SH, F16F.SH: six words as `F16.SH` (flames, airbrake, gear,
             // flaps, rudder), gear adds 25 faces.
             Id::F16e => (
@@ -923,6 +927,64 @@ impl Rig {
                     id,
                     spec.scale,
                     SpecificRig::F16(rig),
+                    shape,
+                ));
+            }
+            // The F-16 desert and forest siblings (VAR-3a, 2026-12-18) run the
+            // F-16C's rig on their own shapes through an address translation.
+            Id::F16e | Id::F16f => {
+                let (rb, parts) = if id == Id::F16e {
+                    (
+                        &crate::variant_rebase::F16E,
+                        &crate::f16_animation::F16E_PARTS,
+                    )
+                } else {
+                    (
+                        &crate::variant_rebase::F16F,
+                        &crate::f16_animation::BASE_PARTS,
+                    )
+                };
+                let (rig, shape) = crate::f16_animation::Rig::load_as(bytes, shape, rb, parts)?;
+                return Ok(Self::with_specific(
+                    id,
+                    spec.scale,
+                    SpecificRig::F16(rig),
+                    shape,
+                ));
+            }
+            // The F-5E desert and forest siblings (VAR-3a, 2026-12-18).
+            Id::F5ee | Id::F5ev => {
+                let (rb, fit) = if id == Id::F5ee {
+                    (
+                        &crate::variant_rebase::F5EE,
+                        &crate::f5e_animation::BASE_FIT,
+                    )
+                } else {
+                    (
+                        &crate::variant_rebase::F5EV,
+                        &crate::f5e_animation::F5EV_FIT,
+                    )
+                };
+                let (rig, shape) = crate::f5e_animation::Rig::load_as(bytes, shape, rb, fit)?;
+                return Ok(Self::with_specific(
+                    id,
+                    spec.scale,
+                    SpecificRig::F5E(rig),
+                    shape,
+                ));
+            }
+            // The desert Mirage 2000 (VAR-3a, 2026-12-18).
+            Id::M2000e => {
+                let (rig, shape) = crate::m2000_animation::Rig::load_as(
+                    bytes,
+                    shape,
+                    &crate::variant_rebase::M20E,
+                    &crate::m2000_animation::M20E_FIT,
+                )?;
+                return Ok(Self::with_specific(
+                    id,
+                    spec.scale,
+                    SpecificRig::M2000(rig),
                     shape,
                 ));
             }

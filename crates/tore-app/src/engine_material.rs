@@ -94,6 +94,10 @@ impl Image {
 fn shape_owner(id: AircraftId) -> AircraftId {
     match id.source() {
         AircraftId::F18c => AircraftId::F18,
+        // The F-5E desert and forest shapes are drawn in the F-5E rig's
+        // addresses (`variant_rebase`, VAR-3a), so its nozzle table applies.
+        AircraftId::F5ee | AircraftId::F5ev => AircraftId::F5E,
+        AircraftId::M2000e => AircraftId::M2000,
         other => other,
     }
 }
