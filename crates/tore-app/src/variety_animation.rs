@@ -675,6 +675,9 @@ enum SpecificRig {
     /// SU34-3: the canards, tailerons, outer ailerons, flap morph, airbrake,
     /// gear and plume (the Su-35's laws on the Su-34's own faces).
     Su34(crate::su34_animation::Rig),
+    /// VAR-3b (2026-12-18): the desert Rafale C and the Rafale M (hook,
+    /// gear-bay ceilings) on their own shapes' addresses.
+    Rafale(crate::rafale_animation::Rig),
 }
 pub struct Rig {
     id: Id,
@@ -1106,6 +1109,26 @@ impl Rig {
                     shape,
                 ));
             }
+            // VAR-3b (2026-12-18): the desert, forest and snow X-31s drive the
+            // X-31's rig on their own shapes' addresses.
+            Id::F31e | Id::F31f | Id::F31v => {
+                let (rig, shape) = crate::x31_animation::Rig::load_for(id, bytes, shape)?;
+                return Ok(Self::with_specific(
+                    id,
+                    spec.scale,
+                    SpecificRig::X31(rig),
+                    shape,
+                ));
+            }
+            Id::RafaleE | Id::RafaleF => {
+                let (rig, shape) = crate::rafale_animation::Rig::load_for(id, bytes, shape)?;
+                return Ok(Self::with_specific(
+                    id,
+                    spec.scale,
+                    SpecificRig::Rafale(rig),
+                    shape,
+                ));
+            }
             _ => {}
         }
         if tore_formats::module::code(bytes)?.0.len() != spec.code
@@ -1210,7 +1233,7 @@ impl Rig {
                 | SpecificRig::B747(_) => false,
                 SpecificRig::Mig29(_) => crate::mig29_animation::flame(address),
                 SpecificRig::Mig23(_) => crate::mig23_animation::flame(address),
-                SpecificRig::X31(_) => crate::x31_animation::flame(address),
+                SpecificRig::X31(rig) => rig.flame(address),
                 SpecificRig::Mig21(_) => crate::mig21_animation::flame(address),
                 SpecificRig::Su25(_) => crate::su25_animation::flame(address),
                 SpecificRig::Su27(_) => crate::su27_animation::flame(address),
@@ -1245,6 +1268,7 @@ impl Rig {
                 SpecificRig::F111(_) => crate::f111_animation::flame(address),
                 SpecificRig::Tu26(_) => crate::tu26_animation::flame(address),
                 SpecificRig::Tu95(_) => crate::tu95_animation::flame(address),
+                SpecificRig::Rafale(rig) => rig.flame(address),
             };
         }
         self.groups
@@ -1327,6 +1351,7 @@ impl Rig {
                 SpecificRig::F111(rig) => rig.animate(source, state),
                 SpecificRig::Tu26(rig) => rig.animate(source, state),
                 SpecificRig::Tu95(rig) => rig.animate(source, state),
+                SpecificRig::Rafale(rig) => rig.animate(source, state),
             };
         }
         let mut face = source.clone();

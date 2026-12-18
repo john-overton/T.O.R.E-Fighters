@@ -421,6 +421,15 @@ def scenarios() -> list[Scenario]:
             timeout=300, check=m2000_as15_problems,
             notes="The Mirage 2000's belly AS-15 (row 5, default load) is designated, locks CUED on the page, launches and kills the column's lead truck (M2K-6).",
         ),
+        # VAR-3b (2026-12-18): the Rafale M (RAFALEF.PT) holds the AS-15 by default where the Rafale C holds
+        # the Maverick; the same page, cue, launch and kill as the Mirage 2000's belly AS-15.
+        Scenario(
+            name="a2g-sarh-as15-rafalef", lane="flight",
+            args=col + ["--aircraft", "rafalef", "--load", "AS15", "--station", "1", "--count", "2", "--attack", "sarh",
+                        "--from", "4", "--altitude", "3000"],
+            timeout=300, check=m2000_as15_problems,
+            notes="The Rafale M's default-load AS-15 (row 5) is designated, locks CUED on the page, launches and kills the column's lead truck (VAR-3b).",
+        ),
         Scenario(
             name="a2g-maverick-gripen", lane="flight",
             args=col + ["--aircraft", "gripen", "--load", "AGM65G", "--station", "1", "--count", "2",

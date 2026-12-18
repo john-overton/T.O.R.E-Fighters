@@ -491,6 +491,30 @@ mod additional_tests {
         assert_eq!(seen.len(), 13);
         assert!(STALL_REFERENCE_FRACTIONS.iter().all(|(_, f)| *f > 0.));
     }
+    /// VAR-3b (2026-12-18): the Rafale M (`RAFALEF.PT`, PLANE flags 0x53) alone
+    /// of the Rafale family carries an arresting hook; the Rafale C and its
+    /// desert skin (flags 0x11) do not, and the Rafale M's hook follows its
+    /// record's hook bit.
+    #[test]
+    fn the_rafale_m_alone_of_the_rafale_family_is_carrier_capable() {
+        for (id, shape, flags, want) in [
+            (AircraftId::Rafale, "RAF.SH", 0x11, false),
+            (AircraftId::RafaleE, "RAFE.SH", 0x11, false),
+            (AircraftId::RafaleF, "RAFF.SH", 0x53, true),
+            (AircraftId::RafaleF, "RAFF.SH", 0x11, false),
+        ] {
+            let mut a = crate::flight::integration_tests::profile();
+            a.id = id;
+            a.name = "RAFALE".into();
+            a.shape = shape.into();
+            a.fields.get_mut("flags").unwrap().value = flags.to_string();
+            let model = AircraftModel::for_aircraft(&a).unwrap();
+            let mut state = State::from_model(model, [0., 10000., 0.]);
+            assert_eq!(state.hook_available(), want, "{id:?} flags {flags:#x}");
+            state.command(PilotCommand::Set(Switch::Hook, true));
+            assert_eq!(state.hook_down, want, "{id:?} flags {flags:#x}");
+        }
+    }
     #[test]
     fn independent_models_preserve_identity_and_nonburning_aircraft_controls() {
         for (id, name, has_hook, ab) in [
