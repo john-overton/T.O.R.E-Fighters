@@ -88,8 +88,17 @@ impl Image {
     }
 }
 
-pub fn nozzle(id: AircraftId, address: usize) -> bool {
+/// The identity whose shape an aircraft draws for the nozzle tables: the
+/// F/A-18C shares the F/A-18D's `F18.SH` (VAR-1, 2026-12-18); every other
+/// variant has its own shape and, until reviewed, no table.
+fn shape_owner(id: AircraftId) -> AircraftId {
     match id.source() {
+        AircraftId::F18c => AircraftId::F18,
+        other => other,
+    }
+}
+pub fn nozzle(id: AircraftId, address: usize) -> bool {
+    match shape_owner(id) {
         AircraftId::F18 => {
             crate::aircraft_animation::part(address) == crate::aircraft_animation::Part::Nozzle
         }
@@ -137,7 +146,7 @@ pub fn nozzle(id: AircraftId, address: usize) -> bool {
 }
 /// Reviewed round, afterburning outlet families. F-22 deliberately excluded.
 pub fn outlet_count(id: AircraftId) -> usize {
-    match id.source() {
+    match shape_owner(id) {
         AircraftId::X31
         | AircraftId::Mig21
         | AircraftId::Mig23

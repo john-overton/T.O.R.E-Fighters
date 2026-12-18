@@ -257,9 +257,10 @@ fn the_f5e_round_trips_at_code_43_and_no_identity_shares_it() {
     let unknown = Coded {
         // Update (BMB-A1, 2026-11-15): 47 to 49 are the bomber batch A.
         // Update (BMB-B1, 2026-11-15): 50 to 52 are batch B.
-        // Update (BMB-C1, 2026-11-15): 53 to 55 are batch C, so 56 is the
-        // first unknown code.
-        body: vec![56],
+        // Update (BMB-C1, 2026-11-15): 53 to 55 are batch C.
+        // Update (VAR-1, 2026-12-18): 56 to 71 are the variants batch, so 72 is
+        // the first unknown code.
+        body: vec![72],
         records: Vec::new(),
     };
     assert!(from_bytes::<AircraftId>(&unknown, &NONE).is_err());
@@ -287,9 +288,10 @@ fn the_tornado_round_trips_at_code_44_and_no_identity_shares_it() {
     let unknown = Coded {
         // Update (BMB-A1, 2026-11-15): 47 to 49 are the bomber batch A.
         // Update (BMB-B1, 2026-11-15): 50 to 52 are batch B.
-        // Update (BMB-C1, 2026-11-15): 53 to 55 are batch C, so 56 is the
-        // first unknown code.
-        body: vec![56],
+        // Update (BMB-C1, 2026-11-15): 53 to 55 are batch C.
+        // Update (VAR-1, 2026-12-18): 56 to 71 are the variants batch, so 72 is
+        // the first unknown code.
+        body: vec![72],
         records: Vec::new(),
     };
     assert!(from_bytes::<AircraftId>(&unknown, &NONE).is_err());
@@ -317,9 +319,10 @@ fn the_mf1_round_trips_at_code_45_and_no_identity_shares_it() {
     let unknown = Coded {
         // Update (BMB-A1, 2026-11-15): 47 to 49 are the bomber batch A.
         // Update (BMB-B1, 2026-11-15): 50 to 52 are batch B.
-        // Update (BMB-C1, 2026-11-15): 53 to 55 are batch C, so 56 is the
-        // first unknown code.
-        body: vec![56],
+        // Update (BMB-C1, 2026-11-15): 53 to 55 are batch C.
+        // Update (VAR-1, 2026-12-18): 56 to 71 are the variants batch, so 72 is
+        // the first unknown code.
+        body: vec![72],
         records: Vec::new(),
     };
     assert!(from_bytes::<AircraftId>(&unknown, &NONE).is_err());
@@ -400,7 +403,7 @@ fn the_bomber_batch_b_round_trips_at_codes_50_to_52_and_shares_no_code() {
 /// Slice BMB-C1 (2026-11-15): the bomber batch C identities are checkpoint
 /// codes 53 (Tu-26), 54 (Tu-95) and 55 (Su-34), appended after the F-111F's
 /// 52 in batch order. Each round-trips as itself, no two share a code, and
-/// code 56 is still unknown.
+/// (until VAR-1 appended 56 to 71) code 56 was still unknown.
 #[test]
 fn the_bomber_batch_c_round_trips_at_codes_53_to_55_and_shares_no_code() {
     for (id, code) in [
@@ -421,10 +424,68 @@ fn the_bomber_batch_c_round_trips_at_codes_53_to_55_and_shares_no_code() {
     }
     assert_eq!(codes.len(), AircraftId::SELECTABLE.len());
     let unknown = Coded {
-        body: vec![56],
+        body: vec![72],
         records: Vec::new(),
     };
     assert!(from_bytes::<AircraftId>(&unknown, &NONE).is_err());
+}
+
+/// Slice VAR-1 (2026-12-18): the sixteen variants are checkpoint codes 56 to
+/// 71, appended after the Su-34's 55 in rule V1's order. Each round-trips as
+/// itself, no two share a code, nothing earlier moved, and code 72 is unknown.
+#[test]
+fn the_variants_batch_round_trips_at_codes_56_to_71_and_nothing_moved() {
+    for (code, id) in [
+        AircraftId::F15j,
+        AircraftId::A7v,
+        AircraftId::F18c,
+        AircraftId::F16e,
+        AircraftId::F16f,
+        AircraftId::F31e,
+        AircraftId::F31f,
+        AircraftId::F31v,
+        AircraftId::F5ee,
+        AircraftId::F5ev,
+        AircraftId::M2000e,
+        AircraftId::RafaleE,
+        AircraftId::RafaleF,
+        AircraftId::Su35b,
+        AircraftId::Su27v,
+        AircraftId::Mig29v,
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, id)| (56 + i as u8, id))
+    {
+        assert_eq!(same(&id).body, vec![code], "{id:?}");
+        let loaded: AircraftId = from_bytes(&same(&id), &NONE).unwrap();
+        assert_eq!(loaded, id);
+    }
+    // The earlier codes did not move.
+    for (id, code) in [
+        (AircraftId::F18, 0),
+        (AircraftId::Rafale, 1),
+        (AircraftId::Tu26, 53),
+        (AircraftId::Tu95, 54),
+        (AircraftId::Su34, 55),
+    ] {
+        assert_eq!(same(&id).body, vec![code], "{id:?}");
+    }
+    let mut codes = std::collections::BTreeSet::new();
+    for id in AircraftId::SELECTABLE {
+        assert!(
+            codes.insert(same(&id).body.clone()),
+            "{id:?} repeats a code"
+        );
+    }
+    assert_eq!(codes.len(), AircraftId::SELECTABLE.len());
+    for body in [vec![72], vec![255]] {
+        let unknown = Coded {
+            body,
+            records: Vec::new(),
+        };
+        assert!(from_bytes::<AircraftId>(&unknown, &NONE).is_err());
+    }
 }
 
 #[test]

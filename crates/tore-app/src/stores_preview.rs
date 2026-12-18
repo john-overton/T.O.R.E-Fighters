@@ -29,7 +29,7 @@ use tore_sim::{
 const HEIGHT_FT: f64 = 4000.;
 
 /// The aircraft drawn, with a short file name each.
-const AIRCRAFT: [(AircraftId, &str); 41] = [
+const AIRCRAFT: [(AircraftId, &str); 57] = [
     (AircraftId::F18, "f18d"),
     (AircraftId::F16C, "f16c"),
     (AircraftId::F14, "f14"),
@@ -71,6 +71,23 @@ const AIRCRAFT: [(AircraftId, &str); 41] = [
     (AircraftId::Tu26, "tu26"),
     (AircraftId::Tu95, "tu95"),
     (AircraftId::Su34, "su34"),
+    // The variants batch (VAR-1, 2026-12-18).
+    (AircraftId::F15j, "f15j"),
+    (AircraftId::A7v, "a7v"),
+    (AircraftId::F18c, "f18c"),
+    (AircraftId::F16e, "f16e"),
+    (AircraftId::F16f, "f16f"),
+    (AircraftId::F31e, "f31e"),
+    (AircraftId::F31f, "f31f"),
+    (AircraftId::F31v, "f31v"),
+    (AircraftId::F5ee, "f5ee"),
+    (AircraftId::F5ev, "f5ev"),
+    (AircraftId::M2000e, "m2000e"),
+    (AircraftId::RafaleE, "rafalee"),
+    (AircraftId::RafaleF, "rafalef"),
+    (AircraftId::Su35b, "su35b"),
+    (AircraftId::Su27v, "su27v"),
+    (AircraftId::Mig29v, "mig29v"),
 ];
 
 /// Camera eye and look point, feet right, up and forward of the aircraft,

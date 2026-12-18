@@ -101,7 +101,10 @@ pub const F111_SHAPE_SCALE: [f64; 3] = [0.859, 1.0, 0.827];
 /// Mirage F1, the F-117A and the F-111F.
 pub fn shape_axis_scale(id: AircraftId) -> [f64; 3] {
     match id {
-        AircraftId::M2000 => M2000_SHAPE_SCALE,
+        // The Mirage 2000's desert skin (`m20e.SH`) has the identical gear-down
+        // extent (66 x 115 x 34 units, only shifted a unit or two), so the same
+        // per-axis fit brings it to the same real size (VAR-1, decision 5).
+        AircraftId::M2000 | AircraftId::M2000e => M2000_SHAPE_SCALE,
         AircraftId::Mf1 => MF1_SHAPE_SCALE,
         AircraftId::F117 => F117_SHAPE_SCALE,
         AircraftId::F111 => F111_SHAPE_SCALE,
@@ -141,7 +144,7 @@ mod tests {
     #[test]
     fn every_aircraft_but_the_two_mirages_the_f117_and_the_f111_keeps_the_plain_shape_scale() {
         for id in AircraftId::ALL.into_iter().chain(AircraftId::SELECTABLE) {
-            if id == AircraftId::M2000 {
+            if id == AircraftId::M2000 || id == AircraftId::M2000e {
                 assert_eq!(shape_axis_scale(id), M2000_SHAPE_SCALE);
                 assert!(!is_identity(id));
             } else if id == AircraftId::Mf1 {

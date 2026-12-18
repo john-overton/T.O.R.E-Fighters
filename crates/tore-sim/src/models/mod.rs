@@ -121,6 +121,25 @@ pub const STALL_REFERENCE_FRACTIONS: [(&str, f64); 12] = [
     ("Su-35", 0.95),
     ("F-22 family", 0.42),
 ];
+/// How far a variant's deployed-gear low point lies below its base's, feet
+/// (VAR-1, 2026-12-18; John's decision 5, "they fly exactly like the corrected
+/// base", but the contact plane is read from each shape). Measured with the
+/// gear word set on the shapes, in shape units of 1/3 ft (`z` of the lowest
+/// vertex): the X-31 desert, forest and snow skins -19 against `F31.SH` -16
+/// (3 units, 1.0 ft); `SU35B.SH` -21 against `SU35.SH` -22 (-1/3 ft);
+/// `MIG2V.SH` -24 against `MIG29.SH` -20 (4/3 ft). The Su-27 snow and the
+/// Rafale desert and M skins share their base's low point (-23, -18), so
+/// their offset is zero. Applied by the dedicated models that carry a
+/// variant; the variety model's own table holds the same measurements.
+pub(super) fn gear_low_offset_ft(id: tore_formats::aircraft::AircraftId) -> f64 {
+    use tore_formats::aircraft::AircraftId::*;
+    match id {
+        F31e | F31f | F31v => 1.,
+        Su35b => -1. / 3.,
+        Mig29v => 4. / 3.,
+        _ => 0.,
+    }
+}
 impl AircraftModel {
     /// The fitted stall reference fraction for this aircraft: its reference
     /// weight for the weight-scaled stall speed is its empty weight times this.
@@ -174,19 +193,29 @@ impl AircraftModel {
             )?));
         }
         match (a.name.as_str(), a.shape.as_str()) {
-            ("F/A-18D", "F18.SH") => Ok(Self::F18(f18::F18FlightModel::from_aircraft(a)?)),
-            ("RAFALE", "RAF.SH") => Ok(Self::RafaleC(rafale_c::RafaleCFlightModel::from_aircraft(
-                a,
-            )?)),
+            ("F/A-18D" | "F/A-18C", "F18.SH") => {
+                Ok(Self::F18(f18::F18FlightModel::from_aircraft(a)?))
+            }
+            ("RAFALE", "RAF.SH" | "RAFE.SH" | "RAFF.SH") => Ok(Self::RafaleC(
+                rafale_c::RafaleCFlightModel::from_aircraft(a)?,
+            )),
             ("F-14", "F14.SH") => Ok(Self::F14D(f14d::F14DFlightModel::from_aircraft(a)?)),
             ("A-4E", "A4.SH") => Ok(Self::A4E(a4e::A4EFlightModel::from_aircraft(a)?)),
-            ("X-31", "F31.SH") => Ok(Self::X31(x31::X31FlightModel::from_aircraft(a)?)),
-            ("MiG-29", "MIG29.SH") => Ok(Self::Mig29(mig29::Mig29FlightModel::from_aircraft(a)?)),
-            ("Su-27", "SU27.SH") => Ok(Self::Su27(su27::Su27FlightModel::from_aircraft(a)?)),
+            ("X-31", "F31.SH" | "F31E.SH" | "F31F.SH" | "F31V.SH") => {
+                Ok(Self::X31(x31::X31FlightModel::from_aircraft(a)?))
+            }
+            ("MiG-29", "MIG29.SH" | "MIG2V.SH") => {
+                Ok(Self::Mig29(mig29::Mig29FlightModel::from_aircraft(a)?))
+            }
+            ("Su-27", "SU27.SH" | "SU27V.SH") => {
+                Ok(Self::Su27(su27::Su27FlightModel::from_aircraft(a)?))
+            }
             ("MiG-21", "MIG21.SH") => Ok(Self::Mig21(mig21::Mig21FlightModel::from_aircraft(a)?)),
             ("Su-25", "SU25.SH") => Ok(Self::Su25(su25::Su25FlightModel::from_aircraft(a)?)),
             ("MiG-23", "MIG23.SH") => Ok(Self::Mig23(mig23::Mig23FlightModel::from_aircraft(a)?)),
-            ("Su-35", "SU35.SH") => Ok(Self::Su35(su35::Su35FlightModel::from_aircraft(a)?)),
+            ("Su-35", "SU35.SH" | "SU35B.SH") => {
+                Ok(Self::Su35(su35::Su35FlightModel::from_aircraft(a)?))
+            }
             ("F-22", "F22.SH") => Ok(Self::F22(f22::F22FlightModel::from_aircraft(a)?)),
             ("F-22", "F22N.SH") => Ok(Self::F22(f22::F22FlightModel::from_aircraft(a)?)),
             #[cfg(test)]

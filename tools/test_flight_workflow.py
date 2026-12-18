@@ -50,7 +50,9 @@ class FlightWorkflowTests(unittest.TestCase):
             self.assertIn('--validate-flight requires', result.stderr)
 
     def test_unreviewed_rafale_variant_is_not_an_alias(self):
-        result = subprocess.run([sys.executable, str(SCRIPT), '--aircraft', 'rafalee', '--dry-run'],
+        # VAR-1 (2026-12-18): `rafalee` and `rafalef` are identities of their own
+        # now; a key that is neither is still refused, never mapped to `rafale`.
+        result = subprocess.run([sys.executable, str(SCRIPT), '--aircraft', 'rafalex', '--dry-run'],
                                 capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 2)
         self.assertIn('invalid choice', result.stderr)

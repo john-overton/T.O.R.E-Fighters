@@ -271,7 +271,7 @@ impl Loadout {
                 32766
             } else {
                 match (
-                    self.aircraft,
+                    self.aircraft.base(),
                     self.configuration.tanks.get(slot).map(|s| s.hardpoint),
                 ) {
                     (AircraftId::F15, Some(6)) => 1,
@@ -436,7 +436,7 @@ impl Loadout {
             }) {
                 return 0;
             }
-            if self.aircraft == AircraftId::F15
+            if self.aircraft.base() == AircraftId::F15
                 && row == Some(6)
                 && !super::ballistics::is_bomb(w)
                 && !super::guided::is_glide_bomb(w)
@@ -447,7 +447,7 @@ impl Loadout {
             // tank or air-to-air missiles: the mask's other classes (the
             // Sparrow's, bombs) stay off them.
             if matches!(
-                (self.aircraft, row),
+                (self.aircraft.base(), row),
                 (
                     AircraftId::F22 | AircraftId::F22n | AircraftId::Faxx,
                     Some(8)
@@ -487,7 +487,7 @@ impl Loadout {
         {
             let extended = matches!(w.source.as_str(), "R27ER.JT" | "R27ET.JT");
             if !matches!(
-                self.aircraft,
+                self.aircraft.base(),
                 AircraftId::Su27 | AircraftId::Su35 | AircraftId::Mig29
             ) && (extended || self.aircraft != AircraftId::Yak141)
             {
@@ -495,7 +495,7 @@ impl Loadout {
             }
             // MIG29.PT is the Fulcrum-C: R/ER/T/ET on its inner pair only.
             // Source row 5 represents those two stations.
-            if self.aircraft == AircraftId::Mig29
+            if self.aircraft.base() == AircraftId::Mig29
                 && self
                     .configuration
                     .hardpoint_slots

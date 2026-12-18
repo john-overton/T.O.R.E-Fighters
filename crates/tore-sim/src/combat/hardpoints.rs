@@ -1136,7 +1136,10 @@ pub fn station_move(id: AircraftId, hardpoint: usize) -> Option<StationMove> {
     };
     // The Tornado IDS (Clean) hangs its stations exactly where the Combat
     // version does (John, 2026-11-12, TOR-13).
-    let id = id.source();
+    // A variant hangs its stations where its base does (VAR-1, 2026-12-18,
+    // John's decision 5): the F-15J's, F-16A skins', Mirage 2000 desert's,
+    // Su-27 snow's and Su-35 forest's rows are the base's rows.
+    let id = id.source().base();
     match (id, hardpoint) {
         // F-15C, John 2026-10-15: lower outer intake corners, two missiles
         // in tandem per side; wing dual rails a little further aft.
@@ -1378,7 +1381,7 @@ const A10_WING: [f64; 2] = [10.75, 14.75];
 /// R530 and R550 take the same drop. The F-15E's row 7 bomb pair takes the same
 /// 0.1 ft (John, 2026-11-10, opinionated). Zero everywhere else.
 pub fn rail_drop(id: AircraftId, hardpoint: usize) -> f64 {
-    match (id, hardpoint) {
+    match (id.base(), hardpoint) {
         (AircraftId::M2000, 5) => M2000_BELLY_DROP,
         // John, 2026-11-10 (F15E-5, round 2, opinionated): the F-15E's
         // conformal-style bomb pair (row 7) takes the same 0.1 ft drop, which
@@ -1642,7 +1645,7 @@ pub fn placed_on(
     let mut rack = Rack::from_source(h);
     // The Eagle's two Sidewinder rails sit on the sides of the wing pylon,
     // above the independent tank's lugs (fitted; requested 2026-10-15).
-    if id == AircraftId::F15 && hardpoint == 5 {
+    if id.base() == AircraftId::F15 && hardpoint == 5 {
         rack.location = SHOULDER_BYTE;
     }
     let (pylon, forward) = match moved.hang {

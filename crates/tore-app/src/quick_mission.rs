@@ -3815,16 +3815,18 @@ mod tests {
     /// Slice F5E-9: the F-5E Tiger is offered as the player's aircraft and,
     /// because the AI can fly it, in every AI wing field. The identity the
     /// mission flies is named exactly (`F5E.PT`), never aliased to the
-    /// separate desert and snow records `F5EE.PT` and `F5EV.PT`, which stay
-    /// parked targets and never appear in the lists in its place.
+    /// separate desert and snow records `F5EE.PT` and `F5EV.PT`. Update (VAR-1,
+    /// 2026-12-18): those two are identities of their own now, so they appear
+    /// in the lists beside it, each under its own key.
     #[test]
     fn the_f5e_is_a_quick_mission_player_and_a_wing_choice() {
         let mut q = full_catalog();
         assert_eq!(AircraftId::F5E.selection_key(), "F5E.PT");
-        // Neither separate record is a selectable aircraft or in any list.
-        for key in ["F5EE.PT", "F5EV.PT"] {
-            assert!(!q.aircraft_files.iter().any(|f| f == key));
-            assert!(!q.wing_files.iter().any(|f| f == key));
+        for (key, id) in [("F5EE.PT", AircraftId::F5ee), ("F5EV.PT", AircraftId::F5ev)] {
+            assert_eq!(id.selection_key(), key);
+            assert_ne!(id, AircraftId::F5E);
+            assert!(q.aircraft_files.iter().any(|f| f == key));
+            assert!(q.wing_files.iter().any(|f| f == key));
         }
         // The player's own list offers it by its selection key, F5E.PT.
         let player = q

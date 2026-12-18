@@ -5,7 +5,7 @@ pub const MAX_PIECES: usize = 256;
 pub fn variant(id: AircraftId) -> usize {
     AircraftId::ALL
         .iter()
-        .position(|v| *v == id.source())
+        .position(|v| *v == id.source().base())
         .unwrap()
         % 2
 }
@@ -13,6 +13,14 @@ pub fn variant(id: AircraftId) -> usize {
 /// renderer-side fitted tears and must not spawn an unrelated original piece.
 pub fn damage_variant(id: AircraftId, section: usize) -> Option<usize> {
     use super::live::DamageSection;
+    // The F/A-18C shares `F18.SH` and its damage shapes `F18_A..D.SH` with the
+    // F/A-18D (VAR-1, 2026-12-18); the F-15J and A-7A have no damage shapes
+    // either way. The desert, forest and snow skins have their own shapes and
+    // no reviewed damage pair, so they stay on the renderer's fitted tears.
+    let id = match id {
+        AircraftId::F18c => AircraftId::F18,
+        other => other,
+    };
     match (id, section) {
         (AircraftId::F18, x)
             if x == DamageSection::Nose as usize || x == DamageSection::Cockpit as usize =>
@@ -36,7 +44,9 @@ pub fn damage_variant(id: AircraftId, section: usize) -> Option<usize> {
     }
 }
 pub fn scale(id: AircraftId) -> f64 {
-    match id.source() {
+    // The sixteen variants (VAR-1, 2026-12-18) are all shape header exponent
+    // 8 (measured on the 21 shapes), so they take the default 1/3 ft a unit.
+    match id.source().base() {
         // The B-1B's shape header scale is 4 (BMB-B1, 2026-11-15, B1B-0
         // review), like the F-14's; the Tu-160's is 8 (below).
         // The Tu-26's is 10, so 4/3 ft a unit too (BMB-C1, T26-0 review).
@@ -275,6 +285,32 @@ mod tests {
         assert_eq!(scale(AircraftId::Tu95), scale(AircraftId::B52));
         assert_eq!(scale(AircraftId::Su34), 1. / 3.);
         assert_eq!(scale(AircraftId::Su34), scale(AircraftId::Su27));
+    }
+
+    /// VAR-1 (2026-12-18): every variant shape header is exponent 8 (measured
+    /// on the sixteen records' shapes and their bases), so each draws and
+    /// breaks up at the default third of a foot a unit; the F/A-18C shares the
+    /// F/A-18D's reviewed damage pair, the desert, forest and snow skins have
+    /// none and stay on the fitted tears.
+    #[test]
+    fn the_variants_are_drawn_at_the_default_scale_and_share_only_the_f18_pair() {
+        use super::super::live::DamageSection as S;
+        for id in AircraftId::ALL[54..].iter().copied() {
+            assert_eq!(scale(id), 1. / 3., "{id:?}");
+            assert_eq!(scale(id), scale(id.base()), "{id:?}");
+            if id != AircraftId::F18c {
+                for s in [S::Nose, S::Cockpit, S::Tail, S::LeftWing] {
+                    assert_eq!(damage_variant(id, s as usize), None, "{id:?}");
+                }
+            }
+        }
+        for s in [S::Nose, S::Cockpit, S::LeftWing, S::Tail] {
+            assert_eq!(
+                damage_variant(AircraftId::F18c, s as usize),
+                damage_variant(AircraftId::F18, s as usize)
+            );
+        }
+        assert_eq!(variant(AircraftId::F18c), variant(AircraftId::F18));
     }
 }
 

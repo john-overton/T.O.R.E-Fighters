@@ -180,7 +180,8 @@ pub(crate) fn raise_g_limit(
     plane: &mut BTreeMap<String, Token>,
     envelopes: &mut Vec<Envelope>,
 ) -> bool {
-    if id != AircraftId::M2000 {
+    // The Mirage 2000's desert skin repeats its record (VAR-1, decision 5).
+    if id.base() != AircraftId::M2000 {
         return false;
     }
     let range = |key: &str| plane.get(key).and_then(|t| t.number().ok());
@@ -1208,7 +1209,10 @@ pub(crate) fn fit_envelopes(
     let one_g = |envelopes: &[Envelope]| envelopes.iter().find(|e| e.g == 1).cloned();
     let row_g = |envelopes: &[Envelope], g: i32| envelopes.iter().find(|e| e.g == g).cloned();
     let (min, max) = (range(plane, "envMin"), range(plane, "envMax"));
-    match id {
+    // A variant repeats its base's record (VAR-1, 2026-12-18; John's decision
+    // 5): the F-5E's desert and snow skins take the F-5E's G limit and
+    // ceiling by the same retail-row guards.
+    match id.base() {
         AircraftId::Tornado => {
             let mut done = false;
             if min == Some(TORNADO_RETAIL_G_MIN)
@@ -2244,7 +2248,13 @@ pub(crate) fn apply(
     object: &mut BTreeMap<String, Token>,
     plane: &mut BTreeMap<String, Token>,
 ) -> bool {
-    let rows: Vec<_> = CORRECTIONS.iter().filter(|c| c.id == id).collect();
+    // A variant takes every correction its base carries (VAR-1, 2026-12-18;
+    // John's decision 5, "they fly exactly like the corrected base"): the
+    // Mirage 2000's one engine and real thrust, the F-5E's fuel, ceiling and
+    // flows, by the same retail-value guard (a record that differs is read as
+    // it is).
+    let base = id.base();
+    let rows: Vec<_> = CORRECTIONS.iter().filter(|c| c.id == base).collect();
     if rows.is_empty() {
         return false;
     }

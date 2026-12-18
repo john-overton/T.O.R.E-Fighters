@@ -848,3 +848,28 @@ Agent decisions, **fitted**, from the flight review ([figures and sources](../fo
 The other aircraft's records are untouched. The flight terms (drag shape, lapse, rolling and brake deceleration, alignment) are code, not record
 values: `crates/tore-sim/src/models/variety/tu95.rs`.
 
+
+
+## Variants inherit their base's corrections (VAR-1, 2026-12-18)
+
+**Decision 5 (John, 2026-12-18): the desert, forest and snow siblings fly exactly like the corrected base.**
+Implemented by slice VAR-1. A variant is its own identity and record (`AircraftId::F5ee`, `M2000e`, and so on),
+never an alias, and reads its base's corrections through `AircraftId::base()`: `aircraft_corrections::apply`,
+`raise_g_limit` and `fit_envelopes` filter by the base, so every row still needs the retail value to apply, and
+`aircraft_stations` takes the base's guarded station logic (a record whose rows differ from the base's has its own
+signature or is left alone). What the siblings carry:
+
+| Variant | Base | Corrections it carries (the tables above) |
+| --- | --- | --- |
+| Mirage 2000 desert (`M2000E.PT`) | Mirage 2000 | one engine, 14,455 / 21,380 lbf, the +9 G row, the retired wingtip row, no 350 or 500 gallon tank on the belly pairs, the per-axis real-size fit |
+| F-5E desert and snow (`F5EE.PT`, `F5EV.PT`) | F-5E | 4,400 lb of fuel, 51,800 ft, fuel flows 2 and 6 lb/s, the envelope fit, the radar `F104R.SEE` and jammer `F104.ECM`, the emptied wing pair |
+| F-15J (`F15J.PT`) | F-15C | the appended tank and wing-pylon rows and their tank and missile rules |
+| Rafale desert and M (`RAFALEE.PT`, `RAFALEF.PT`) | Rafale C | the appended `R528.GAS` centre row |
+| MiG-29 snow (`MIG29V.PT`) | MiG-29 | the appended `M396.GAS` centre row (its own guarded table) |
+| F-16 desert and forest, X-31 desert, forest and snow, Su-27 snow, Su-35 Forest, A-7A, F/A-18C | F-16A, X-31, Su-27, Su-35, A-7E, F/A-18D | none in the records (their base has none); their flight models and station moves are the base's |
+
+The siblings keep what their own records say where it differs from the base's, which is every field the
+retail record changes (the A-7A's year 1960, gear drag 153 and brakes 10, decision 6; the Su-35 Forest's FAB-1000
+and FAB-500 rows, decision 7; the F/A-18C's single seat; the snow Su-27's and MiG-29's drag and view numbers) and
+nothing else: `crates/tore-import/tests/variants_batch.rs` lists every differing field and asserts the rest equal
+the base's. See [the variants batch](../formats/aircraft-variety.md#variants-batch-identities-var-1-2026-12-18).

@@ -19831,3 +19831,155 @@ OK (5 skipped); `tools/check_docs.py` passed.
 `ai-ils-terrain-fra-a9` (rerun on the merged tree, same failures). (2) An F-111F quick-wing pair at QUFACT still
 loses both aircraft to its own laydown pack's proximity fuzes (BMB-AI2, open). (3) A one-tick tap 0.5 s apart on the
 B-1B and Tu-26 still loses a press to the release interval.
+
+
+## Variants batch identities (VAR-1, 2026-12-18)
+
+Implementation, slice VAR-1 (`m3-variants`, worktree `T.O.R.E-Fighters-m3-var`), Claude Sonnet.
+The sixteen variant records of `.local/m3-aircraft/PLAN-VARIANTS.md` (the VAR-0 source review, decisions
+4 to 7) are identities. `AircraftId` gains, appended after `Su34` in rule V1's order, `F15j`, `A7v`, `F18c`,
+`F16e`, `F16f`, `F31e`, `F31f`, `F31v`, `F5ee`, `F5ev`, `M2000e`, `RafaleE`, `RafaleF`, `Su35b`, `Su27v`
+and `Mig29v`: `ALL` goes from 54 to 70 retail identities (places 54 to 69) and `SELECTABLE` from 56 to
+72 entries (places 56 to 71), append-only, so nothing existing moved. Checkpoint codes 56 to 71 follow
+the same order; code 72 is the first unknown one (the "unknown code" checkpoint tests moved from 56 to
+72, and `the_variants_batch_round_trips_at_codes_56_to_71_and_nothing_moved` pins the new range). The wire
+identity is 9 bits since protocol 83, so appending sixteen needs no protocol change and neither
+`SIMULATION_VERSION` (12) nor `PROTOCOL_VERSION` (84) moved. Every variant is its own record, key and
+identity and never an alias (rule B6: `F18C.PT` is only `F18c`, `RAFALEE.PT` only `RafaleE`, `RAFALEF.PT` only
+`RafaleF`); the F18 key still refuses `F18C.PT`.
+
+| Id | Record | Base | Code and wire place | Short / long name | Stem | HUD | Radar | `typeSize` | PTS |
+| --- | --- | --- | ---: | --- | --- | --- | --- | ---: | --- |
+| `F15j` | `F15J.PT` | `F15` | 56 | `F-15J` / `F- 15J Eagle` | `F15` | `AV8.HUD` | `F15R.SEE` | 588 | none |
+| `A7v` | `A7V.PT` | `A7` | 57 | `A-7A` / `A- 7A Corsair II` | `A7` | `A7.HUD` | `A7R.SEE` | 612 | `A7V.PTS` |
+| `F18c` | `F18C.PT` | `F18` | 58 | `F/A-18C` / `F/A- 18C Hornet` | `F18` | `F18.HUD` | `F18R.SEE` | 660 | none |
+| `F16e` | `F16E.PT` | `F16A` | 59 | `F-16` / `F- 16A (Desert) Falcon` | `F16E` | `F16C.HUD` | `F18R.SEE` | 660 | none |
+| `F16f` | `F16F.PT` | `F16A` | 60 | `F-16` / `F- 16A (Forest) Falcon` | `F16F` | `F16C.HUD` | `F18R.SEE` | 660 | none |
+| `F31e` | `F31E.PT` | `X31` | 61 | `X-31` / `X-31 (Desert) EFM` | `F31E` | `F31.HUD` (bound; the record names none) | `F18R.SEE` | 660 | `F31E.PTS` |
+| `F31f` | `F31F.PT` | `X31` | 62 | `X-31` / `X-31 (Forest) EFM` | `F31F` | `F31.HUD` | `F18R.SEE` | 660 | `F31F.PTS` |
+| `F31v` | `F31V.PT` | `X31` | 63 | `X-31` / `X-31 (Snow) EFM` | `F31V` | `F31.HUD` | `F18R.SEE` | 660 | `F31V.PTS` |
+| `F5ee` | `F5EE.PT` | `F5E` | 64 | `F-5` / `F-  5E (Desert) Tiger` (two spaces) | `F5EE` | `F29.HUD` | **`F104R.SEE`** (the record names `F18R.SEE`; the F-5E's binding) | 612 | none |
+| `F5ev` | `F5EV.PT` | `F5E` | 65 | `F-5` / `F-  5E (Snow) Tiger` | `F5EV` | `F29.HUD` | **`F104R.SEE`** | 612 | none |
+| `M2000e` | `M2000E.PT` | `M2000` | 66 | `M2000` / `Mirage (Desert) 2000` | `M20E` | `RAFALE.HUD` | `F18R.SEE` | 660 | none |
+| `RafaleE` | `RAFALEE.PT` | `Rafale` | 67 | `RAFALE` / `Rafale (Desert) C` | `RAFE` | `RAFALE.HUD` (bound; the record names none) | `F18R.SEE` | 660 | `RAFALEE.PTS` |
+| `RafaleF` | `RAFALEF.PT` | `Rafale` | 68 | `RAFALE` / `Rafale M` | `RAFF` | `RAFALE.HUD` | `F18R.SEE` | 660 | none |
+| `Su35b` | `SU35B.PT` | `Su35` | 69 | `Su-35` / `Su-35 (Forest)` | `SU35B` | `SU35.HUD` | `SU27R.SEE` | 660 | none |
+| `Su27v` | `SU27V.PT` | `Su27` | 70 | `Su-27` / `Su-27 (Snow) Flanker-B` | `SU27V` | `AV8.HUD` | `SU27R.SEE` | 660 | none |
+| `Mig29v` | `MIG29V.PT` | `Mig29` | 71 | `MiG-29` / `MiG-29 (Snow) Fulcrum-C` | `MIG2V` | `SU33CC.HUD` | `MIG29R.SEE` | 636 | none |
+
+(The code column is the checkpoint code and the place in `SELECTABLE`, the wire place; the places in `ALL` are 54 to 69.) The cockpit family of each follows its record's HUD and its
+base's art: the F-15J `AV8`, the A-7A `A7`, the F/A-18C `F18`, the F-16 skins `F16`, the X-31 skins `F31`, the
+F-5E skins `F29`, the Mirage 2000 and Rafale skins `RAF`, the Su-35 `SU35`, the Su-27 snow `AV8` and the MiG-29
+snow `SU33` (`cockpit_stem` differs from the shape stem for the skins, which have no cockpit art of their own; the
+picture atlas `_<stem>.PIC` is each shape's own).
+
+**`AircraftId::base()`.** A new method, beside `source()`: the imported aircraft whose record, corrections and
+flying a variant repeats (`F15j` is `F15`, the F-16 skins `F16A`, the X-31 skins `X31`, and so on; every other
+identity is its own base). `source()` still names the retail donor of a runtime variant (Faxx to F22N, Tornado
+IDS (Clean) to Tornado), the retail import and parse keys never read `base()`. Everything that carries a
+correction, a station rule, a flight model, a rig or a measured number for the base reads it through `base()`
+(decision 5, "the V3 siblings inherit every correction John made to their base"), so the variant's data is the
+base's data and no number is copied:
+
+- `aircraft_corrections.rs`: `apply` filters its table by `id.base()` (every row still has to hold its retail
+  value), `raise_g_limit` and `fit_envelopes` too. The Mirage 2000's and the F-5E's rows therefore apply to
+  `M2000e`, `F5ee` and `F5ev` unchanged.
+- `aircraft_stations.rs`: `later_weapon_rows`, `default_bay_pod`, `tank_allowed`, `weapon_allowed`, `retire`,
+  `adjust_defaults`, `extra_weapon` and `append` read the base. The appended rows are guarded by a whole-table
+  signature (a record whose rows differ is left alone), so the signature also takes the base's table; the
+  Rafale M (`RAFALEF.PT`, its row 5 holds `AS15.JT` where the Rafale C holds `AGM65G.JT`) and the snow MiG-29
+  (`MIG29V.PT`, its gun and the three AA-8 rows sit at other positions) have their own signature, so they gain
+  the same added row as their base.
+- `aircraft_scale.rs`: `M2000e` takes `M2000_SHAPE_SCALE` (its shape extent is the same 66 by 115 by 34).
+- `tore-sim`: `combat::hardpoints::station_move`, `rail_drop` and `placed_on`, `combat::loadout`'s F-15 and R-27
+  rules, the live-fire permitted list, the debris scale and the flight-model dispatch read the base.
+
+**Inherited corrections (decision 5), by base.** Nothing is copied: each of these is the base's own row or rule
+read through `base()`, and `crates/tore-import/tests/variants_batch.rs` reads the corrected numbers back from
+the retail records of the base and the siblings and asserts they agree.
+
+| Base | Carried by | What the siblings inherit |
+| --- | --- | --- |
+| Mirage 2000 | `M2000e` | One engine, thrust 14,455 and afterburner 21,380 lbf (retail 2, 17,687, 32,000); the +9 G row fitted from the retail +8 row (`raise_g_limit`); the retail wingtip row retired (`M2000_TIP`, 8 rows); no `F350.GAS` or `F500.GAS` tank on the belly pairs (`M2000_BELLY`); the per-axis real-size fit `M2000_SHAPE_SCALE` (1.3616, 1.2290, 1.5053, drawn and parked at that size); the variety flight model with a contact plane of 13/3 ft times the 1.5053 height factor; the base's belly rail drop. |
+| F-5E | `F5ee`, `F5ev` | Internal fuel 4,400 lb (retail 6,240), ceiling 51,800 ft (retail 42,000), fuel flows 2 and 6 lb a second (retail 1 and 8); the envelope fit (+8 G row, the -4 G sliver retired, ceiling shift, top-speed trim); the radar `F104R.SEE` in `radar()` and in row 1, the jammer `F104.ECM` in row 2 and the emptied wing pair (row 5) from `adjust_defaults`; the F-5E's cockpit family `F29` and its glass. |
+| F-15C | `F15j` | The appended tank rows and the `F610.GAS` tank rule, the F-15 station moves and the Sidewinder shoulder rails on row 5, the F-15 loadout and live-fire compatibility rules (all through `base()`); the F-15J's whole-table signature matches the F-15C's, so the guarded station logic applies. |
+| Rafale C | `RafaleE`, `RafaleF` | The appended centre tank row (`R528.GAS`, one tank) and its `tank_allowed` rule; the station move of the centre row; the Rafale C flight model (`RafaleCFlightModel`) on their own shapes. The Rafale M's table differs (row 5 holds the AS-15), so it has its own guarded signature and gains the same row. |
+| MiG-29 | `Mig29v` | The appended centre tank row (`M396.GAS`, one tank) through the snow MiG-29's own guarded signature (its gun and AA-8 rows sit at other positions than the Fulcrum-C's), the centre row's station move, the R-27 inner-pair rule (`loadout.rs`), and the MiG-29 flight model on `MIG2V.SH`. **Open for John:** the row is placed where the Fulcrum-C's is; `MIG2V.SH` is a different shape, so the tank's fit there is VAR-3c's to review. |
+| X-31 | `F31e`, `F31f`, `F31v` | The X-31 flight model (`X31FlightModel`) on their own shapes, the X-31 handling profile and the cockpit family `F31`. The skins keep their own records; the AI timing table is not extended to them (see below). |
+| Su-27 | `Su27v` | The Su-27 flight model, handling profile, the Flanker station moves (rows 5 and 6), the R-27 rule. The snow record keeps its own retail numbers where it differs. |
+| Su-35 | `Su35b` | The Su-35 flight model and handling profile, the Flanker station moves, the R-27 rule. The record keeps the FAB-1000 and FAB-500 default rows 5 and 6 (decision 7). |
+| F/A-18D | `F18c` | The Hornet rig, the F/A-18 flight model with its carrier hook (`hook_available` reads the record's flags, 0x53 carrying the hook bit), the engine nozzle tables and the damage pair (`F18_A..D.SH`, the same shape). **Not inherited:** the second seat: the F/A-18C is single seat (PLANE flags 0x53), which the record decides. |
+| F-16A | `F16e`, `F16f` | Nothing beyond the variety flight model (the F-16A carries no record correction); contact plane 7 ft. |
+| A-7E | `A7v` | The variety flight model and the A-7E's station and rig data; the A-7A keeps its own retail year 1960, gear drag 153, brakes 10 and rows (decision 6). |
+
+Strike class has no override for any of the sixteen (`OVERRIDES` still holds only the F-111F): the rule gives
+each its base's class (the A-7A Attack, the rest Fighter). Debris scale needs no entry (all 21 variant and
+base shapes are header exponent 8, 1/3 ft a unit, measured), and `debris::damage_variant` maps only the
+F/A-18C onto the F/A-18D's damage pair.
+
+**Interim rigs.** The F-15J and A-7A share their base's shape and so drive the F-15C's and A-7E's rigs under
+their own identity (`variety_animation::rig_identity`, as the F-16A shares the F-16C's); the F/A-18C draws and
+animates through the Hornet rig (`Airframe::load` and the engine nozzle tables read `base()`). The thirteen
+siblings with their own shape get an interim rig spec each, gear word only (as batches 5, A, B and C did):
+the other words are pinned and unmapped, so each loads with the shared fitted gear law until its own rig slice
+(VAR-3). The CODE size, runtime faces, state words and the gear word's faces are measured on the shapes; the
+header exponent of every one is 8 (1/3 ft a unit), so the draw scale is the default and no debris-scale entry
+is needed. The library holds every shape's damage set (`<stem>_A.SH` to `_D.SH`) and shadow (`<stem>_S.SH`).
+
+| Shape | CODE bytes | Runtime faces | State words | Gear word | Gear adds / swaps out | Low point, gear down (units) | Contact plane |
+| --- | ---: | ---: | --- | --- | --- | --- | --- |
+| `F16E.SH` | 32,176 | 357 | `8d80 8d86 8d8c 8d98 8d9e 8da4` | `8d8c` | 25 / 0 | -21 | 7 ft (as `F16.SH`) |
+| `F16F.SH` | 30,432 | 356 | `86b0 86b6 86bc 86c8 86ce 86d4` | `86bc` | 25 / 0 | -21 | 7 ft |
+| `F31E.SH` | 21,702 | 193 | `6490 6496 64a2 64ae 64b4 64ba` | `64a2` | 24 / 2 | -19 | 16/3 + 1 ft (the X-31's -16 base) |
+| `F31F.SH` | 20,262 | 197 | `5ef0 5ef6 5f02 5f0e 5f14 5f1a` | `5f02` | 22 / 0 | -19 | 16/3 + 1 ft |
+| `F31V.SH` | 21,670 | 204 | `6470 6476 6482 648e 6494 649a` | `6482` | 24 / 2 | -19 | 16/3 + 1 ft |
+| `F5EE.SH` | 21,440 | 253 | `6390 6396 639c 63a8 63ae 63b4` | `639c` | 6 / 0 | -18 | 6 ft (as `F5E.SH`) |
+| `F5EV.SH` | 20,848 | 253 | `6140 6146 614c 6158 615e 6164` | `614c` | 6 / 0 | -18 | 6 ft |
+| `M20E.SH` | 18,768 | 221 | `5920 5926 592c 5938 593e 5944` | `592c` | 6 / 0 | -13 (the Mirage 2000's -12) | 13/3 ft times the 1.5053 height factor |
+| `RAFE.SH` | 20,102 | 209 | `5e50 5e56 5e62 5e6e 5e74 5e7a` | `5e62` | 12 / 0 | -18 (as `RAF.SH`) | 8 ft (the Rafale C model's) |
+| `RAFF.SH` | 20,668 | 221 | `6080 6086 6092 609e 60a4 60aa 60b0` | `6092` | 20 / 10 | -18 | 8 ft |
+| `SU35B.SH` | 27,418 | 332 | `7af0 7af6 7afc 7b08 7b0e` | `7afc` | 18 / 0 | -21 (the Su-35's -22) | 22/3 - 1/3 ft |
+| `SU27V.SH` | 12,800 | 146 | `41d0 41d6 41dc 41e8 41ee 41f4` | `41dc` | 8 / 0 | -23 (as `SU27.SH`) | 23/3 ft (the Su-27 model's) |
+| `MIG2V.SH` | 10,434 | 121 | `38b0 38b6` (two words only: the plume 16 faces, the gear) | `38b6` | 6 / 0 | -24 (the MiG-29's -20) | 20/3 + 4/3 ft |
+
+The contact plane of the three dedicated flight models that carry a sibling (X-31, Su-35, MiG-29) is the base's
+fitted number plus the measured difference of the two shapes' gear-down low points
+(`models::gear_low_offset_ft`), and the dedicated models' shape check now accepts a sibling on its own shape
+(`a.id.base()` and `<stem>.SH`); the Rafale C model takes the two Rafale skins (the same -18 low point), and the
+F/A-18C goes through the F/A-18 model with the F/A-18D's `F18.SH`. A gear word that swaps faces out (the
+desert and snow X-31 shapes' two, the Rafale M's ten: the carrier gear) is handled by the generic rig's closed
+group of the same part. **The reading that matters for John:** the X-31 skins, Su-35 Forest and snow MiG-29
+and Su-27 fly the dedicated model of their base and so share its flight; the other siblings fly the variety
+model. Each sibling's shape has no animation of its own beyond the gear until VAR-3; their `--animation-probe`
+is VAR-3's.
+
+**Run, not mapped.** Per rule V2 each sibling's animation probe and `flight-animation-<id>` scenario is its own
+slice (VAR-3); VAR-1 ran one smoke flight each (below). `Airframe::load` was exercised by that flight for all
+sixteen, so every shape, atlas, HUD, panel and cockpit picture the identities bind loads.
+
+**Findings and choices.**
+
+- The AI timing table (`weapon_service::TimingProfile`) is the twelve PT records of B42's table and
+  every other identity takes the default 5 s, so the variants (the F/A-18C included) take it too; the test
+  `timing_profile_covers_all_twelve` pins that. Extending the calibration to a variant is a decision, not a copy.
+- `tore_world::surface::parked::flown` maps a parked PT to its flown identity by exact name: the retail theaters
+  park `F16E.PT`, `F5EE.PT`, `F5EV.PT`, `M2000E.PT`, `MIG29V.PT` and `RAFALEF.PT`, which now resolve to their
+  own identities instead of staying plain targets. The parked hull is drawn at the identity's per-axis size
+  (the Mirage 2000 desert at the Mirage 2000's real-size fit, which it did not get before); nothing else of the
+  parked placement changed.
+- Each record keeps its own default load (the A-7A's M61 1,000, AIM-9M 2, Mk 82 2 and 4; the Su-35 Forest's
+  FAB-1000 and FAB-500 rows, decisions 6 and 7).
+- The F/A-18C is single seat: its PLANE flags are 0x53.
+- The dedicated F/A-18 configuration reads `base()` for its hook, so the F/A-18C has one. The Rafale M's carrier hook is VAR-3b's.
+
+**Tests added or moved.** `crates/tore-import/tests/variants_batch.rs` (five retail-reading tests: identities and
+radar bindings, the only differences from each base, the inherited corrections, the kept values and default
+loads, the shape layouts); `tore-formats` `the_variants_batch_parses_by_key_and_follows_its_records` (keys, names,
+stems, HUDs, radars, cockpits, PTS companions, `base()`); `tore-sim` checkpoint codes 56 to 71 and 72 unknown,
+`the_variants_are_drawn_at_the_default_scale_and_share_only_the_f18_pair` (debris), the strike-class roster list
+(the A-7A Attack, the rest Fighter); moved: the batch five and batch C identity tests in `aircraft.rs` (roster
+sizes 70 and 72, `F5EE.PT` and `F31E.PT` now parse), the quick-mission F-5E test (the skins are in the lists under
+their own keys), the respawn search ("Hornet" finds the F/A-18C first), the F-5E cockpit test (its skins share the
+family), the audio brake-cue name table, and `tools/test_flight_workflow.py` (`rafalee` is a choice now).
+
+**Pins.** `--validate-ordnance` on `m3-variants` (profile `profile-var` refreshed first): aircraft **70** (from 54), recovered weapon stations **29** (from 22), weapon placements **7,540** (from 5,228), tank placements **351** (from 257), designator pod placements **121** (from 81), Cheat-only placements **396** (from 284), 82 weapon and 9 tank records. Per-aircraft weapon placements: F-15J 137, A-7A 109, F/A-18C 170, F-16 desert and forest 133 each, X-31 desert, forest and snow 140 each, F-5E desert and snow 71 each, Mirage 2000 desert 174, Rafale desert 177 and M 177, Su-35 Forest 185, Su-27 snow 182, MiG-29 snow 173 (sum +2,312). Dated in `ordnance_audit.rs`, the `menus-ordnance-availability` expected line, `a2g_catalog.py` and `test_battery_a2g.py`; see [ordnance availability](../baselines/ordnance-availability.md#the-variants-batch-pins-var-1-2026-12-18).

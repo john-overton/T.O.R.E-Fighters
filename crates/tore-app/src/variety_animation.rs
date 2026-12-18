@@ -24,7 +24,7 @@ struct Spec {
 }
 fn specification(id: Id) -> Option<Spec> {
     let (code, faces, words, branches, scale): (_, _, &[usize], &[(usize, Part, usize)], _) =
-        match id.source() {
+        match rig_identity(id.source()) {
             Id::C130 => (10812, 144, &[0x3a30], &[(0x3a30, Part::Gear, 6)], 2. / 3.),
             Id::Ac130 => (19666, 339, &[0x5cc0], &[(0x5cc0, Part::Gear, 8)], 2. / 3.),
             Id::E3 => (
@@ -446,6 +446,126 @@ fn specification(id: Id) -> Option<Spec> {
                 &[(0x67cc, Part::Gear, 8)],
                 1. / 3.,
             ),
+            // The variants batch (VAR-1, 2026-12-18): interim rig specs for the
+            // thirteen aircraft with their own shape, measured on the sixteen
+            // records' shapes (`shape_inspect`, the exact CODE size, runtime
+            // face count and state words), like the batch 5 and bomber rows
+            // above. Only the gear word is mapped, so each loads with the
+            // shared fitted gear law until its own rig slice (VAR-3). The
+            // header exponent of all thirteen is 8, so the scale is 1/3 ft a
+            // unit. The F-15J and A-7A share their base's shape and rig
+            // (`rig_identity`), and the F/A-18C the Hornet rig.
+            // F16E.SH, F16F.SH: six words as `F16.SH` (flames, airbrake, gear,
+            // flaps, rudder), gear adds 25 faces.
+            Id::F16e => (
+                32176,
+                357,
+                &[0x8d80, 0x8d86, 0x8d8c, 0x8d98, 0x8d9e, 0x8da4],
+                &[(0x8d8c, Part::Gear, 25)],
+                1. / 3.,
+            ),
+            Id::F16f => (
+                30432,
+                356,
+                &[0x86b0, 0x86b6, 0x86bc, 0x86c8, 0x86ce, 0x86d4],
+                &[(0x86bc, Part::Gear, 25)],
+                1. / 3.,
+            ),
+            // F31E.SH, F31F.SH, F31V.SH: six words as `F31.SH`. The gear word of
+            // the desert and snow shapes adds 24 faces and swaps out two (the
+            // generic rig keeps those two as the closed gear's faces); the
+            // forest shape's adds 22 and removes none.
+            Id::F31e => (
+                21702,
+                193,
+                &[0x6490, 0x6496, 0x64a2, 0x64ae, 0x64b4, 0x64ba],
+                &[(0x64a2, Part::Gear, 24)],
+                1. / 3.,
+            ),
+            Id::F31f => (
+                20262,
+                197,
+                &[0x5ef0, 0x5ef6, 0x5f02, 0x5f0e, 0x5f14, 0x5f1a],
+                &[(0x5f02, Part::Gear, 22)],
+                1. / 3.,
+            ),
+            Id::F31v => (
+                21670,
+                204,
+                &[0x6470, 0x6476, 0x6482, 0x648e, 0x6494, 0x649a],
+                &[(0x6482, Part::Gear, 24)],
+                1. / 3.,
+            ),
+            // F5EE.SH, F5EV.SH: six words as `F5E.SH`, gear adds 6 faces (three
+            // plates).
+            Id::F5ee => (
+                21440,
+                253,
+                &[0x6390, 0x6396, 0x639c, 0x63a8, 0x63ae, 0x63b4],
+                &[(0x639c, Part::Gear, 6)],
+                1. / 3.,
+            ),
+            Id::F5ev => (
+                20848,
+                253,
+                &[0x6140, 0x6146, 0x614c, 0x6158, 0x615e, 0x6164],
+                &[(0x614c, Part::Gear, 6)],
+                1. / 3.,
+            ),
+            // M20E.SH: six words as `M20.SH`, gear adds 6 faces. The Mirage
+            // 2000's per-axis shape scale applies through `axis_scale`.
+            Id::M2000e => (
+                18768,
+                221,
+                &[0x5920, 0x5926, 0x592c, 0x5938, 0x593e, 0x5944],
+                &[(0x592c, Part::Gear, 6)],
+                1. / 3.,
+            ),
+            // RAFE.SH: six words as `RAF.SH`, gear 0x5e62 adds 12 faces.
+            // RAFF.SH: seven words, gear 0x6092 adds 20 faces and swaps out ten
+            // (the carrier gear; the closed gear's faces stay as the shared
+            // closed group).
+            Id::RafaleE => (
+                20102,
+                209,
+                &[0x5e50, 0x5e56, 0x5e62, 0x5e6e, 0x5e74, 0x5e7a],
+                &[(0x5e62, Part::Gear, 12)],
+                1. / 3.,
+            ),
+            Id::RafaleF => (
+                20668,
+                221,
+                &[0x6080, 0x6086, 0x6092, 0x609e, 0x60a4, 0x60aa, 0x60b0],
+                &[(0x6092, Part::Gear, 20)],
+                1. / 3.,
+            ),
+            // SU35B.SH: five words as `SU35.SH` (plume, airbrake, gear, two
+            // flap words), gear adds 18 faces.
+            Id::Su35b => (
+                27418,
+                332,
+                &[0x7af0, 0x7af6, 0x7afc, 0x7b08, 0x7b0e],
+                &[(0x7afc, Part::Gear, 18)],
+                1. / 3.,
+            ),
+            // SU27V.SH: six words as `SU27.SH`, gear adds 8 faces.
+            Id::Su27v => (
+                12800,
+                146,
+                &[0x41d0, 0x41d6, 0x41dc, 0x41e8, 0x41ee, 0x41f4],
+                &[(0x41dc, Part::Gear, 8)],
+                1. / 3.,
+            ),
+            // MIG2V.SH: two words only, the afterburner plume 0x38b0 (adds 16
+            // faces) and the gear 0x38b6 (adds 6: the nose plate and the two
+            // main plates).
+            Id::Mig29v => (
+                10434,
+                121,
+                &[0x38b0, 0x38b6],
+                &[(0x38b6, Part::Gear, 6)],
+                1. / 3.,
+            ),
             _ => return None,
         };
     Some(Spec {
@@ -566,11 +686,18 @@ pub struct Rig {
 /// Tornado's. Only that variant maps to its source: `Id::source` also maps the
 /// Faxx to the F-22N, whose plain rig would lose the Faxx's split-leaf rudder
 /// and flaps (TOR-13 regression).
+///
+/// The F-15J and the A-7A (VAR-1, 2026-12-18) share their base's shape, so they
+/// drive the F-15C's and the A-7E's rig under their own identity (as the
+/// F-16A shares the F-16C's): the rig reads only the shape's words and faces.
+/// The desert, forest and snow skins have their own shapes and own the interim
+/// rigs above.
 fn rig_identity(id: Id) -> Id {
-    if id == Id::TornadoClean {
-        Id::Tornado
-    } else {
-        id
+    match id {
+        Id::TornadoClean => Id::Tornado,
+        Id::F15j => Id::F15,
+        Id::A7v => Id::A7,
+        other => other,
     }
 }
 
@@ -1321,8 +1448,10 @@ mod tests {
         assert_ne!(Id::Faxx.source(), Id::Faxx, "source() maps the Faxx away");
         assert_eq!(rig_identity(Id::F22n), Id::F22n);
         assert_eq!(rig_identity(Id::TornadoClean), Id::Tornado);
+        assert_eq!(rig_identity(Id::F15j), Id::F15);
+        assert_eq!(rig_identity(Id::A7v), Id::A7);
         for id in Id::ALL {
-            if id != Id::TornadoClean {
+            if !matches!(id, Id::TornadoClean | Id::F15j | Id::A7v) {
                 assert_eq!(rig_identity(id), id, "{id:?}");
             }
         }

@@ -60,7 +60,8 @@ impl Airframe {
         let profile = &kind.profile;
         let shape = Shape::parse(get(&profile.shape)?)?;
         let streamer = tore_formats::shape::StreamerDef::parse(get(&profile.shape)?)?;
-        if id == tore_formats::aircraft::AircraftId::F18
+        // The F/A-18C shares `F18.SH` and the Hornet rig (VAR-1, 2026-12-18).
+        if id.base() == tore_formats::aircraft::AircraftId::F18
             && (![0x7900, 0x790c, 0x7912, 0x791e]
                 .iter()
                 .all(|word| shape.state_words.contains(word))
@@ -112,7 +113,7 @@ impl Airframe {
         let font = Font::parse(get("WIN11.FNT")?)?;
         let mut poses = Vec::new();
         let mut rig = None;
-        if id == tore_formats::aircraft::AircraftId::F18 {
+        if id.base() == tore_formats::aircraft::AircraftId::F18 {
             for mask in 0..16 {
                 let words = [
                     (0x7900, i32::from(mask & 1 != 0)),
@@ -643,7 +644,7 @@ impl Airframe {
         self.rig.as_ref().map_or(1. / 3., |rig| rig.scale())
     }
     fn animation_shape(&self, state: &flight::State) -> &Shape {
-        &self.poses[if self.profile.id == tore_formats::aircraft::AircraftId::F18 {
+        &self.poses[if self.profile.id.base() == tore_formats::aircraft::AircraftId::F18 {
             15
         } else if self.rig.is_some() {
             0
@@ -657,7 +658,7 @@ impl Airframe {
         s: &flight::State,
         damaged: bool,
     ) -> Vec<tore_formats::shape::Face> {
-        let hornet_rig = self.profile.id == tore_formats::aircraft::AircraftId::F18;
+        let hornet_rig = self.profile.id.base() == tore_formats::aircraft::AircraftId::F18;
         shape
             .faces
             .iter()
@@ -715,7 +716,7 @@ impl Airframe {
         });
         let model_scale = self.animation_scale();
         let at = scenery.local(s.position);
-        let hornet_rig = self.profile.id == tore_formats::aircraft::AircraftId::F18;
+        let hornet_rig = self.profile.id.base() == tore_formats::aircraft::AircraftId::F18;
         let damaged = if fragment {
             crate::damage_art::DamageArt::variant(self.profile.id, s.damage_variant)
         } else {

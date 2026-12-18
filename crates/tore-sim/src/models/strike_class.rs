@@ -316,6 +316,25 @@ mod tests {
             (AircraftId::Tu26, Heavy),
             (AircraftId::Tu95, Heavy),
             (AircraftId::Su34, Fighter),
+            // The variants batch (VAR-1, 2026-12-18): each record is its
+            // base's apart from names, skins and the few rows the plan
+            // lists, so the rule gives the base's class; no override.
+            (AircraftId::F15j, Fighter),
+            (AircraftId::A7v, Attack),
+            (AircraftId::F18c, Fighter),
+            (AircraftId::F16e, Fighter),
+            (AircraftId::F16f, Fighter),
+            (AircraftId::F31e, Fighter),
+            (AircraftId::F31f, Fighter),
+            (AircraftId::F31v, Fighter),
+            (AircraftId::F5ee, Fighter),
+            (AircraftId::F5ev, Fighter),
+            (AircraftId::M2000e, Fighter),
+            (AircraftId::RafaleE, Fighter),
+            (AircraftId::RafaleF, Fighter),
+            (AircraftId::Su35b, Fighter),
+            (AircraftId::Su27v, Fighter),
+            (AircraftId::Mig29v, Fighter),
         ];
         assert_eq!(expected.len(), AircraftId::SELECTABLE.len());
         for (id, class) in expected {

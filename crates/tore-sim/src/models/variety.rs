@@ -75,6 +75,20 @@ impl VarietyFlightModel {
             Tu26 => ("Tu-26", "TU26.SH"),
             Tu95 => ("Tu-95", "TU95.SH"),
             Su34 => ("Su-34", "SU34.SH"),
+            // The variants batch (VAR-1, 2026-12-18): the five variants whose
+            // base flies the variety model. Each is its own exact PT; the
+            // F-15J, A-7A names are the records' own, the skins keep their
+            // base's short name on their own shape. The skins of the
+            // reviewed-model aircraft (X-31, Su-27, Su-35, MiG-29, Rafale C,
+            // F/A-18) fly their base's dedicated model instead
+            // ([`super::AircraftModel::for_aircraft`]).
+            F15j => ("F-15J", "F15.SH"),
+            A7v => ("A-7A", "A7.SH"),
+            F16e => ("F-16", "F16E.SH"),
+            F16f => ("F-16", "F16F.SH"),
+            F5ee => ("F-5", "F5EE.SH"),
+            F5ev => ("F-5", "F5EV.SH"),
+            M2000e => ("M2000", "M20E.SH"),
             _ => return None,
         })
     }
@@ -172,6 +186,18 @@ impl VarietyFlightModel {
             Tu26 => 11. * 4. / 3.,
             Tu95 => 14. * 2. / 3.,
             Su34 => 26. / 3.,
+            // The variants batch (VAR-1, 2026-12-18): the gear low point of
+            // each shape, measured with the gear word set (not assumed from
+            // the base). The F-15J shares `F15.SH` (-27 units, 9 ft) and the
+            // A-7A `A7.SH` (-25); `F16E.SH` and `F16F.SH` -21 (as `F16.SH`),
+            // `F5EE.SH` and `F5EV.SH` -18 (as `F5E.SH`); `M20E.SH` -13 against
+            // `M20.SH` -12, scaled by the same height factor (13 units become
+            // 19.57, 6.52 ft).
+            F15j => 9.,
+            A7v => 25. / 3.,
+            F16e | F16f => 7.,
+            F5ee | F5ev => 18. / 3.,
+            M2000e => 13. / 3. * tore_formats::aircraft::scale::shape_axis_scale(a.id)[2],
             _ => unreachable!("registered variety identity"),
         };
         let mut tuning = Tuning {
