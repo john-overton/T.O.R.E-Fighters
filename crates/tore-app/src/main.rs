@@ -195,6 +195,7 @@ mod ui_text;
 mod ui_text_renderer;
 mod updates;
 mod v22_animation;
+mod variant_rebase;
 mod variety_animation;
 mod variety_rotors;
 mod vegetation;

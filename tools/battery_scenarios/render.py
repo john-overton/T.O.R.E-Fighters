@@ -887,4 +887,30 @@ def scenarios() -> list[Scenario]:
             timeout=180,
             notes="Calm runway start and a moving view of the pavement: the paint must be whole, with no flicker or z-fighting. The ignored GPU airport tests check depth and aircraft occlusion separately.",
         ),
+    ] + [
+        # VAR-3a (2026-12-18): the desert and forest siblings that own their shapes,
+        # each beside its base's skin scenario (render-f16a-skin, render-m2000-skin,
+        # render-f5e-skin).
+        Scenario(
+            name=f"render-{aircraft}-skin",
+            lane="flight",
+            args=["--free-flight", "--aircraft", aircraft, "--flight-view", "2", "--flight-look", "0,60", "--flight-zoom", "2", "--flight-devices", "1,0,0,0,0", "--capture-flight", f"{{work}}/{aircraft}-top.ppm", "--no-audio"],
+            env={"TORE_WEATHER_TIME": "12:00"},
+            window=True,
+            outputs=[f"{aircraft}-top.ppm", f"{aircraft}-under.ppm"],
+            expect=["Scene capture:"],
+            check=skin_capture_problems,
+            then=[
+                Step(["--free-flight", "--aircraft", aircraft, "--flight-view", "2", "--flight-look", "0,-60", "--flight-zoom", "2", "--flight-devices", "1,0,0,0,0", "--capture-flight", f"{{work}}/{aircraft}-under.ppm", "--no-audio"], window=True, timeout=180),
+            ],
+            timeout=180,
+            notes=f"{label} skin ({shape} and its own _{shape.split('.')[0]}.PIC) from above and below with the gear down: no underside shape shows through the top and the double-sided panels do not z-fight. The shape's E0 decal slots stay omitted rather than filled with skin (docs/formats/aircraft-variety.md, VAR-3a).",
+        )
+        for aircraft, label, shape in (
+            ("f16e", "F-16A (Desert)", "F16E.SH"),
+            ("f16f", "F-16A (Forest)", "F16F.SH"),
+            ("m2000e", "Mirage (Desert) 2000", "M20E.SH"),
+            ("f5ee", "F-5E (Desert)", "F5EE.SH"),
+            ("f5ev", "F-5E (Snow)", "F5EV.SH"),
+        )
     ]

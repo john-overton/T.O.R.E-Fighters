@@ -285,14 +285,19 @@ impl Control {
                         | Id::F15
                         | Id::F16C
                         | Id::F16A
+                        | Id::F16e
+                        | Id::F16f
                         | Id::Mig17
                         | Id::F104
                         | Id::Mig25
                         | Id::Mig31
                         | Id::M2000
+                        | Id::M2000e
                         | Id::F15E
                         | Id::Gripen
                         | Id::F5E
+                        | Id::F5ee
+                        | Id::F5ev
                         | Id::Mf1
                         | Id::Tornado
                         | Id::TornadoClean
@@ -390,14 +395,19 @@ impl Control {
                         | Id::F15
                         | Id::F16C
                         | Id::F16A
+                        | Id::F16e
+                        | Id::F16f
                         | Id::F104
                         | Id::Mig17
                         | Id::Mig25
                         | Id::Mig31
                         | Id::M2000
+                        | Id::M2000e
                         | Id::F15E
                         | Id::Gripen
                         | Id::F5E
+                        | Id::F5ee
+                        | Id::F5ev
                         | Id::Mf1
                         | Id::Tornado
                         | Id::TornadoClean
@@ -615,6 +625,11 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
         .get(&airframe.profile.shape)
         .ok_or_else(|| format!("missing {}", airframe.profile.shape))?;
     let raw = tore_formats::shape::Shape::parse(source_bytes)?;
+    // A sibling's faces are named by its base rig's addresses (VAR-3a).
+    let raw = match crate::variant_rebase::for_id(id) {
+        Some(rb) => rb.shape(raw),
+        None => raw,
+    };
     let a4e_sources = if id == AircraftId::A4E {
         Some(a4e::Sources::load(
             source_bytes,
@@ -770,14 +785,19 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
             | AircraftId::F15
             | AircraftId::F16C
             | AircraftId::F16A
+            | AircraftId::F16e
+            | AircraftId::F16f
             | AircraftId::F104
             | AircraftId::Mig17
             | AircraftId::Mig25
             | AircraftId::Mig31
             | AircraftId::M2000
+            | AircraftId::M2000e
             | AircraftId::F15E
             | AircraftId::Gripen
             | AircraftId::F5E
+            | AircraftId::F5ee
+            | AircraftId::F5ev
             | AircraftId::Mf1
             | AircraftId::Tornado
             | AircraftId::TornadoClean
@@ -1193,7 +1213,10 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
                 );
             }
         }
-        if id == AircraftId::F16C || id == AircraftId::F16A {
+        if matches!(
+            id,
+            AircraftId::F16C | AircraftId::F16A | AircraftId::F16e | AircraftId::F16f
+        ) {
             for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
                 f16::check(
                     control,
@@ -1238,9 +1261,10 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
                 );
             }
         }
-        if id == AircraftId::M2000 {
+        if matches!(id, AircraftId::M2000 | AircraftId::M2000e) {
             for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
                 m2000::check(
+                    id,
                     control,
                     *value,
                     (&raw.faces, reference, pose),
@@ -1282,9 +1306,10 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
                 );
             }
         }
-        if id == AircraftId::F5E {
+        if matches!(id, AircraftId::F5E | AircraftId::F5ee | AircraftId::F5ev) {
             for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
                 f5e::check(
+                    id,
                     control,
                     *value,
                     (&raw.faces, reference, pose),
@@ -1542,7 +1567,10 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
     if id == AircraftId::Av8 {
         failures.extend(av8::combinations(&airframe, &neutral, out)?);
     }
-    if id == AircraftId::F16C || id == AircraftId::F16A {
+    if matches!(
+        id,
+        AircraftId::F16C | AircraftId::F16A | AircraftId::F16e | AircraftId::F16f
+    ) {
         failures.extend(f16::combinations(&airframe, &neutral, out)?);
     }
     if id == AircraftId::F104 {
@@ -1563,7 +1591,7 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
     if id == AircraftId::F117 {
         failures.extend(f117::combinations(&airframe, &neutral, out)?);
     }
-    if id == AircraftId::M2000 {
+    if matches!(id, AircraftId::M2000 | AircraftId::M2000e) {
         failures.extend(m2000::combinations(&airframe, &neutral, out)?);
     }
     if id == AircraftId::F15E {
@@ -1572,7 +1600,7 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
     if id == AircraftId::Gripen {
         failures.extend(gripen::combinations(&airframe, &neutral, out)?);
     }
-    if id == AircraftId::F5E {
+    if matches!(id, AircraftId::F5E | AircraftId::F5ee | AircraftId::F5ev) {
         failures.extend(f5e::combinations(&airframe, &neutral, out)?);
     }
     if id == AircraftId::Mf1 {
