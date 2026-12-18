@@ -20125,3 +20125,19 @@ tops -0.67 to -0.65 ft), and no pair clips (0.00 ft). Unit test
 `the_snow_mig29_takes_the_mig29_layout_only_from_retail`; `variants_batch.rs` now pins the new positions. A live
 run fires 128 gun rounds and releases one AA-8. `--validate-ordnance` is unchanged: 70 aircraft, 29 stations, 7,540
 weapon placements, 351 tank placements, MiG-29 snow 173. Frames: `.local/m3-aircraft/frames/var3c/mig29v/stores-v2/`.
+
+## Variants batch integration (VAR-4, 2026-12-18)
+
+Integration, slice VAR-4 (`m3-variants`, worktree `T.O.R.E-Fighters-m3-var`), Claude Opus. The three slice
+branches were merged onto VAR-1 and VAR-2 in order, `m3-var3a`, `m3-var3b`, `m3-var3c`, one merge commit each.
+Every conflict was an append-only shared list: `tools/battery_scenarios/animation.py` `REVIEWED_AIRCRAFT` (the
+VAR-2 `f15j`, `a7v`, `f18c`, then 3a's five, 3b's five and 3c's three, each under its dated comment),
+`aircraft_animation_probe.rs` (the reviewed-scope id list: 3b's X-31 and Rafale ids, then 3c's Su-35, Su-27 and
+MiG-29 ids) and this file (the VAR-2 update, then the VAR-3a section, kept in slice order). No two slices changed
+the same function differently, so no logic needed reconciling. `REVIEWED_AIRCRAFT` now holds 72 profiles, one
+`flight-animation-<id>` scenario each. The pins did not move from VAR-1's: 70 aircraft, 29 recovered stations,
+7,540 weapon, 351 tank, 121 pod and 396 Cheat-only placements. The acceptance record, with the per-variant
+reuse and test tables, John's decisions and the integration results, is
+[the variants batch acceptance](../baselines/aircraft-variants.md). The living roster counts (docs that describe
+the current roster: 70 retail identities, 72 selectable profiles) were brought up to date in the same step; dated
+history keeps its old numbers.

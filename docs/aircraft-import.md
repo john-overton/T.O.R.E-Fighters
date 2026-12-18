@@ -33,8 +33,8 @@ linked research remains authoritative for byte layouts and native behavior.
 
 The [23-aircraft variety matrix](spec/aircraft-variety.md) now tracks the initial
 ports of transports, gunship, airborne radar aircraft, powered-lift aircraft,
-helicopters, fighters including all four F-4s, and airliners. There are 45 retail
-import identities plus F/A-XX. Source roots are [reviewed](formats/aircraft-variety.md);
+helicopters, fighters including all four F-4s, and airliners. There are 70 retail
+import identities (54 until the variants batch of 2026-12-18) plus F/A-XX. Source roots are [reviewed](formats/aircraft-variety.md);
 [flight validation](baselines/variety-flight.md) separates source configuration,
 fitted handling and remaining visual/systems work. Milestones live in the
 [roadmap](ROADMAP.md#aircraft-variety-import).
@@ -393,7 +393,7 @@ quantity; the seeds add no default ammunition or mass. The report labels them
 PT pointer. Missing required seed definitions fail the import with a reason.
 
 With the imported development profile, run `cargo run --locked -p tore-app --
---validate-ordnance --no-audio` for all 45 reviewed retail aircraft. It checks
+--validate-ordnance --no-audio` for all 70 reviewed retail aircraft. It checks
 source compatibility coverage, default and older-load preservation, weapon/tank
 replacement, accepted-load restoration and lightweight multiplayer validation.
 The battery scenario is `menus-ordnance-availability`. This validates current

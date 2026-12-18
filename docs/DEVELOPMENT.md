@@ -789,7 +789,7 @@ same source station rows as air-to-air. The name is retained as a snapshot alias
 For a source-backed F-14 tank selection, mass and accepted-restart check without
 a display, run `cargo run --locked -p tore-app -- --validate-tanks --aircraft f14
 --no-audio` with an imported development profile.
-For all 45 retail aircraft, `--validate-ordnance --no-audio` checks supported
+For all 70 retail aircraft, `--validate-ordnance --no-audio` checks supported
 weapon and tank compatibility, source station coverage, old loadouts and
 accepted-load restoration. The battery scenario is `menus-ordnance-availability`.
 Keep captures, logs and imported media under ignored directories. When using
