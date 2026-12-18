@@ -19983,3 +19983,47 @@ their own keys), the respawn search ("Hornet" finds the F/A-18C first), the F-5E
 family), the audio brake-cue name table, and `tools/test_flight_workflow.py` (`rafalee` is a choice now).
 
 **Pins.** `--validate-ordnance` on `m3-variants` (profile `profile-var` refreshed first): aircraft **70** (from 54), recovered weapon stations **29** (from 22), weapon placements **7,540** (from 5,228), tank placements **351** (from 257), designator pod placements **121** (from 81), Cheat-only placements **396** (from 284), 82 weapon and 9 tank records. Per-aircraft weapon placements: F-15J 137, A-7A 109, F/A-18C 170, F-16 desert and forest 133 each, X-31 desert, forest and snow 140 each, F-5E desert and snow 71 each, Mirage 2000 desert 174, Rafale desert 177 and M 177, Su-35 Forest 185, Su-27 snow 182, MiG-29 snow 173 (sum +2,312). Dated in `ordnance_audit.rs`, the `menus-ordnance-availability` expected line, `a2g_catalog.py` and `test_battery_a2g.py`; see [ordnance availability](../baselines/ordnance-availability.md#the-variants-batch-pins-var-1-2026-12-18).
+
+## Update (VAR-3c, 2026-12-18): the Su-35 Forest, Su-27 sibling and MiG-29 snow get their own rigs
+
+`SU35B.SH`, `SU27V.SH` and `MIG2V.SH` are separate hand-built shapes, so each now has its own animation module
+(`su35b_animation.rs`, `su27v_animation.rs`, `mig29v_animation.rs`), registered as `SpecificRig::Su35b`, `Su27v`
+and `Mig29v` in `variety_animation.rs`. They replace the gear-only interim rig of VAR-1; the interim rows are kept
+because they still pin layout, scale and the clearance offsets. Flight, sensors and HUD keep reading the base
+through `AircraftId::base()`.
+
+- **Su-35 Forest.** The Su-35's control laws on the sibling's own addresses: all-moving tails and canards turn
+  whole about a lateral spindle, fins split at a fitted hinge into a fixed front and a whole rudder, flaps and
+  ailerons morph to their own down poses, brake, flame and 16-plate gear. The right flap is the sibling's own
+  face (not the Su-35's shared pentagon). The right aileron tip is at x 70 against 71 on the left, a source
+  asymmetry kept as is.
+- **Su-27 sibling.** The Su-27's laws shifted by the sibling's 5 unit offset: tails, fins, flaps, ailerons,
+  slats (`41f4`, six words, no spare), brake and gear. The right flap's down pose has one vertex 1 unit off in x
+  against the neutral pose in the source; the rig moves z only and the load check allows that one unit.
+- **MiG-29 snow.** A much simpler shape (121 faces, two state words). It models stabilators, fins, gear and
+  nozzles only. Stabilators take pitch and differential roll; the single fin plate per side is split at a fitted
+  hinge into a fixed front and a whole rudder (the MiG-29's precedent). The shape has no flaps, ailerons, airbrake
+  or canards, so those are reported as not applicable and not invented (the probe verifies they move nothing).
+  The stabilator root keeps a 1.34 ft seam at full deflection, the accepted unpinned-root gap of the base.
+
+**Shape review (all three).** Faces: 332, 146 and 121 exterior faces, every face on its own `_SU35B.PIC`,
+`_SU27V.PIC` and `_MIG2V.PIC`; damage shapes A to D (Su-35: 307, 166, 355, 60 faces; Su-27: 128 up to 28 at D;
+MiG-29: 125 down to 26 at D) and shadows (18, 4 and 6 faces) load. Top, under, side and rear frames at smooth and
+`TORE_WEATHER_SMOOTH=0` and damage previews 0.6 and 1.0 show no show-through and no decal-slot misuse. The bases
+have no `render-*-skin` scenario, so none was added. Frames: `.local/m3-aircraft/frames/var3c/<id>/`.
+
+**Stores.** Su-35 Forest default rows 5 and 6 (FAB-1000 tunnel, FAB-500 pair, decision 7): both hang at their
+record positions with no clip (0.00 ft, pylon depth 0.17 ft), unlike the Su-35's own AAML rows that clip 0.38 ft;
+live releases of both leave the aircraft (payload 6,001 to 3,729 lb and 4,908 lb). The wingtip AA-11B still clips
+0.80 ft as on the Su-35 (inherited). MiG-29 snow: rows 5, 6 and 7 are three AA-8 pairs that all resolve to the same
+record point (16.67, -3.33, -1.67 ft), so they draw on top of each other as one pair (retail data, the base spreads
+them to 6.67, 8.33 and 16.67); no clip (0.00 ft). The appended `M396.GAS` centreline row with a tank loaded sits at
+(0, -2.25, -2.00 ft) with no clip. The gun record is (-5, -5, -5), mid-fuselage, where the base's is 60 forward;
+rounds leave from that record point (the shape has no modelled gun port).
+
+**Su-27 eye point.** No camera reads the record's `viewOffset` for any aircraft (`mirrors.rs` says the same), so
+the sibling's (0, 10, 60) against (0, 20, 60) changes nothing. No camera code was added.
+
+**Tests.** `--animation-probe` for the three: 0 required failures (336, 150 and 129 neutral faces). Scenarios
+`flight-animation-su35b`, `-su27v` and `-mig29v` appended with their sweeps. Smoke `--headless-flight 600`: 0
+non-finite for all three.

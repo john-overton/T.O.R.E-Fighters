@@ -541,6 +541,9 @@ fn specification(id: Id) -> Option<Spec> {
             ),
             // SU35B.SH: five words as `SU35.SH` (plume, airbrake, gear, two
             // flap words), gear adds 18 faces.
+            // Update (VAR-3c, 2026-12-18): the three sibling rows below now only
+            // pin the layout, the scale and `supported`; the rigs are
+            // `su35b_animation`, `su27v_animation` and `mig29v_animation`.
             Id::Su35b => (
                 27418,
                 332,
@@ -627,6 +630,10 @@ enum SpecificRig {
     Su25(crate::su25_animation::Rig),
     Su27(crate::su27_animation::Rig),
     Su35(crate::su35_animation::Rig),
+    /// VAR-3c (2026-12-18): the sibling shapes' own rigs.
+    Su35b(crate::su35b_animation::Rig),
+    Su27v(crate::su27v_animation::Rig),
+    Mig29v(crate::mig29v_animation::Rig),
     A310(crate::a310_animation::Rig),
     C130(crate::c130_animation::Rig),
     Ac130(crate::ac130_animation::Rig),
@@ -784,6 +791,33 @@ impl Rig {
                     id,
                     scale,
                     SpecificRig::Su27(rig),
+                    shape,
+                ));
+            }
+            Id::Su35b => {
+                let (rig, shape) = crate::su35b_animation::Rig::load(bytes, shape)?;
+                return Ok(Self::with_specific(
+                    id,
+                    scale,
+                    SpecificRig::Su35b(rig),
+                    shape,
+                ));
+            }
+            Id::Su27v => {
+                let (rig, shape) = crate::su27v_animation::Rig::load(bytes, shape)?;
+                return Ok(Self::with_specific(
+                    id,
+                    scale,
+                    SpecificRig::Su27v(rig),
+                    shape,
+                ));
+            }
+            Id::Mig29v => {
+                let (rig, shape) = crate::mig29v_animation::Rig::load(bytes, shape)?;
+                return Ok(Self::with_specific(
+                    id,
+                    scale,
+                    SpecificRig::Mig29v(rig),
                     shape,
                 ));
             }
@@ -1215,6 +1249,9 @@ impl Rig {
                 SpecificRig::Su25(_) => crate::su25_animation::flame(address),
                 SpecificRig::Su27(_) => crate::su27_animation::flame(address),
                 SpecificRig::Su35(_) => crate::su35_animation::flame(address),
+                SpecificRig::Su35b(_) => crate::su35b_animation::flame(address),
+                SpecificRig::Su27v(_) => crate::su27v_animation::flame(address),
+                SpecificRig::Mig29v(_) => crate::mig29v_animation::flame(address),
                 SpecificRig::Su34(_) => crate::su34_animation::flame(address),
                 SpecificRig::Yak141(_) => crate::yak141_animation::flame(address),
                 SpecificRig::V22(_) => crate::v22_animation::flame(address),
@@ -1299,6 +1336,9 @@ impl Rig {
                 SpecificRig::Su25(rig) => rig.animate(source, state),
                 SpecificRig::Su27(rig) => rig.animate(source, state),
                 SpecificRig::Su35(rig) => rig.animate(source, state),
+                SpecificRig::Su35b(rig) => rig.animate(source, state),
+                SpecificRig::Su27v(rig) => rig.animate(source, state),
+                SpecificRig::Mig29v(rig) => rig.animate(source, state),
                 SpecificRig::Su34(rig) => rig.animate(source, state),
                 SpecificRig::A310(rig) => rig.animate(source, state),
                 SpecificRig::C130(rig) => rig.animate(source, state),

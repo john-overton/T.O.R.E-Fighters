@@ -37,13 +37,16 @@ mod mig21;
 mod mig23;
 mod mig25;
 mod mig29;
+mod mig29v;
 mod mig31;
 mod rafale;
 mod rotorcraft;
 mod su25;
 mod su27;
+mod su27v;
 mod su34;
 mod su35;
+mod su35b;
 mod tornado;
 mod tu160;
 mod tu26;
@@ -52,6 +55,8 @@ mod v22;
 mod x31;
 mod yak141;
 
+/// A reviewed per-aircraft witness check (VAR-3c).
+type ProbeCheck = fn(Control, f64, (&[Face], &[Face], &[Face]), f32, &mut Metrics);
 const EPSILON: f32 = 0.0001;
 const CELL_WIDTH: usize = 256;
 const CELL_HEIGHT: usize = 192;
@@ -228,6 +233,13 @@ impl Control {
             // interim bay pose are `Required` below. It has no afterburner and no
             // airbrake word (brake and exhaust below).
             Self::Aileron | Self::Flaps if id == Id::F117 => Expectation::Unsupported,
+            // VAR-3c (2026-12-18): MIG2V.SH draws no flap panel (each wing is one
+            // facet) and no airbrake word, so the flap lever and the brake move
+            // nothing and the probe requires that they stay that way. Its
+            // stabilators are the elevator and, with the fitted differential,
+            // the aileron; the fin's fitted rudder and the plume are `Required`.
+            Self::Flaps if id == Id::Mig29v => Expectation::Unsupported,
+            Self::Brake if id == Id::Mig29v => Expectation::Unsupported,
             Self::Elevator | Self::Rudder | Self::Aileron | Self::Flaps => Expectation::Required,
             Self::Gear if matches!(id, Id::Ah64 | Id::Ch47) => Expectation::Unsupported,
             Self::Gear => Expectation::Required,
@@ -268,6 +280,9 @@ impl Control {
                         | Id::Su35
                         | Id::Su34
                         | Id::Mig21
+                        | Id::Su35b
+                        | Id::Su27v
+                        | Id::Mig29v
                 ) =>
             {
                 Expectation::Required
@@ -773,6 +788,9 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
             | AircraftId::Tu26
             | AircraftId::Tu95
             | AircraftId::Su34
+            | AircraftId::Su35b
+            | AircraftId::Su27v
+            | AircraftId::Mig29v
     ) {
         "reviewed-controls-and-attachments"
     } else {
@@ -932,6 +950,23 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
                     scale,
                     metric,
                 );
+            }
+        }
+        for (own, check) in [
+            (AircraftId::Su35b, su35b::check as ProbeCheck),
+            (AircraftId::Su27v, su27v::check as ProbeCheck),
+            (AircraftId::Mig29v, mig29v::check as ProbeCheck),
+        ] {
+            if id == own {
+                for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                    check(
+                        control,
+                        *value,
+                        (&raw.faces, reference, pose),
+                        scale,
+                        metric,
+                    );
+                }
             }
         }
         if id == AircraftId::Su34 {
@@ -1483,6 +1518,12 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
     }
     if id == AircraftId::Su34 {
         failures.extend(su34::combinations(&airframe, &neutral, out)?);
+    }
+    if id == AircraftId::Su35b {
+        failures.extend(su35b::combinations(&airframe, &neutral, out)?);
+    }
+    if id == AircraftId::Su27v {
+        failures.extend(su27v::combinations(&airframe, &neutral, out)?);
     }
     if let Some(source) = &a4e_sources {
         failures.extend(a4e::combinations(source, &airframe, &neutral, out)?);
