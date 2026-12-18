@@ -20027,3 +20027,16 @@ the sibling's (0, 10, 60) against (0, 20, 60) changes nothing. No camera code wa
 **Tests.** `--animation-probe` for the three: 0 required failures (336, 150 and 129 neutral faces). Scenarios
 `flight-animation-su35b`, `-su27v` and `-mig29v` appended with their sweeps. Smoke `--headless-flight 600`: 0
 non-finite for all three.
+
+Update (VAR-3c, 2026-12-18, John's answers): the MiG-29 snow's gun and AA-8 stations take the regular MiG-29's.
+Retail `MIG29V.PT` has the gun at (-5, -5, -5) and all three AA-8 rows at (50, -10, -5), so the three pairs drew on
+top of each other. John: "Spread like the MiG-29" and "Use the MiG-29's position". `stations::adjust_defaults`
+now calls `mig29v_layout`, which sets the gun to (-5, -5, 60) and the rows to x 20, 25 and 50 (record units, 6.67,
+8.33 and 16.67 ft out), keeping every row's store, count, mask and weight class. It applies only while the nine rows
+still hold the retail positions, so an edited record keeps its own, and repeating it changes nothing. The standard
+pylon rules fit each pair to the snow shape's own wing: the audit reads the wing underside at 0.70 to 0.73 ft
+below the record plane under the two inner pairs and 0.67 ft under the outer one, hangs the pylon top on it (hanger
+tops -0.67 to -0.65 ft), and no pair clips (0.00 ft). Unit test
+`the_snow_mig29_takes_the_mig29_layout_only_from_retail`; `variants_batch.rs` now pins the new positions. A live
+run fires 128 gun rounds and releases one AA-8. `--validate-ordnance` is unchanged: 70 aircraft, 29 stations, 7,540
+weapon placements, 351 tank placements, MiG-29 snow 173. Frames: `.local/m3-aircraft/frames/var3c/mig29v/stores-v2/`.
