@@ -1370,6 +1370,13 @@ Deferred, with no round yet:
 
 This is the base game.  Tagged as 1.0.
 
+**Status (2026-12-19):** in development. The "remaining aircraft" item is well
+under way and ships in v0.2.3: 70 reviewed retail aircraft plus the F/A-XX
+concept, 72 selectable profiles, including the bombers (with the retail
+bomber pilot and one AI gunner per turret), transports, radar aircraft,
+airliners and the variants. Missions, campaigns, carrier operations and the
+encyclopedia are still to come.
+
 Work:
 - Importer: M, MT, and campaign structures across all Anthology titles, plus Pro Mission Creator files.
 - Mission loader, triggers, objectives, scoring, and events.
