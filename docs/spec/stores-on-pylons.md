@@ -3544,6 +3544,14 @@ A row is one whole bay. The Mk 82 row and the Paveway III row of a bay are **alt
 (`bays::ALTERNATIVES`): loading one empties the other in `Loadout::select`, `change` and
 `transfer`, and `validate_for_editing` refuses both loaded.
 
+Update (2026-12-19, 0.2.3 release fix, agent decision, **opinionated**): `transfer` no longer
+empties the other row. Dragging one store from a loaded Mk 82 row into the Paveway III row of the
+same bay emptied the source row, so 31 of 32 Mk 82 vanished (`--validate-creator`). A station drag
+now never empties a third station: a drag into a bay row whose other row would still hold stores is
+refused with "A bay holds one of its two rows, not both. Unload the other row first.", and both
+stations keep their loads. Dragging a row's last stores into the other row of its own bay moves
+them. A catalog drop (`select`) and `change` still empty the other row, as before.
+
 **The grid** (`bays::GRIDS`, `hardpoints::grid_point`, `grid_cells`, `grid_capacity`; carried
 in the rack's `tip` as [width, length] and its `over[0]` as the ceiling, fields a magazine does not
 otherwise use). A row with a grid places store `slot` of `loaded` stores by the store's size

@@ -348,26 +348,20 @@ impl Loadout {
     /// other row of its bay (its quantity goes; the station keeps its count, as a
     /// station unloaded in the editor does).
     fn clear_bay_alternative(&mut self, slot: usize) {
-        let Some(row) = self
-            .configuration
-            .hardpoint_slots
-            .iter()
-            .position(|s| *s == Some(slot))
-        else {
-            return;
-        };
         if self.quantities[slot] == 0 {
             return;
         }
-        if let Some(Some(other)) = super::bays::alternative(self.aircraft, row).map(|other| {
-            self.configuration
-                .hardpoint_slots
-                .get(other)
-                .copied()
-                .flatten()
-        }) {
+        if let Some(other) = self.bay_alternative(slot) {
             self.quantities[other] = 0;
         }
+    }
+    /// The weapon station that shares station `slot`'s bay and must stay
+    /// empty while `slot` is loaded ([`super::bays::alternative`]), if any.
+    pub fn bay_alternative(&self, slot: usize) -> Option<usize> {
+        let slots = &self.configuration.hardpoint_slots;
+        let row = slots.iter().position(|s| *s == Some(slot))?;
+        let other = super::bays::alternative(self.aircraft, row)?;
+        slots.get(other).copied().flatten()
     }
     fn clear_tank_on_weapon_slot(&mut self, slot: usize) -> Result<()> {
         self.clear_bay_alternative(slot);
@@ -697,6 +691,18 @@ impl Loadout {
         } else {
             moved
         };
+        // A drag moves stores from one station to another and never empties
+        // a third: into a bay row whose other row still holds stores, it is
+        // refused rather than emptying that row (B-2, 2026-12-19). Dragging
+        // a row's last stores into the other row of its own bay is a move.
+        if moved > 0
+            && let Some(other) = self.bay_alternative(target)
+            && self.quantities[other] > if other == source { moved } else { 0 }
+        {
+            return Err(super::invalid(
+                "A bay holds one of its two rows, not both. Unload the other row first.",
+            ));
+        }
         if moved > 0 {
             self.configuration.stations[target].weapon = weapon.clone();
             self.configuration.stations[target].count = capacity as u16;

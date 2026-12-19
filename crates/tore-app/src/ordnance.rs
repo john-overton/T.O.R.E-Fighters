@@ -2546,6 +2546,13 @@ fn check_station_transfer(
         };
         available.min(step)
     };
+    // A bay holds one of its two rows (the B-2's): a drag into a row whose
+    // other row would keep stores is refused, so nothing moves and nothing
+    // is lost. Taking a row's last stores into its own bay's other row moves.
+    let moved = match before.bay_alternative(target) {
+        Some(other) if before.quantities[other] > if other == source { moved } else { 0 } => 0,
+        _ => moved,
+    };
     let mut expected = LoadoutSpec::of(before);
     if expected.stations[target].quantity != 0 {
         return Err("station transfer probe needs an empty weapon destination".into());
@@ -3584,6 +3591,53 @@ mod tests {
         let mut split = single.clone();
         split.quantities = vec![0, 1, 500];
         assert!(check_station_transfer(&single, &split, 0, 1).is_err());
+    }
+    /// 0.2.3 release blocker (2026-12-19): dragging a store from a loaded B-2
+    /// bay row into the other row of the same bay emptied the source row, so
+    /// `--validate-creator` saw 31 of 32 Mk 82 vanish. A bay holds one of its
+    /// rows, so that drag is refused, unless it takes the row's last store. A
+    /// drag into a row whose bay partner is another loaded station is refused
+    /// too, so that station keeps its stores.
+    #[test]
+    fn a_drag_into_a_b2_bay_row_never_empties_the_other_row() {
+        use tore_formats::aircraft::AircraftId;
+        // `B2.PT` rows 5 and 7 share the left bay, 6 and 8 the right; row 3 has
+        // no bay partner. Slots 0, 1 and 2 sit on the three listed rows.
+        for (rows, supply, expected, refused) in [
+            ([5, 7, 6], 3, [3, 0, 500], true),
+            ([5, 7, 6], 1, [0, 1, 500], false),
+            ([5, 8, 6], 3, [3, 0, 500], true),
+            ([5, 6, 3], 3, [2, 1, 500], false),
+        ] {
+            let mut ui = fixture();
+            ui.loadout.aircraft = AircraftId::B2;
+            ui.loadout.configuration.aircraft = AircraftId::B2;
+            let mut slots = vec![None; 9];
+            for (slot, row) in rows.into_iter().enumerate() {
+                slots[row] = Some(slot);
+            }
+            ui.loadout.configuration.hardpoint_slots = slots;
+            ui.loadout.quantities[0] = supply;
+            let before = ui.loadout.clone();
+            let mut pixels = vec![0; WIDTH * HEIGHT * 4];
+            let from = source_station_point(&mut ui, 0, &mut pixels).unwrap();
+            let to = source_station_point(&mut ui, 1, &mut pixels).unwrap();
+            drag(&mut ui, from, to);
+            assert_eq!(ui.loadout.quantities, expected, "rows {rows:?}, {supply}");
+            assert_eq!(ui.message.is_some(), refused, "rows {rows:?}, {supply}");
+            assert_eq!(
+                check_station_transfer(&before, &ui.loadout, 0, 1).unwrap(),
+                expected[1],
+                "rows {rows:?}, {supply}"
+            );
+            // The old outcome, the source row emptied for one moved store,
+            // stays a failure of the creator check.
+            if refused {
+                let mut lost = before.clone();
+                lost.quantities = vec![0, 1, if rows[1] == 8 { 0 } else { 500 }];
+                assert!(check_station_transfer(&before, &lost, 0, 1).is_err());
+            }
+        }
     }
     const AIM9M_WORDS: &str = "Not everyone has the AIM-9M: Hawk's game has no AIM-9M.";
     #[test]

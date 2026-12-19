@@ -500,6 +500,10 @@ and 100 above 300. Transfers stop at the available source quantity and free
 destination capacity. A different destination weapon is replaced. Incompatible
 drops preserve both stations and display the existing compatibility notice.
 Dropping onto the source station leaves its quantity unchanged.
+Update (2026-12-19, agent decision): a station drag never empties a third
+station. Into a bay row whose other row would still hold stores (the B-2's
+Mk 82 and Paveway III rows of one bay), the drop is refused and both stations
+keep their loads ([B-2 weapon bays](stores-on-pylons.md#b-2-weapon-bays-b2-5-2026-11-15)).
 
 Dropping a station weapon anywhere in the eight-card catalog area, including
 unused card spaces, empties that station completely. Other releases leave the
