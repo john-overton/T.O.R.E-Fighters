@@ -60,6 +60,7 @@ fn interactive_arguments(args: impl Iterator<Item = OsString>) -> bool {
                     | "--ai-roster-probe-ticks"
                     | "--rotor-probe"
                     | "--sensor-summary"
+                    | "--loadperf-probe"
                     | "--validate-creator"
                     | "--validate-weather"
                     | "--validate-maps"

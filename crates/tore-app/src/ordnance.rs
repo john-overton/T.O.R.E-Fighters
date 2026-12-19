@@ -317,6 +317,15 @@ impl Ordnance {
         self.message = Some(words);
         true
     }
+    /// The weapons the page's catalog offers this load (flight support and
+    /// the station rules applied), for the loaded-performance probe.
+    pub(crate) fn catalog_weapons(&self) -> &[Weapon] {
+        &self.catalog
+    }
+    /// The external tanks the page's catalog offers this load.
+    pub(crate) fn catalog_tanks(&self) -> &[tore_sim::combat::live::TankStore] {
+        &self.tank_catalog
+    }
     /// Whether the lobby's page may use Cheat loading.
     pub fn cheat_allowed(&self) -> bool {
         !self.lobby || self.lobby_cheat
