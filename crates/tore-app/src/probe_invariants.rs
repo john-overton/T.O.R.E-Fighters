@@ -44,6 +44,15 @@ const TOUCHING_FT: f64 = 60.;
 const FLAP_TICKS: u64 = 360;
 const FLAP_ACTIVITY_CHANGES: usize = 30;
 const FLAP_PITCH_REVERSALS: usize = 60;
+/// How far outside a slewed gun's arcs (a bomber's tail gun) a round may
+/// leave, degrees: the gunner's lag at the barrel's top swing rate (6), the
+/// most a burst's aim error and a round's scatter add (3.5 and 1.2), and
+/// a tick of the bomber's turn. A round outside this went where the
+/// mount cannot point.
+const SLEWED_ROUND_MARGIN_DEG: f64 = 12.;
+/// How far outside the arcs a slewed gun's target may be when it fires,
+/// degrees: the gunner sees its target at most a tick or two late.
+const SLEWED_TARGET_MARGIN_DEG: f64 = 5.;
 /// An aircraft in an airfield phase below this height above the surface is
 /// on its wheels for the pavement check, feet.
 const GROUND_AGL_FT: f64 = 20.;
@@ -94,6 +103,12 @@ pub struct ProbeInvariants {
     /// Alive aircraft positions after the previous tick.
     previous_positions: BTreeMap<u32, [f64; 3]>,
     seen_projectiles: BTreeSet<u32>,
+    /// Gun rounds a slewed mount fired, how many had a target the probe
+    /// could place, and how many left outside the arcs or at a target
+    /// outside them (the closing `AI probe slewed guns:` line).
+    slewed_rounds: u64,
+    slewed_with_target: u64,
+    slewed_out_of_arc: u64,
     anomalies: u32,
     samples: u64,
     kinds: BTreeMap<&'static str, u32>,
@@ -121,13 +136,16 @@ impl ProbeInvariants {
         }
     }
 
-    /// Check every AI aircraft after a whole probe tick.
+    /// Check every AI aircraft after a whole probe tick. `player` is the
+    /// scripted player's aircraft id and position, which a tail gunner may
+    /// aim at.
     pub fn observe(
         &mut self,
         tick: u64,
         bridge: &ai_wings::AiWings,
         combat: &combat::Combat,
         world: &terrain::Terrain,
+        player: Option<(u32, [f64; 3])>,
     ) {
         let cell = f64::from(tore_formats::theater::CELL_FEET);
         let extent = [
@@ -467,6 +485,14 @@ impl ProbeInvariants {
         for p in &state.projectiles {
             if self.seen_projectiles.insert(p.id) && p.owner != 0 {
                 fresh.push(p.owner);
+                if p.gun_round.is_some() {
+                    self.slewed_round(tick, bridge, p, |id| {
+                        player
+                            .filter(|(player, _)| *player == id)
+                            .map(|(_, position)| position)
+                            .or_else(|| bridge.mission().actor(id).map(|a| a.flight().position))
+                    });
+                }
             }
         }
         for owner in fresh {
@@ -481,6 +507,85 @@ impl ProbeInvariants {
                     .map_or_else(|| format!("id {owner}"), |s| s.label());
                 self.flag(tick, owner, &label, "dead aircraft fired", String::new());
             }
+        }
+    }
+
+    /// A gun round fresh this tick: when its mount is slewed (the B-52's,
+    /// Tu-26's and Tu-95's tail guns), the round must leave inside the
+    /// mount's arcs and its target (the gunner's, [`AiActor::gun_target`])
+    /// must be inside them. `position` finds an aircraft's position by id.
+    ///
+    /// [`AiActor::gun_target`]: tore_sim::ai::mission::AiActor::gun_target
+    fn slewed_round(
+        &mut self,
+        tick: u64,
+        bridge: &ai_wings::AiWings,
+        round: &tore_sim::combat::live::Projectile,
+        position: impl Fn(u32) -> Option<[f64; 3]>,
+    ) {
+        let Some(actor) = bridge.mission().actor(round.owner) else {
+            return;
+        };
+        let Some(slew) = actor
+            .stations()
+            .iter()
+            .find(|s| usize::from(s.station.0) == round.station)
+            .map(|s| s.slew)
+            .filter(|slew| slew.is_slewed())
+        else {
+            return;
+        };
+        self.slewed_rounds += 1;
+        let f = actor.flight();
+        let body = tore_sim::attitude::Basis::new(f.yaw, f.pitch, f.bank);
+        let mount = slew.basis(body);
+        // Heading and pitch off the mount's rest direction, degrees; behind
+        // the mount reads more than 90 degrees of heading.
+        let off = |v: [f64; 3]| {
+            let forward = tore_sim::attitude::dot(v, mount.forward);
+            let right = tore_sim::attitude::dot(v, mount.right);
+            let up = tore_sim::attitude::dot(v, mount.up);
+            [
+                right.atan2(forward).to_degrees(),
+                up.atan2(forward.hypot(right)).to_degrees(),
+            ]
+        };
+        let limit = slew.limit.map(f64::to_degrees);
+        let outside = |angles: [f64; 2], margin: f64| {
+            angles[0].abs() > limit[0] + margin || angles[1].abs() > limit[1] + margin
+        };
+        let fired = off(round.direction);
+        // A gun round carries no target of its own: the gunner's is the
+        // actor's gun target, placed where it really is.
+        let gun_target = actor.gun_target();
+        let target_id = round.target.or(gun_target.map(|t| t.id));
+        let target = target_id
+            .and_then(|id| position(id).or(gun_target.filter(|t| t.id == id).map(|t| t.position)))
+            .map(|at| off(std::array::from_fn(|i| at[i] - f.position[i])));
+        self.slewed_with_target += u64::from(target.is_some());
+        let round_out = outside(fired, SLEWED_ROUND_MARGIN_DEG);
+        let target_out = target.is_some_and(|t| outside(t, SLEWED_TARGET_MARGIN_DEG));
+        if round_out || target_out {
+            self.slewed_out_of_arc += 1;
+            let label = bridge
+                .slot(round.owner)
+                .map_or_else(|| format!("id {}", round.owner), |s| s.label());
+            self.flag(
+                tick,
+                round.owner,
+                &label,
+                "tail gun fired out of arc",
+                format!(
+                    "station={} round_off_deg=[{:.1}, {:.1}] target={:?} target_off_deg={} arcs_deg=[{:.1}, {:.1}]",
+                    round.station,
+                    fired[0],
+                    fired[1],
+                    target_id,
+                    target.map_or_else(|| "-".into(), |t| format!("[{:.1}, {:.1}]", t[0], t[1])),
+                    limit[0],
+                    limit[1],
+                ),
+            );
         }
     }
 
@@ -504,6 +609,13 @@ impl ProbeInvariants {
             speed / 1.68781,
             kinds.join(", ")
         );
+        // Only a probe in which a tail gun fired prints this line.
+        if self.slewed_rounds > 0 {
+            println!(
+                "AI probe slewed guns: rounds={} with_target={} out_of_arc={}",
+                self.slewed_rounds, self.slewed_with_target, self.slewed_out_of_arc
+            );
+        }
         if self.report_pavement {
             println!(
                 "AI probe pavement: ground_samples={} off_pavement={}",

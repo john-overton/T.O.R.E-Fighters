@@ -1676,3 +1676,98 @@ failed (`--ecm-failed`), keeping SAM-3's clean open-bay test; `ai-strike-jammer-
 Update (RADAR-MERGE, 2026-11-17) to the SAM-3 "Not modelled" row above ("Jamming is SAM-2's ... returns 1 today"): wired,
 see this section. To "Which aircraft change": with a working jammer the B-1B, F-22N and Rafale now leave the full-size SA-6
 ring too.
+
+## Update SA6-ABORT (2026-12-19): defended targets
+
+**T.O.R.E opinionated change requested by John on 2026-12-19** ("Same for the issues found against SA-6s. This should
+be 0.2.3 let's go ahead and address it"), from the SAM-3 review: a B-52 or an F-15E with an AGM-65G against a target
+an SA-6 stands 4,000 ft beyond planned no stand-off (the SA-6's ring for a signature-100 aircraft, 69,500 ft in the
+battery layout, outreaches the store's 30,000 ft zone) and was shot down without a release. The rule below is John's
+request; every detail is an agent decision (labelled).
+
+**Retail.** Retail FA's AI reads no threat rings and plans no stand-off: its only threat geometry is the evade test
+(20,000 ft, 30 miles, 100 degrees, [ST-R](../formats/ai.md#strike-maneuvers-steering-frame-and-orbit)), so a retail
+striker flies its pass into an SA-6's reach. The manual's Wild Weasel mission (p. 169) is the only SAM tactic it names.
+No retail evidence was found for an AI that breaks off a defended attack, so nothing here is retail. The nearest earlier
+decision is John's helicopter rule of 2026-10-12: "a SAM whose ring covers every firing point blocks the attack"
+([Helicopter threat awareness](#helicopter-threat-awareness)).
+
+**What the B-52 and F-15E did before** (`ai-strike-stealth-sa6`, base f83f08a9): the B-52 has no list that shows the
+SA-6 and never knew it (three `SHOT ... known=no`): it flew in, defended from 41 s, was hit twice, jettisoned its
+twelve AGM-65G, turned for home and was shot down at 138 s at the ring's edge (69,431 ft from the site). The F-15E saw
+the SA-6 on its A-G radar at 36 s, 53,098 ft from it and already inside the ring, made no plan, flew on, was shot at
+40 and 55 s and was lost at 67 s, 25,201 ft from the site. Neither released.
+
+**The candidates** (the coordinator's order), and why the last one:
+
+| Candidate | Outcome |
+| --- | --- |
+| (a) Plan with the jammed ring, as the B-2 does | No help: both jam, but at the worst aspect their echo beats the jammer's noise out to the SA-6's whole band, so their jammed ring is the clean one ([RADAR-MERGE](#update-radar-merge-2026-11-17-jammed-threat-rings)) |
+| (b) Take the SAM first (SEAD on the way in) | Neither carries a store that reaches the SA-6 from outside its ring; a HARM carrier already takes the radars first ([SEAD](#sead)) |
+| (c) A low-level, terrain-masked ingress | The SA-6 sees nothing under 500 ft above it, but the planner has no low ingress for fixed-wing strikers, its rings ignore height, and heavies bomb from 5,000 ft up (John, 2026-10-11). A new pass type: a question for John, not this fix |
+| (d) Abort cleanly rather than enter the ring | **Chosen.** It is the rule John set for helicopters, it needs no new pass, and it is what a player expects of a wingman who cannot reach the target safely |
+
+**The rule.**
+
+| Rule | Value | Label |
+| --- | --- | --- |
+| Defended target | A fixed-wing striker (fighter, attack, heavy) whose selected store is a stand-off store (a seeker missile, a JDAM, a laser store on another's spot), with a known land defence whose own reach covers the target, and no reliable range within the store's reach whose release point and turn away stand outside every ring ([stand-off reach](#stand-off-reach)) | opinionated (John, 2026-12-19) |
+| What it does | It does not press into the ring. It takes another target that ring does not cover (the usual target choice), turning toward it; with none it flies straight away from the site, as the exit flies (climbing at maximum speed), until it is outside the ring, and then its strike is done and the mission sends it home | rule opinionated (John, 2026-12-19); the way out opinionated (agent) |
+| Radio | "Target defended, switching targets" or "Target defended, RTB": the helicopters' wing lines, said once, and an `ai.strike` event (`threat_retarget`, `threat_home`); the driver prints a `THREAT` line | opinionated (agent) |
+| Memory | The defence is remembered: no target its ring covers is taken again while the defence stays known; when it is destroyed or forgotten, those targets may be taken again (checkpointed with the strike) | opinionated (agent) |
+| No hold-off | Unlike a helicopter, a jet does not circle outside the ring for three minutes waiting for SEAD; it decides at once | opinionated (agent); open for John |
+| Not while committed | Inside the committed-to-release window (5 s) the run releases first, as for any new threat | spec-derived (John, 2026-10-28) |
+| Ships do not make a target defended | Only a land site's ring counts. A target that only ships' rings cover (an anti-ship strike, whose target defends itself) is pressed as before: the Tu-95, Tu-26 and Tu-160 still fire their AS-16 at the Krivak from 27,500 ft, inside the fleet's rings, and hit | opinionated (agent): keeps the accepted anti-ship runs; open for John |
+| SEAD presses | An anti-radiation store goes for the radars as before ([SEAD](#sead)), whatever ring outranges it: the Wild Weasel's job is the site itself | opinionated (agent) |
+| Unchanged | Unguided bombs, rockets and guns (no stand-off: they press with the pop-up or the raised heavy floor, as before); a takeover; helicopters and the gunship (their own rules) | opinionated (John, 2026-10-29), unchanged |
+
+**Two related fixes of the same kind** (agent decisions, fitted):
+
+| Rule | Value | Label |
+| --- | --- | --- |
+| A radar that locks a striker gives itself away | A surface radar painting a fixed-wing striker (its battery locked on it, bright on the RWR) is known from the next refresh, with the launchers it guides for, as a helicopter's has been since slice H4. Before 0.2.3 a fixed-wing striker kept to its own lists and was fired on by sites it never learned of (the B-52 above). A radar searching, or busy with another aircraft, gives nothing away | fitted (agent), the H4 rule extended |
+| Home round the rings | A fixed-wing striker's way home on its airfield sequence goes round the rings it knows (its own rings, as its stand-off plans them), as a helicopter's has since slice H2 ([threat route](#helicopter-threat-awareness)) | fitted (agent), the H2 rule extended |
+
+**What it does in a run** (`ai-strike-stealth-sa6`, the same layout):
+
+- The SA-6 locks both at 35.3 s, 5 s before its first launch. The B-52 is 68,038 ft from it (1,500 ft inside the
+  ring), the F-15E 53,959 ft (it sees it on its radar at the same refresh). Both call "target defended, RTB" at once and
+  turn away; neither releases or plans.
+- The B-52 then defends against the launch at 40 s, is hit three times (145 of 370 hit points left) and lands at its
+  airfield; it is not lost. Its defence turns carry it to 35,603 ft from the site before it leaves.
+- The F-15E defends, is hit at 70 s (54 of 129 left) and turns for home; in the driver a damaged jet with no home
+  airfield circles where it is (the damage recovery, unchanged), inside the ring, and a later launch kills it at 129 s.
+  Before, it was lost at 67 s.
+- The B-2 and F-117 runs are unchanged.
+
+**Side effects measured in the targeted battery** (every `ai-strike-*` and `surface-sam*` scenario, the strike
+determinism and the ground and A-G replays; run logs in the coordinator's checks): 93 of 93 pass, as before (72 of 72
+strike and SAM scenarios, 21 of 21 determinism and replay). Five strike scenarios change:
+
+- `ai-strike-jammer-rings` (its F-15E, the same SA-6 layout over 120 s): it calls "target defended, RTB" at 35.3 s and
+  is not lost (before, lost at 67 s).
+- `ai-strike-stealth-control-2s6` (an F-15E, an AGM-65G and a lone 2S6): the 2S6 now locks it at 38 s, before its
+  first pass, so its stand-off plan is made then, at 696 kt: two turn radii take the release out to 41,000 ft, and the
+  Maverick lands 1,485 ft from the moving tank. Before, it learned the 2S6 from its first launch, released on its third
+  pass from 28,603 ft at 424 kt and killed the tank. The planner's turn away at full speed is unchanged; this is the
+  stand-off rule meeting the site earlier. Open for John.
+- `ai-strike-b52-jammer` (a B-52 with Mk 82, no stand-off store): the same flight until it turns for home at 169 s
+  (its shots now come from a known site). On the way home it is no longer fired on by a second site (0x5000000e, three
+  launches from 35,700 to 33,600 ft before): its way home differs now that it knows the SA-6 (not traced further). It
+  released nothing before either.
+- `ai-strike-defended`: the shot's site is now known (`known=yes`); nothing else changes.
+
+**Determinism and versions.** No random draw and no tick order changed. Two strike fields (`defended`, `leaving`) join
+the AI checkpoint, unreleased under `SIMULATION_VERSION` 12 and `PROTOCOL_VERSION` 84, which do not move. The wire is
+unchanged.
+
+**Open, for John.** A jet that learns a site only when it is locked (as here) is already inside the ring: it breaks off
+but may still be hit. Letting the RWR's search warning (dim) reveal a site's place would let it turn away before the
+ring, but TORE's RWR gives a bearing and no range without the aircraft's own sensors, so that is a design question. A
+low-level ingress under the SA-6's 500 ft floor (candidate c), a jet hold-off for SEAD, and whether ships' rings should
+count are also open.
+
+Update (SA6-ABORT, 2026-12-19) to the SAM-3 run notes above ("A B-52 and an F-15E ... are shot down without a release,
+as before") and to the "As before" row of [Stand-off reach](#stand-off-reach) ("no reliable range within the store's
+reach that stands clear"): since 0.2.3 a land site's ring that leaves no such range makes the target defended, see this
+section.

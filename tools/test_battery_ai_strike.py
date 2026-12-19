@@ -1879,8 +1879,15 @@ class StealthRingTests(unittest.TestCase):
 
     @staticmethod
     def run_text(aircraft, *, release=True, kill=True, lost=False, plan=None, near=None, doors=None,
-                 site="SA-6", ring=None, ecm=False):
-        lines = [f"ai-strike: setup aircraft={aircraft} load=AGM65G.JT station=0 count=1 rounds=1"]
+                 site="SA-6", ring=None, ecm=False, threat=None, shot=None):
+        lines = [f"ai-strike: setup aircraft={aircraft} load=AGM65G.JT station=0 count=1 rounds=1",
+                 f"ai-strike: SITE id=0x5000000f name={site} class=SAM hp=100 target_ft=4000 start_ft=89064"]
+        if threat is not None:
+            t, decision, ring_id = threat
+            lines.append(f"ai-strike: THREAT t={t} decision={decision} target=0x50000001 ring={ring_id} "
+                         "words=\"target defended, RTB\"")
+        if shot is not None:
+            lines.append(f"ai-strike: SHOT t={shot} site=0x5000000f range_ft=65483 known=yes")
         if ecm:
             lines.append("ai-strike: ECM t=0.000 failed=yes")
         if ring is not None:
@@ -1903,14 +1910,30 @@ class StealthRingTests(unittest.TestCase):
         lines.append("ai-strike: done")
         return "\n".join(lines) + "\n"
 
-    def sa6_output(self, b2_near=28649, f117_near=1618, controls_release=False, plan_for_b52=False):
+    def sa6_output(self, b2_near=28649, f117_near=1618, controls_release=False, plan_for_b52=False,
+                   b52_lost=False, threat=(35.258, "threat_home", "0x5000000f"), shot=40.25):
+        # Update SA6-ABORT (2026-12-19): the B-52 and F-15E call the target defended before the SA-6's
+        # first launch; the B-52 comes home, the F-15E may be lost.
         return (
             self.run_text("B2", plan=28461, near=b2_near, doors=[31000], ring=(18000, 10537, "yes"))
             + self.run_text("F117", near=f117_near, ring=(18000, 18000, "no"))
-            + self.run_text("B52", release=controls_release, kill=False, lost=True, near=58895,
-                            plan=30000 if plan_for_b52 else None)
-            + self.run_text("F15E", release=False, kill=False, lost=True, near=24375)
+            + self.run_text("B52", release=controls_release, kill=False, lost=b52_lost, near=35603,
+                            plan=30000 if plan_for_b52 else None, threat=threat, shot=shot)
+            + self.run_text("F15E", release=False, kill=False, lost=True, near=45764, threat=threat, shot=shot)
         )
+
+    def test_the_full_size_pair_call_the_target_defended_before_the_first_launch(self):
+        # SA6-ABORT (2026-12-19).
+        problems = s.stealth_sa6_problems(self.sa6_output(threat=None))
+        self.assertIn("B-52: no threat call, want 'target defended, RTB' on the SA-6", problems)
+        self.assertIn("F-15E: no threat call, want 'target defended, RTB' on the SA-6", problems)
+        late = s.stealth_sa6_problems(self.sa6_output(shot=30.0))
+        self.assertTrue(any("after the SA-6's first launch" in p for p in late))
+        wrong = s.stealth_sa6_problems(self.sa6_output(threat=(35.258, "threat_retarget", "0x5000000f")))
+        self.assertTrue(any("want threat_home" in p for p in wrong))
+        other = s.stealth_sa6_problems(self.sa6_output(threat=(35.258, "threat_home", "0x50000009")))
+        self.assertTrue(any("want threat_home on the SA-6" in p for p in other))
+        self.assertIn("B-52: lost after it aborted", s.stealth_sa6_problems(self.sa6_output(b52_lost=True)))
 
     def test_the_stealth_pair_release_and_live_while_the_controls_cannot_plan(self):
         self.assertEqual(s.stealth_sa6_problems(self.sa6_output()), [])

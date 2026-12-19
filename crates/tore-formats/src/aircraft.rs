@@ -286,6 +286,25 @@ pub enum AircraftId {
     Su27v,
     Mig29v,
 }
+/// How the headless AI probes group the aircraft they fly against
+/// ([`AircraftId::probe_group`]): a test grouping, not a retail class
+/// (agent decision, 2026-12-19). `--probe-matrix` takes its opponents by
+/// group, so a fighter matrix is not swamped by bombers and transports and
+/// each group gets probes that suit it (docs/testing/lane-ai.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ProbeGroup {
+    /// Fighters, fighter-bombers and attack jets (the A-10, Su-25, A-7,
+    /// F-111F, Tornado and Su-34 among them).
+    Fighter,
+    /// The B-52, B-2, F-117, B-1B, Tu-160, Tu-26 and Tu-95.
+    Bomber,
+    /// Airliners, transports, AWACS and the AC-130.
+    Support,
+    /// Helicopters, the V-22, the AV-8 and the Yak-141
+    /// ([`AircraftId::is_powered_lift`]), probed by their own scenarios.
+    PoweredLift,
+}
+
 /// An aircraft's own names for its targeting sight (the target camera's
 /// title, the Load Ordnance sensor line, the replay's Sensor View) and for
 /// its infrared channel (the radar page's IR label) and, for an aircraft whose
@@ -442,6 +461,85 @@ impl AircraftId {
     /// tiltrotor and not one.
     pub fn is_helicopter(self) -> bool {
         matches!(self, Self::Ah64 | Self::Mi24 | Self::Ch47)
+    }
+    /// The group the headless AI probes test this aircraft in
+    /// ([`ProbeGroup`]). A test grouping only (agent decision, 2026-12-19):
+    /// no game rule reads it. The retail class word cannot give it, since it
+    /// sets the non-fighter bit (`0x4000`) on the A-4E, the Tornado, the Su-34
+    /// and the helicopters as well as on the bombers and transports, so this
+    /// is a reviewed list. A variant is grouped with its base.
+    pub fn probe_group(self) -> ProbeGroup {
+        match self {
+            Self::B52
+            | Self::B2
+            | Self::F117
+            | Self::B1b
+            | Self::Tu160
+            | Self::Tu26
+            | Self::Tu95 => ProbeGroup::Bomber,
+            Self::C130
+            | Self::Ac130
+            | Self::E3
+            | Self::Il76
+            | Self::E2
+            | Self::B747
+            | Self::A310 => ProbeGroup::Support,
+            Self::Av8 | Self::Yak141 | Self::V22 | Self::Ah64 | Self::Mi24 | Self::Ch47 => {
+                ProbeGroup::PoweredLift
+            }
+            Self::F18
+            | Self::Rafale
+            | Self::F14
+            | Self::A4E
+            | Self::X31
+            | Self::Mig29
+            | Self::Su27
+            | Self::Mig21
+            | Self::Su25
+            | Self::Mig23
+            | Self::Su35
+            | Self::F22
+            | Self::F22n
+            | Self::Faxx
+            | Self::Mig17
+            | Self::F4B
+            | Self::F4J
+            | Self::F4E
+            | Self::F4G
+            | Self::A7
+            | Self::F15
+            | Self::F16C
+            | Self::F104
+            | Self::A10
+            | Self::Mig25
+            | Self::F16A
+            | Self::Mig31
+            | Self::M2000
+            | Self::F15E
+            | Self::Gripen
+            | Self::F5E
+            | Self::Tornado
+            | Self::TornadoClean
+            | Self::Mf1
+            | Self::F111
+            | Self::Su34 => ProbeGroup::Fighter,
+            Self::F15j
+            | Self::A7v
+            | Self::F18c
+            | Self::F16e
+            | Self::F16f
+            | Self::F31e
+            | Self::F31f
+            | Self::F31v
+            | Self::F5ee
+            | Self::F5ev
+            | Self::M2000e
+            | Self::RafaleE
+            | Self::RafaleF
+            | Self::Su35b
+            | Self::Su27v
+            | Self::Mig29v => self.base().probe_group(),
+        }
     }
     /// Retail import identities. Runtime variants reuse these dependencies.
     pub const ALL: [Self; 70] = [
@@ -2105,6 +2203,42 @@ mod tests {
             }
         }
         (low <= high).then_some((low, high))
+    }
+    #[test]
+    fn probe_groups_split_the_selectable_aircraft_as_reviewed() {
+        use super::{AircraftId, ProbeGroup};
+        let count = |group| {
+            AircraftId::SELECTABLE
+                .into_iter()
+                .filter(|id| id.probe_group() == group)
+                .count()
+        };
+        assert_eq!(count(ProbeGroup::Fighter), 52);
+        assert_eq!(count(ProbeGroup::Bomber), 7);
+        assert_eq!(count(ProbeGroup::Support), 7);
+        assert_eq!(count(ProbeGroup::PoweredLift), 6);
+        for id in AircraftId::SELECTABLE {
+            assert_eq!(
+                id.probe_group() == ProbeGroup::PoweredLift,
+                id.is_powered_lift(),
+                "{id:?}"
+            );
+            assert_eq!(id.probe_group(), id.base().probe_group(), "{id:?}");
+        }
+        // Fighter-bombers and attack jets fly in the fighter matrix.
+        for id in [
+            AircraftId::A10,
+            AircraftId::Su25,
+            AircraftId::A7,
+            AircraftId::F111,
+            AircraftId::Tornado,
+            AircraftId::Su34,
+            AircraftId::F15E,
+        ] {
+            assert_eq!(id.probe_group(), ProbeGroup::Fighter, "{id:?}");
+        }
+        assert_eq!(AircraftId::F117.probe_group(), ProbeGroup::Bomber);
+        assert_eq!(AircraftId::Ac130.probe_group(), ProbeGroup::Support);
     }
     #[test]
     fn envelope_speeds_are_what_the_modulo_walk_gave() {

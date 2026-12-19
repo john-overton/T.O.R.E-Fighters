@@ -497,5 +497,74 @@ class HeavyBomberTests(unittest.TestCase):
         self.assertTrue(any("holds 5 AS-14" in p for p in ai.su34_air_fight_problems(text.replace("AS-14 x4", "AS-14 x5", 1))))
 
 
+def matrix_case(name: str, *extra: str) -> str:
+    """One `--probe-matrix` case: its header, then a clean probe's own lines and `extra` before the closing line."""
+    body = CLEAN.replace("AI probe invariants:", "".join(f"{line}\n" for line in extra) + "AI probe invariants:")
+    return f"AI probe matrix: {name}\n{body}"
+
+
+class ProbeMatrixTests(unittest.TestCase):
+    """The fighter matrix and the bomber and support sets (2026-12-19)."""
+
+    def test_the_matrices_are_split_by_probe_group(self):
+        by_name = {s.name: s for s in ai.scenarios()}
+        self.assertEqual(ai.FIGHTER_MATRIX_CASES, 3744)
+        self.assertNotIn("--probe-matrix-opponents", by_name["ai-probe-matrix"].args)
+        for group in ("bombers", "support"):
+            args = by_name[f"ai-probe-{group}"].args
+            self.assertEqual(args[args.index("--probe-matrix-opponents") + 1], group)
+            self.assertEqual(args[args.index("--probe-matrix-skills") + 1], "novice,ace")
+        self.assertEqual(ai.BOMBER_MATRIX_CASES, 252)
+
+    def test_the_fighter_matrix_wants_every_case_and_no_anomaly(self):
+        text = matrix_case("F22-SU27-skill0-Head-legacy") * ai.FIGHTER_MATRIX_CASES
+        self.assertEqual(ai.matrix_problems(text), [])
+        self.assertTrue(ai.matrix_problems(matrix_case("F22-SU27-skill0-Head-legacy")))
+        flap = matrix_case("F22-SU27-skill0-Head-legacy", "AI probe anomaly: t=9 (0.1s) activity flapping: Enemy 1-1 x")
+        self.assertTrue(any("flapping" in p for p in ai.matrix_problems(text + flap)))
+
+    def bombers(self, *cases: str) -> list[str]:
+        return ai.group_matrix_problems("".join(cases), cases=len(cases), known=ai.KNOWN_MATRIX_ANOMALIES["bombers"])
+
+    def test_the_tail_gun_flap_is_known_in_rear_cases_only(self):
+        flap = "AI probe anomaly: t=138 (1.1s) activity flapping: Enemy 1-1 30 changes in 3 s, now Attacking"
+        guns = "AI probe slewed guns: rounds=43 with_target=43 out_of_arc=0"
+        self.assertEqual(self.bombers(matrix_case("F22-B52-skill3-Rear-researched", flap, guns)), [])
+        # The same flap in a head-on case, or by a bomber with no tail gun, is not known.
+        problems = self.bombers(matrix_case("F22-B52-skill3-Rear-researched", flap, guns),
+                                matrix_case("F22-B52-skill3-Head-researched", flap))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("Head", problems[0])
+        self.assertTrue(self.bombers(matrix_case("F22-B52-skill3-Rear-researched", flap, guns),
+                                     matrix_case("FAXX-B1-skill0-Rear-legacy", flap)))
+        # Once no case shows it, the entry must go.
+        problems = self.bombers(matrix_case("F22-B52-skill3-Rear-researched", guns))
+        self.assertTrue(any("no longer seen" in p for p in problems), problems)
+
+    def test_after_three_seconds_the_lanes_allowances_apply_but_never_to_the_arcs(self):
+        flap = "AI probe anomaly: t=138 (1.1s) activity flapping: Enemy 1-1 30 changes in 3 s, now Attacking"
+        guns = "AI probe slewed guns: rounds=43 with_target=43 out_of_arc=0"
+        rear = matrix_case("F22-TU95-skill0-Rear-legacy", flap, guns)
+        late = "AI probe anomaly: t=600 (5.0s) activity flapping: Enemy 1-1 30 changes in 3 s, now Pursuing"
+        early = "AI probe anomaly: t=300 (2.5s) activity flapping: Friendly 2-1 30 changes in 3 s, now Pursuing"
+        arc = "AI probe anomaly: t=900 (7.5s) tail gun fired out of arc: Enemy 1-1 station=0"
+        self.assertEqual(self.bombers(rear, matrix_case("F22-TU95-skill0-Side-legacy", late)), [])
+        self.assertTrue(self.bombers(rear, matrix_case("F22-TU95-skill0-Side-legacy", early)))
+        self.assertTrue(any("out of arc" in p for p in self.bombers(rear, matrix_case("F22-TU95-skill0-Side-legacy", arc))))
+
+    def test_a_bomber_lost_early_an_unfinished_case_and_a_silent_tail_gun_fail(self):
+        flap = "AI probe anomaly: t=138 (1.1s) activity flapping: Enemy 1-1 30 changes in 3 s, now Attacking"
+        guns = "AI probe slewed guns: rounds=43 with_target=43 out_of_arc=0"
+        rear = matrix_case("F22-B52-skill3-Rear-researched", flap, guns)
+        lost = matrix_case("F22-B2-skill0-Side-legacy").replace("t=1289 (10.7s) destroyed: Enemy 1-1",
+                                                               "t=200 (1.7s) destroyed: Enemy 1-1")
+        self.assertTrue(any("inside the first 3 s" in p for p in self.bombers(rear, lost)))
+        unfinished = matrix_case("F22-B2-skill0-Side-legacy").split("AI probe invariants:")[0]
+        self.assertTrue(any("did not finish" in p for p in self.bombers(rear, unfinished)))
+        silent = matrix_case("F22-B52-skill3-Rear-researched", flap)
+        self.assertTrue(any("B52 tail gun never fired" in p for p in self.bombers(silent)))
+        self.assertTrue(any("of 2 cases" in p for p in ai.group_matrix_problems(rear, cases=2)))
+
+
 if __name__ == "__main__":
     unittest.main()

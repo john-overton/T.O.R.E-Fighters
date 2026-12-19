@@ -1618,17 +1618,22 @@ impl AiActor {
         Ok(true)
     }
 
-    /// A helicopter's (or the V-22's) way home past the threat rings in its
-    /// ground picture (slice H2): the point to fly to first, when a known
-    /// ring stands across the straight line to the landing point or it is
-    /// inside one ([`super::threat_route`]).
+    /// A striker's way home past the threat rings in its ground picture: the
+    /// point to fly to first, when a known ring stands across the straight
+    /// line to the landing point or it is inside one
+    /// ([`super::threat_route`]). A helicopter's (or the V-22's) rings since
+    /// slice H2; a fixed-wing striker's, sized for its own echo as its
+    /// stand-off plans them, since 0.2.3 (docs/spec/ai-strike.md, "Update
+    /// SA6-ABORT").
     fn home_detour(&self) -> Option<[f64; 2]> {
         let sequence = self.airfield.as_ref()?;
-        if sequence.lift() != super::airfield::Lift::Rotor {
-            return None;
-        }
         let picture = self.ground.as_deref()?;
-        let rings = super::helicopter_threat::known_rings(picture, self.identity.side);
+        let side = self.identity.side;
+        let rings = if sequence.lift() == super::airfield::Lift::Rotor {
+            super::helicopter_threat::known_rings(picture, side)
+        } else {
+            super::helicopter_threat::jet_rings(picture, side)
+        };
         super::threat_route::detour(&rings, self.flight.position, sequence.landing_point())
     }
 

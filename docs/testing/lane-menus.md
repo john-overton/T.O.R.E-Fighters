@@ -59,7 +59,9 @@ for size and blankness, and were also looked at by the agent that wrote them.
 
 - **Loadout drags** (`ordnance.rs`): catalog removal and refill, followed by
   transfers from the first external weapon row to compatible rows on the same
-  page for every selectable aircraft. Each case starts with an empty destination.
+  page for every selectable aircraft, and since 2026-12-19 from every editable
+  bay row too (the F-22s', F-117's and bombers' bays, `bays::station`), loaded
+  through the catalog first when empty. Each case starts with an empty destination.
   A transfer involving a paired point must move two stores, or leave the entire
   load unchanged if either end cannot supply or accept two. Since 2026-12-19 a
   transfer into a bay row whose other row would keep stores (the B-2's Mk 82 and
