@@ -4317,3 +4317,15 @@ by about 5 ft (SU34-5's scan). A pod fires one rocket a press from the outer pyl
 right, 2.02 ft down, 18 ft out, 3.40 ft aft); the human's and the AI's first release leave from the
 same cell (`a2g-release-origin-su34`, `ai-strike-su34-origin`). See
 [the format notes](../formats/aircraft-variety.md#su-34-ordnance-sensors-hud-and-cockpit-su34-67-2026-11-16).
+
+## The MiG-29 and snow MiG-29 wing AA-8 rows hang forward (VAR-3d, 2026-12-18)
+
+John, reviewing the snow MiG-29's straight-below frame: "The only one that needs adjustment is the MiG-29s the
+wing missiles need to be moved further forward", then "Yeah let's look at all MiG 29s". The MiG-29 (`MIG29.PT`)
+and the snow MiG-29 (`MIG29V.PT`) are the only two MiG-29 identities. Measured with the stores audit, the Aphid
+tails sat 0.10 ft behind the drawn trailing edge under rows 5 and 6 of the MiG-29 (row 7 0.65 ft ahead) and
+0.35 and 0.10 ft behind it on the snow wing (row 7 1.15 ft ahead), so the two inboard pairs hung at the trailing
+edge. Both identities now carry rows 5 and 6 at z 1 instead of -5 (two feet forward): tails 1.90 ft ahead of the
+trailing edge (snow 1.65 and 1.90), pylons on the wing, 0.00 ft clip. Row 7 stays. **Opinionated** (John's
+direction; the distance is chosen from the audit). See [the format notes](../formats/aircraft-variety.md) and
+`docs/baselines/aircraft-variants.md`.

@@ -394,13 +394,28 @@ fn the_kept_retail_values_and_default_loads_are_the_records() {
     assert_eq!(rows(&su35b)[6], ("FAB500.JT".to_string(), 2));
     // The snow MiG-29: retail has the gun at z -5 and the three AA-8 rows at
     // one place; VAR-3c (John, 2026-12-18) gives it the MiG-29's gun position
-    // and station spread.
+    // and station spread; VAR-3d (John, 2026-12-18: "Yeah let's look at all
+    // MiG 29s") moves the two inboard rows' z from -5 to 1 so the missile
+    // tails hang ahead of the trailing edge, on the MiG-29 as well.
     let mig29v = read(&fa2, AircraftId::Mig29v);
     assert_eq!(mig29v.hardpoints[4].position, [-5, -5, 60]);
-    for (h, x) in mig29v.hardpoints[5..8].iter().zip([20, 25, 50]) {
+    for (h, (x, z)) in mig29v.hardpoints[5..8]
+        .iter()
+        .zip([(20, 1), (25, 1), (50, -5)])
+    {
         assert_eq!(
             (h.store.as_deref(), h.position),
-            (Some("AA8.JT"), [x, -10, -5])
+            (Some("AA8.JT"), [x, -10, z])
+        );
+    }
+    let mig29 = read(&fa2, AircraftId::Mig29);
+    for (h, (x, z)) in mig29.hardpoints[5..8]
+        .iter()
+        .zip([(20, 1), (25, 1), (50, -5)])
+    {
+        assert_eq!(
+            (h.store.as_deref(), h.position),
+            (Some("AA8.JT"), [x, -10, z])
         );
     }
 }

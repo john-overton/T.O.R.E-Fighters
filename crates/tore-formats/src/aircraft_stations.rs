@@ -1457,6 +1457,7 @@ fn default_signature(id: AircraftId) -> &'static [Signature] {
 ///   the drawn airframe on the three weapon rows.
 pub fn adjust_defaults(id: AircraftId, rows: &mut Vec<Hardpoint>) {
     mig29v_layout(id, rows);
+    mig29_wing_forward(id, rows);
     // The F-5E's desert and snow skins carry the F-5E's default-load changes
     // (VAR-1, John's decision 5: the radar, the dispenser and the empty wing
     // pair), by the same whole-table retail guard; no other base here has a
@@ -1607,6 +1608,45 @@ fn mig29v_layout(id: AircraftId, rows: &mut [Hardpoint]) {
         .zip(MIG29V_MISSILE_POSITIONS)
     {
         row.position = position;
+    }
+}
+
+/// The two inboard AA-8 rows' fore/aft position on both MiG-29 identities:
+/// retail z -5 becomes 1 (record units; 3 per foot).
+pub const MIG29_WING_FORWARD_Z: i32 = 1;
+/// The rows moved: the two inboard AA-8 rows (x 20 and 25). The outboard row
+/// (x 50) keeps its retail z: there the wing is short and swept, the pylon
+/// already stands at the leading edge of the snow wing, and its missile tails
+/// are already ahead of the trailing edge.
+pub const MIG29_WING_FORWARD_ROWS: std::ops::Range<usize> = 5..7;
+
+/// The AA-8 wing rows hang forward of the trailing edge on the MiG-29 and
+/// the snow MiG-29 (VAR-3d, John, 2026-12-18: "The only one that needs
+/// adjustment is the MiG-29s the wing missiles need to be moved further
+/// forward", then "Yeah let's look at all MiG 29s"). Retail puts the inboard
+/// rows' Aphid tails 0.10 ft behind the drawn wing's trailing edge (the snow
+/// wing 0.35 and 0.10 ft); at z 1 (two feet forward) the tails are 1.9 ft
+/// ahead of it (the snow wing 1.65 and 1.90), the pylon still on the wing and
+/// 0.00 ft clip.
+/// Opinionated (John's direction; the distance is chosen from the audit).
+/// Only the z of the two inboard rows changes (the x spread, the outboard row,
+/// the store, count, mask and weight class stay the record's). Guarded on the
+/// retail z and the spread positions (the snow rows after [`mig29v_layout`]),
+/// so an edited record keeps its own and repeated application is a no-op.
+fn mig29_wing_forward(id: AircraftId, rows: &mut [Hardpoint]) {
+    if id.base() != AircraftId::Mig29 || rows.len() < MIG29V_MISSILES.end {
+        return;
+    }
+    let spread = MIG29V_MISSILE_POSITIONS;
+    if !rows[MIG29V_MISSILES]
+        .iter()
+        .zip(spread)
+        .all(|(h, p)| h.position == p)
+    {
+        return;
+    }
+    for row in &mut rows[MIG29_WING_FORWARD_ROWS] {
+        row.position[2] = MIG29_WING_FORWARD_Z;
     }
 }
 
@@ -1930,6 +1970,60 @@ mod tests {
         edited[6].position[0] += 1;
         mig29v_layout(AircraftId::Mig29v, &mut edited);
         assert_eq!(edited[MIG29V_GUN].position, [-5, -5, -5]);
+    }
+    /// VAR-3d (John, 2026-12-18: "Yeah let's look at all MiG 29s"): both
+    /// MiG-29 identities hang the two inboard AA-8 rows two feet forward, only
+    /// from the retail spread, once; the outboard row and other aircraft stay.
+    #[test]
+    fn both_mig29s_hang_the_inboard_aa8_forward_only_from_retail() {
+        let table = |id| -> Vec<Hardpoint> {
+            signature(id)
+                .iter()
+                .map(|s| Hardpoint {
+                    location: s.0,
+                    flags: s.1,
+                    position: s.2,
+                    store: Some(s.3.into()),
+                    count: s.4,
+                    weight_class: s.5,
+                    slew: [0; 4],
+                })
+                .collect()
+        };
+        let places = |rows: &[Hardpoint]| rows.iter().map(|h| h.position).collect::<Vec<_>>();
+        let wing = [[20, -10, 1], [25, -10, 1], [50, -10, -5]];
+        for id in [AircraftId::Mig29, AircraftId::Mig29v] {
+            let retail = table(id);
+            let mut rows = retail.clone();
+            adjust_defaults(id, &mut rows);
+            assert_eq!(places(&rows[MIG29V_MISSILES]), wing, "{id:?}");
+            // Only positions change.
+            let strip = |rows: &[Hardpoint]| {
+                rows.iter()
+                    .map(|h| {
+                        (
+                            h.location,
+                            h.flags,
+                            h.store.clone(),
+                            h.count,
+                            h.weight_class,
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(strip(&rows), strip(&retail), "{id:?}");
+            let once = places(&rows);
+            adjust_defaults(id, &mut rows);
+            assert_eq!(places(&rows), once, "{id:?} twice");
+            let mut edited = retail.clone();
+            edited[6].position[0] += 1;
+            adjust_defaults(id, &mut edited);
+            assert_eq!(edited[5].position[2], -5, "{id:?} edited record");
+            assert_eq!(edited[6].position[2], -5, "{id:?} edited record");
+        }
+        let mut other = table(AircraftId::Mig29);
+        adjust_defaults(AircraftId::Su27, &mut other);
+        assert_eq!(other[5].position[2], -5);
     }
     #[test]
     fn additions_are_empty_guarded_and_idempotent() {

@@ -2089,10 +2089,19 @@ fn audit(
                     .and_then(crate::store_sizes::body)
                     .map_or(store.size().length / 2., |b| b.along[1]);
                 let nose = place.centre[2] + nose_offset;
+                let tail_offset = store
+                    .shape
+                    .as_deref()
+                    .and_then(|name| art.shape(name))
+                    .and_then(crate::store_sizes::body)
+                    .map_or(-store.size().length / 2., |b| b.along[0]);
+                let tail = place.centre[2] + tail_offset;
+                let behind =
+                    chord.map_or_else(|| "unknown".to_owned(), |c| format!("{:.2}", tail - c[0]));
                 let ahead =
                     chord.map_or_else(|| "unknown".to_owned(), |c| format!("{:.2}", nose - c[1]));
                 println!(
-                    "Audit pylon: {short} row={row} shape={} centre={:.2?} pylon={:.2?} chord={chord:.2?} hanger_front={front:.2?} store_front={nose:.2} ahead={ahead}",
+                    "Audit pylon: {short} row={row} shape={} centre={:.2?} pylon={:.2?} chord={chord:.2?} hanger_front={front:.2?} store_front={nose:.2} ahead={ahead} store_tail={tail:.2} tail_ahead_of_trailing={behind}",
                     store.shape.as_deref().unwrap_or("body"),
                     place.centre,
                     place.pylon.point,

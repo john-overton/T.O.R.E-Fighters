@@ -20126,6 +20126,23 @@ tops -0.67 to -0.65 ft), and no pair clips (0.00 ft). Unit test
 run fires 128 gun rounds and releases one AA-8. `--validate-ordnance` is unchanged: 70 aircraft, 29 stations, 7,540
 weapon placements, 351 tank placements, MiG-29 snow 173. Frames: `.local/m3-aircraft/frames/var3c/mig29v/stores-v2/`.
 
+Update (VAR-3d, 2026-12-18, John's visual review): John circled the snow MiG-29's wing AA-8 missiles in the
+straight-below frame: "The only one that needs adjustment is the MiG-29s the wing missiles need to be moved further
+forward". The stores audit (`--stores-preview` with `TORE_STORES_PREVIEW_AUDIT`, now also printing the missile tail
+and how far it sits ahead of the trailing edge) read the Aphid tails 0.35, 0.10 and 1.15 ft (rows 5 to 7) ahead of
+the snow wing's trailing edge, that is rows 5 and 6 hung at or behind it; the regular MiG-29's read 0.10 behind,
+0.10 behind and 0.65 ahead, the same on its own wing. John then said "Yeah let's look at all MiG 29s", so both are
+corrected alike: `stations::adjust_defaults` calls `mig29_wing_forward`, which moves the two inboard AA-8 rows
+(x 20 and 25) from z -5 to z 1 (record units, two feet forward), on `Mig29` and `Mig29v`, only while the nine rows
+still hold the retail spread (the snow rows after `mig29v_layout`), so an edited record keeps its own and repeating
+it changes nothing. The outboard row (x 50) keeps z -5: the wing is short and swept there, its tails are already
+0.65 (MiG-29) and 1.15 ft (snow) ahead of the trailing edge, and two feet more would carry its pylon past the
+leading edge (the snow chord there ends 0.25 ft ahead of z 0). Result: tails 1.90 ft ahead of the trailing edge on
+the MiG-29 and 1.65 and 1.90 ft on the snow wing, pylons on the wing, 0.00 ft clip on all six rows; the snow hanger
+tops move to -0.72 to -0.70 ft because the pylon follows the wing underside. Unit test
+`both_mig29s_hang_the_inboard_aa8_forward_only_from_retail`; `variants_batch.rs` pins both. Frames and sheet:
+`.local/m3-aircraft/frames/var-review/fix/mig29v-before-after.png`.
+
 ## Variants batch integration (VAR-4, 2026-12-18)
 
 Integration, slice VAR-4 (`m3-variants`, worktree `T.O.R.E-Fighters-m3-var`), Claude Opus. The three slice
