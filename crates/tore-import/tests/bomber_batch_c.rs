@@ -208,7 +208,13 @@ fn the_corrected_records_carry_the_real_figures_and_station_flags() {
         (pylons.flags, pylons.count, pylons.weight_class),
         (0x1025, 10, 0)
     );
-    assert!(tu95.hardpoints[5..=6].iter().all(|h| h.store.is_none()));
+    // The upper and lower turrets were cleared in BMB-C2; John restored them on
+    // 2026-12-19 ("Restore the TU-95 turrets"): both keep the record's T23_1.JT.
+    assert!(
+        tu95.hardpoints[stations::TU95_EXTRA_GUNS]
+            .iter()
+            .all(|h| h.store.as_deref() == Some("T23_1.JT"))
+    );
     assert_eq!(tu95.hardpoints[3].store.as_deref(), Some("T23_1.JT"));
 
     let su34 = read(AircraftId::Su34);
