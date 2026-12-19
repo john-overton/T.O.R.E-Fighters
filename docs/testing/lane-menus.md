@@ -61,7 +61,9 @@ for size and blankness, and were also looked at by the agent that wrote them.
   transfers from the first external weapon row to compatible rows on the same
   page for every selectable aircraft. Each case starts with an empty destination.
   A transfer involving a paired point must move two stores, or leave the entire
-  load unchanged if either end cannot supply or accept two. A successful transfer
+  load unchanged if either end cannot supply or accept two. Since 2026-12-19 a
+  transfer into a bay row whose other row would keep stores (the B-2's Mk 82 and
+  Paveway III rows of one bay) must also leave the load unchanged. A successful transfer
   preserves the total quantity of the moved weapon, its identity and every other
   station's load, plus fuel and tanks. The destination's configured weapon and
   maximum may change. Catalog refill and old-save migration are separate actions

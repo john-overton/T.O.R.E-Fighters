@@ -103,6 +103,40 @@ jobs and one window slot, with an isolated imported profile.
   with zero problems. The creator scenario took 1,088.8 seconds under this
   throttle; the complete focused battery took 1,165 seconds.
 
+## B-2 bay rows (2026-12-19)
+
+Implementation fix on `m3-b2fix` from `m3-aircraft` `c528a0db`, a 0.2.3 release
+blocker. The sweep stopped at the B-2 with `station transfer mismatch: B- 2 Spirit
+MK82.JT slots 0->2`: one Mk 82 dragged from the left bay's Mk 82 row (row 5, 32 stores)
+into the same bay's Paveway III row (row 7, capacity 4 for the Mk 82) moved, and then
+`Loadout::transfer` emptied row 5 because the two rows of a bay are alternatives
+([B-2 weapon bays](../spec/stores-on-pylons.md#b-2-weapon-bays-b2-5-2026-11-15)):
+31 stores vanished. The B-2 is a TORE addition to the sweep and the alternatives rule is
+opinionated, so no retail behaviour decides this; the checker's conservation expectation
+was right and the game was wrong.
+
+A station drag now never empties a third station (agent decision, opinionated). Into a
+bay row whose other row would still hold stores it is refused with a message and every
+field stays equal; a drag of a row's last stores into its own bay's other row moves.
+The checker expects exactly that.
+
+| Aircraft/store | Source row | Destination row | Before drag | After drag | Result |
+| --- | --- | --- | --- | --- | --- |
+| B2.PT / MK82.JT | 5, left bay Mk 82, 32 | 6, right bay Mk 82, capacity 32 | [32, 0] | [31, 1] | Moved one |
+| B2.PT / MK82.JT | 5, left bay Mk 82, 32 | 7, left bay Paveway, capacity 4 | [32, 0] | [32, 0] | Refused: row 5 would keep 31 |
+| B2.PT / MK82.JT | 5, left bay Mk 82, 32 | 8, right bay Paveway, capacity 4 | [32, 0] | [32, 0] | Refused: row 6 holds 32 |
+
+The full `tore-app --validate-creator --no-audio` run (debug build, isolated copy of the
+imported profile, nice 19) exited 0 with no problem lines: 72 identities passed the
+loadout checks, 97 same-page transfers on 55 aircraft were checked (89 moves, 8 correct
+refusals: the five pair refusals, the Su-35B's, and the two B-2 bay rows above), one
+F-111F cross-page case skipped, 17,508 creator setups started (361 refused with a
+message), 859 pictures, 252,000 creator and 76,000 screen input events, all with zero
+problems. The B-52 reports 0 transfers checked, as expected: its first external weapon
+row is the Harpoon pylon pair (row 7), and its only other external rows, the three bay
+rows, refuse the `AGM84E.JT` by name (`aircraft_stations::B52_BAY_REFUSED`). Its bay to
+bay drags are not exercised by this sweep.
+
 ## Evidence and limits
 
 The failing run used the task's isolated imported profile and a diagnostic-only
