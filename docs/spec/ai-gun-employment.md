@@ -269,6 +269,13 @@ tracking, firing, recovery; barrel angles; bursts and rounds), apart from the pi
 `AI probe gunner:` line for every aircraft with a turret (fighter probes print nothing new). The pilot's activity
 label no longer flickers with the gun: the burst is the gunner's.
 
+**Multiplayer** (John, 2026-12-19: "have angle sent in MP"). The host sends each AI turret's barrel in the entity's
+gun-mount angles (`Devices::gun_aim`, heading over pi and pitch over pi/2 in 1/32,767 steps; slot k is the k-th
+turret, at most three), the channel the AC-130's guns use (no other aircraft used it). A client draws another
+aircraft's turret rounds along that barrel (`net::guns`, blended at the release tick as an AC-130's train is), not
+along the rest direction. No layout changed: protocol 84 and simulation version 12 (both unreleased) stand. Test:
+`net::guns::tests::a_turrets_round_leaves_along_the_barrel_its_pose_carries`.
+
 Tests: `ai::gunner::tests` (barrel rate and arcs, a fighter entering the arcs, reaction by skill, hold fire, the
 target rule, two gunners on two targets, determinism and a checkpoint taken mid-burst) and
 `ai_wings::tail_gun_tests` (the reference shares through the whole path, a tail gunner firing with no pilot target,
