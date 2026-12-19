@@ -958,3 +958,84 @@ failures and three that fail identically without the swivel call
 (`ai-regress-visual-incoming-flap`, `ai-regress-envelope-edge-flap`,
 `ai-ils-terrain-fra-a9`), which are not this change's and are left open. The five
 `ai-determinism-*` scenarios rerun properly all pass.
+
+## Probe matrices by aircraft group (2026-12-19)
+
+The probe matrix had grown with the AI's list: once the bombers, airliners,
+transports, AWACS and the AC-130 joined it, `ai-probe-matrix` flew the F-22A,
+F-22N and F/A-XX against 66 opponents, 4,752 cases in 48 minutes (31
+opponents, 2,232 cases and 21 minutes before), and failed only because the
+tail-gun bombers flapped in the rear cases. A fighter matrix is not the test a
+bomber needs, so the matrix is now split by aircraft group (John, 2026-12-19:
+"Bombers should definitely get their own tests"; the split, the groups and the
+checks below are agent decisions).
+
+**The groups** are `AircraftId::probe_group` in
+`crates/tore-formats/src/aircraft.rs`, a reviewed test grouping that no game
+rule reads. The retail class word cannot give it: its non-fighter bit (`0x4000`)
+is set on the A-4E, the Tornado, the Su-34 and the helicopters as well as on
+the bombers and transports
+([AI strike](../spec/ai-strike.md#who-strikes)).
+
+| Group | Aircraft |
+| --- | --- |
+| Fighter | 52: every fighter, fighter-bomber and attack jet (the A-10, Su-25, A-7, F-111F, Tornado and Su-34 among them), the variants with their bases |
+| Bomber | 7: B-52, B-2, F-117, B-1B, Tu-160, Tu-26, Tu-95 |
+| Support | 7: C-130, AC-130, E-3, Il-76, E-2, 747, A310 |
+| Powered lift | 6: AH-64, Mi-24, CH-47, V-22, AV-8, Yak-141 (their own `fight-heli-*` and `fight-vtol-*` probes, as before) |
+
+`--probe-matrix` takes the fighter group by default;
+`--probe-matrix-opponents bombers|support|ID,...` and `--probe-matrix-skills`
+choose others ([headless development](../DEVELOPMENT.md#headless-development)).
+
+| Scenario | Cases | Run | Checks | Wall time |
+| --- | --- | --- | --- | --- |
+| `ai-probe-matrix` | 3 players x 52 x 4 skills x 3 geometries x 2 adapters = 3,744 | 360 ticks (3 s) from 1 nm | every case ran; no anomaly of any kind | 2,370 s |
+| `ai-probe-bombers` | 3 x 7 x novice and ace x 3 x 2 = 252 | 1,200 ticks (10 s) from 1 nm | every case finished with the lane's usual checks; no anomaly in the first 3 s but the known one; the lane's allowances after that; no bomber lost in the first 3 s; the B-52, Tu-26 and Tu-95 tail guns each fired, never out of their arcs | 336 s |
+| `ai-probe-support` | 3 x 7 x novice and ace x 3 x 2 = 252 | 1,200 ticks from 1 nm | the same, without the tail guns | 297 s |
+
+All three passed on 2026-12-19 (debug build, `--jobs 4`, the other agents' builds
+sharing the machine; run `20261219-015745`): the fighter matrix ran its 3,744
+cases with no anomaly. Together they take 3,003 s of one core (50 minutes)
+against the old matrix's 48 minutes, and since they run side by side the
+longest, the fighter matrix, sets the wall time: 40 minutes.
+
+**Tail-gun arcs.** Every probe now checks each round a slewed gun fires (see
+[What is checked](#what-is-checked)): the round must leave within 12 degrees of
+the mount's arcs (the gunner's lag at the barrel's top swing rate, the most the
+aim error and scatter add, a tick of turn), and the gunner's target must be
+within 5 degrees of them. In the bomber set the tail guns fired 10,242 rounds,
+every one with a placed target, none out of arc; in the existing fights
+(`ai-b52-`, `ai-tu26-` and `ai-tu95-quick-mission-2v2`, `flight-b52-`,
+`flight-tu26-` and `flight-tu95-tail-gun`) 189 to 301 rounds each, none out of
+arc. In the `*-vs-su27-2v2` fights the tail guns fired no round at all.
+
+**Known.** The tail gunners' Attacking/Acquiring flap in the 36 rear cases of
+the B-52, Tu-26 and Tu-95 (see [Known failures](#known-failures)), from 1.1 s
+on, waits on the tail-gun AI work. It is the only anomaly in any case's first
+3 s.
+
+**Found, not fixed** (AI behaviour; reported for whoever owns it, allowed by
+the lane's usual `KNOWN_ANOMALIES` after the first 3 s):
+
+- The player's AI wingman (Friendly 2-1) flaps in Pursuing at 4.2 to 4.3 s in
+  every side and rear case against every bomber and every support type (12 of
+  12 cases each), tail gun or none.
+- The tail gunners also flap in Pursuing in head and side cases, from 5.0 to
+  9.2 s, and the Tu-95's second aircraft in its rear cases.
+- Support pairs collide with each other about 9.1 to 9.2 s into a rear
+  intercept: all 12 C-130 and all 12 E-2 rear cases and 6 of 12 747 rear cases,
+  and both aircraft are lost (a free mission's debrief then counts them as
+  destroyed). In head cases an AI fighter rams the bomber or support aircraft
+  at 9.2 to 9.8 s (3 Tu-95, 4 E-2, 3 747 cases).
+
+**Bomber coverage that remains elsewhere or is missing.** Each bomber has a
+2 v 2 against itself and against Su-27s, heavy takeoff and landing scenarios,
+and strike runs in `ai_strike.py` (`ai-strike-b52-*`, `-b2-*`, `-b1b-*`,
+`-tu160-*`, `-tu26-*`, `-tu95-*`, `ai-strike-f117`); none of those is
+duplicated here. Not covered: a bomber intercepted on its strike run (the
+probe's enemy bombers fly free engagement; only friendly wings 2 and 3 strike);
+any defence by the bombers without a tail gun (the B-2, B-1B, Tu-160, F-117) is
+checked only for impossible states, not for decoys or a break; no B-2, F-117 or
+Tu-95 quick-wing or second-row strike beyond those listed; the tail gun on a
+network client (`tore-bot` has no gun role).
