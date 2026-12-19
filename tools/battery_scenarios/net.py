@@ -1631,8 +1631,10 @@ def drive_discovery(d: Drive) -> None:
 
 # The script a joined game runs: wait for the flight, block the whole main loop, then leave.
 STALL_SCRIPT = "wait 1\nwaittick 480 60\nstall 4\nwaittick 1500 60\nexit\n"
-# The hosting game flies for twenty seconds of flight, then leaves.
-HOST_SCRIPT = "wait 1\nwaittick 2400 90\nexit\n"
+# The hosting game flies for a minute of flight, then leaves. The joining bot starts after the search and spends
+# 10 to 25 s of a debug build loading its content before it asks to join (2026-12-19: twenty seconds of flight, the
+# old figure, ended the game before the bot's join arrived, and the bot reported "No answer from the server").
+HOST_SCRIPT = "wait 1\nwaittick 7200 150\nexit\n"
 GAME_FLAGS = ["--no-audio", "--windowed"]
 
 
@@ -1952,7 +1954,12 @@ def drive_internet(d: Drive) -> None:
         game = d.start(f"game{attempt}", [d.app, *GAME_FLAGS, "--input-script", script], window=True)
         if wait_count(d, master, hosted, 1, 90 + start_wait):
             seen = d.run("browse", [d.app, "--browse", "4", "--master", f"{LOCALHOST}:{mport}"], timeout=60)
-            seen.expect(r'^"Viper\'s game"  \d/\d players, lobby, open, not full, this build', "the hosted game in a second browse")
+            # Since 2026-10-23 a listing names the compatibility code ("matching code, Code ...") where it said
+            # "this build". New hosts the menu's mission, whose one player plane the host takes: 1/1, full.
+            seen.expect(
+                r'^"Viper\'s game"  \d/\d players, lobby, open, (not )?full, matching code, Code [0-9A-F]{8}; ',
+                "the hosted game in a second browse",
+            )
             seen.expect(r'^"T\.O\.R\.E server"  0/6 players, ', "the server in the same browse")
         game.finish(200, 0)
         log = "\n".join(p.read_text(errors="replace") for p in sorted((d.data / "logs").glob("tore-*.log")))

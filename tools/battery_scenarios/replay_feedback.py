@@ -24,7 +24,8 @@ def drive_feedback(d: Drive, enabled: bool) -> None:
         text = "runway bounce"
         steps += [f"key {c if c != ' ' else 'Space'}" for c in text]
         steps += ["wait 2", "snapshot form-filled.ppm", "key Tab", "key Enter", "wait 2"]
-    steps += ["key Escape", "waittick 1500 90", "key Ctrl+q", "wait 180", "exit"]
+    # End Mission in a joined game asks first (the shared Leave / Cancel panel, focus on Cancel): Tab, Enter leaves.
+    steps += ["key Escape", "waittick 1500 90", "key Ctrl+q", "wait 1", "key Tab", "key Enter", "wait 180", "exit"]
     script.write_text("\n".join(steps) + "\n")
     game = d.start("game", [d.app, "--connect", f"{LOCALHOST}:{port}", "--callsign", "Viper",
                    *GAME_FLAGS, "--input-script", script], window=True)
