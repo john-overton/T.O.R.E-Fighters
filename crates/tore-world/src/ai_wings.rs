@@ -3401,9 +3401,25 @@ impl AiWings {
             }),
             None => flight.position,
         };
-        // Where a slewed gun's barrel has swung to, when it fires.
+        // Where a turret's barrel has swung to, when it fires.
         let mut swung = None;
-        if physical_gun {
+        if physical_gun && let Some(gunner) = actor.gunner(event.station) {
+            // A turret's round leaves along its gunner's barrel (2026-12-19,
+            // `tore_sim::ai::gunner`): the gunner laid it on its own target
+            // this tick, with its aim error; the round adds its own scatter,
+            // drawn from the actor, the station, the burst and the round.
+            if gunner.target() != Some(event.target) {
+                return 0;
+            }
+            let seed = (u64::from(event.actor) << 40)
+                ^ (u64::from(event.station.0) << 32)
+                ^ gunner.burst().wrapping_mul(0x9e37_79b9)
+                ^ gun_ordinal.unwrap_or(0).wrapping_mul(0xd1b5_4a32_d192_ed03);
+            swung = Some(tore_sim::combat::slew::Slew::scattered(
+                slew.barrel_direction(basis, gunner.barrel()),
+                seed,
+            ));
+        } else if physical_gun {
             let Some(target) = actor.gun_target().filter(|t| t.id == event.target) else {
                 return 0;
             };
@@ -3417,21 +3433,6 @@ impl AiWings {
             if !solution.is_some_and(|s| s.aligned) {
                 return 0;
             }
-            // The exact lead is the gunner's aim; what leaves the barrel is
-            // laid by a gunner who lags it and misses a little (fitted,
-            // BMB-AI, 2026-11-16: `Slew::laid_direction`). Deterministic in
-            // the actor, the station, the half-second and the round.
-            let burst = (u64::from(event.actor) << 40)
-                ^ (u64::from(event.station.0) << 32)
-                ^ (self.mission.tick() / tore_sim::ai::gunnery::BURST_TICKS);
-            swung = solution.filter(|_| slew.is_slewed()).map(|s| {
-                tore_sim::combat::slew::Slew::laid_direction(
-                    s.aim.direction,
-                    [s.aim.heading_rate, s.aim.pitch_rate],
-                    burst,
-                    gun_ordinal.unwrap_or(0),
-                )
-            });
         }
         let launch_velocity = flight.velocity;
         let observed = actor

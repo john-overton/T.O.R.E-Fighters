@@ -227,6 +227,7 @@ impl Checkpoint for AiActor {
             stations,
             guns,
             gun_target,
+            turrets,
             dispensers,
             wing_slot,
             home_airport,
@@ -284,6 +285,7 @@ impl Checkpoint for AiActor {
         stations.save(s, None)?;
         save_guns(s, guns)?;
         gun_target.save(s, None)?;
+        turrets.save(s, None)?;
         dispensers.save(s, None)?;
         wing_slot.save(s, None)?;
         home_airport.save(s, None)?;
@@ -366,6 +368,7 @@ impl Checkpoint for AiActor {
             stations: Checkpoint::load(l, None)?,
             guns: load_guns(l)?,
             gun_target: Checkpoint::load(l, None)?,
+            turrets: Checkpoint::load(l, None)?,
             dispensers: Checkpoint::load(l, None)?,
             wing_slot: Checkpoint::load(l, None)?,
             home_airport: Checkpoint::load(l, None)?,

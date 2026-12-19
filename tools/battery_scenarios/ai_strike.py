@@ -2210,8 +2210,9 @@ def tu95_bay_stick_problems(run: Run, output: str, label: str) -> list[str]:
             problems.append(f"{label}: bomb {n + 1} left from {origin}, the row's place is {want}")
     if len(set(origins)) != len(origins):
         problems.append(f"{label}: two bombs left from one place")
-    if any(r.get("station") != "1" for r in releases):
-        problems.append(f"{label}: released from stations {sorted({r.get('station') for r in releases})}, want the bay row (1)")
+    # The bay is station 3 since the upper and lower turrets (stations 1 and 2) came back (2026-12-19).
+    if any(r.get("station") != "3" for r in releases):
+        problems.append(f"{label}: released from stations {sorted({r.get('station') for r in releases})}, want the bay row (3)")
     if not run.of("IMPACT"):
         problems.append(f"{label}: no bomb landed")
     if not run.of("EGRESS"):
@@ -2290,12 +2291,13 @@ def as16_antiship_problems(output: str, aircraft: str, label: str, station: str,
 
 
 # Where a Tu-95's AS-16 leaves (round 7 measured, T95-6's rows): the bay row's first place and the beam row's.
-TU95_AS16_CELLS = {"1": (-1.59, -2.12, 8.64), "2": (-12.00, -0.58, 9.00)}
+# The bay row is station 3 and the beams station 4 since the turrets came back (2026-12-19; 1 and 2 before).
+TU95_AS16_CELLS = {"3": (-1.59, -2.12, 8.64), "4": (-12.00, -0.58, 9.00)}
 
 
 def tu95_antiship_problems(station: str):
     """`ai-strike-tu95-antiship` and `-antiship-beams` (T95-9, rewritten in round 7, 2026-11-16): an AI Tu-95 with
-    two AS-16 on the bay row (station 1, the doors open for the shot) or the wing beams (station 2, no door
+    two AS-16 on the bay row (station 3, the doors open for the shot) or the wing beams (station 4, no door
     moves) fires one at the Krivak from about 27,500 ft at 108 s and hits it (150 of 500 left), and is still
     flying when the run stops at 135 s. T95-9 pinned "no release in 90 s" (the AI could not fire the missile
     from a bomber's height); T160-9's `seeker_fire_range` lifted that for every aircraft, and the Tu-95, slower
@@ -2303,7 +2305,7 @@ def tu95_antiship_problems(station: str):
 
     def check(output: str) -> list[str]:
         return as16_antiship_problems(
-            output, "Tu95", f"Tu-95 AS-16 station {station}", station, TU95_AS16_CELLS[station], doors=station == "1"
+            output, "Tu95", f"Tu-95 AS-16 station {station}", station, TU95_AS16_CELLS[station], doors=station == "3"
         )
 
     return check
@@ -3160,7 +3162,7 @@ def scenarios() -> list[Scenario]:
     # T95-9: the Tu-95 flies its bay stick and the quick-mission strike; the AS-16 runs pin a known limit.
     extra.append(Scenario(
         name="ai-strike-tu95-stick", lane="flight",
-        args=pilot_run("UKR", "QUCOL", "--aircraft", "tu95", "--load", "MK82", "--station", "1", "--count", "6",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "tu95", "--load", "MK82", "--station", "3", "--count", "6",
                        "--altitude", "20000", "--from", "12", "--seconds", "200", "--follow-egress"),
         timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"EGRESS"], check=tu95_stick_problems,
         notes="An AI Tu-95 (a Heavy) on the column at 20,000 ft, 12 nm out, six Mk 82 in its belly bay: the doors "
@@ -3169,23 +3171,23 @@ def scenarios() -> list[Scenario]:
     ))
     extra.append(Scenario(
         name="ai-strike-tu95-quick-wing", lane="flight",
-        args=pilot_run("UKR", "QUFACT", "--aircraft", "tu95", "--load", "MK82", "--station", "1", "--count", "6",
+        args=pilot_run("UKR", "QUFACT", "--aircraft", "tu95", "--load", "MK82", "--station", "3", "--count", "6",
                        "--quick-wing", "--seconds", "500", "--follow-egress"),
         timeout=900, expect=[r"ROLE", r"RELEASE", r"IMPACT", r"EGRESS"], check=tu95_quick_wing_problems,
         notes="A Quick Mission with the Ukraine factory as the ground target: a Tu-95 wing gets the Strike role from "
               "the mission's bomber-class default, opens its doors and drops the six Mk 82 of its belly bay at the "
               "5,000 ft heavy floor, kills the factory, then egresses.",
     ))
-    for station, where in (("1", "belly bay"), ("2", "wing beams")):
+    for station, where in (("3", "belly bay"), ("4", "wing beams")):
         extra.append(Scenario(
-            name="ai-strike-tu95-antiship" + ("" if station == "1" else "-beams"), lane="flight",
+            name="ai-strike-tu95-antiship" + ("" if station == "3" else "-beams"), lane="flight",
             args=pilot_run("UKR", "QUSFLT", "--unit", KRIVAK_ID, "--aircraft", "tu95", "--load", "AS16",
                            "--station", station, "--count", "2", "--altitude", "20000", "--from", "15",
                            "--seconds", "135"),
             timeout=600, expect=[r"SELECTION", r"RELEASE", r"IMPACT", r"summary"], check=tu95_antiship_problems(station),
             notes=f"An AI Tu-95 with two AS-16 on its {where}, 15 nm from the Ukraine surface fleet at 20,000 ft: it "
                   "picks the Krivak with its radar missile, flies at it and fires one from about 27,500 ft at 108 s "
-                  + ("with the bay doors open for it " if station == "1" else "with no door moving ")
+                  + ("with the bay doors open for it " if station == "3" else "with no door moving ")
                   + "(150 of 500 left). T95-9 pinned `no release` here (a known limit, 90 s run); T160-9's shared "
                   "AS-16 fire range lifted it, so the run is a positive one now, 135 s (round 7, 2026-11-16).",
         ))

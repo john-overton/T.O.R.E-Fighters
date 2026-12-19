@@ -139,7 +139,7 @@ tail gun fired forward from the tail cone, 92 ft behind the reference point, thr
 | The hit model, live fire, rewind | nothing to change: they read the round's own position and direction |
 | The human's gunsight (HUD, the gunnery probe, the Load Ordnance gun check) | the 1,000 ft pipper and the radar lead are solved along the rest direction from the same muzzle (`Station::gun_view`); a forward gun gets its launcher back unchanged |
 | The HUD (`weapon_hud::draw_gun`) | reads `<rounds> M61` and `TAIL` where a forward gun reads `LCOS` (`SAFE` while unarmed). No pipper: the line is behind the glass |
-| A networked client's drawn rounds (`net::guns::gun_line`) | start at the mount and leave along the rest direction, as the host's do |
+| A networked client's drawn rounds (`net::guns::gun_line`) | start at the mount and leave along the rest direction, as the host's do; an AI turret's rounds leave along the barrel its gunner laid, sent in the entity's gun-mount angles (2026-12-19, [AI gun employment](ai-gun-employment.md#bomber-gunners-2026-12-19)) |
 | A recorded mission (replay) | the projectiles are the simulation's own, so they replay as fired |
 | The AI | see [AI gun employment](ai-gun-employment.md#slewed-guns-the-b-52s-tail-gun-b52-6-2026-11-15) |
 

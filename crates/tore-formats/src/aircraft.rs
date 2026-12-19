@@ -1490,8 +1490,9 @@ impl AircraftId {
             // The B-1B, Tu-160 and F-111F records carry no gun row.
             Self::B1b | Self::Tu160 | Self::F111 => &[],
             // Bomber batch C (BMB-C1): the Tu-26 and Tu-95 tail turrets fire
-            // the 23 mm `T23_1.JT` (row 3, and rows 5 and 6 on the Tu-95 until
-            // BMB-C2 clears them); the Su-34 keeps the Su-27's GSh-30-1.
+            // the 23 mm `T23_1.JT` (row 3, and the upper and lower turrets,
+            // rows 5 and 6, on the Tu-95: BMB-C2 cleared them, John restored
+            // them on 2026-12-19); the Su-34 keeps the Su-27's GSh-30-1.
             Self::Tu26 | Self::Tu95 => &["T23_1.JT"],
             Self::Su34 => &["GSH301.JT"],
             Self::F15j => &["M61.JT"],

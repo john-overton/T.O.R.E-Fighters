@@ -738,7 +738,7 @@ def scenarios() -> list[Scenario]:
     # replayed tick for tick with `--verify-render` and read back as six releases and outcomes, the row's count
     # falling 6 to 1; the recorded bay device opens for the release and shuts after it.
     tu95_args = [*RUN, "UKR", "QUCOL", "--attack", "release", "--from", "1", "--altitude", "20000", "--speed", "300", "--repeat", "6",
-                 "--gap", "0.5", "--aircraft", "tu95", "--station", "1", "--load", "MK82", "--count", "6",
+                 "--gap", "0.5", "--aircraft", "tu95", "--station", "3", "--load", "MK82", "--count", "6",
                  "--record", "{work}/tu95-ripple.tore-replay", "--verify-render"]
 
     def tu95_check(work: Path, output: str) -> list[str]:

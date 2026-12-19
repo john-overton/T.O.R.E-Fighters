@@ -498,6 +498,24 @@ class HeavyBomberTests(unittest.TestCase):
         self.assertTrue(any("holds 5 AS-14" in p for p in ai.su34_air_fight_problems(text.replace("AS-14 x4", "AS-14 x5", 1))))
 
 
+class TailGunnerTests(unittest.TestCase):
+    """2026-12-19, the bomber gunners: the bomber-vs-Su-27 fights check that the tail guns fired, inside the arcs."""
+
+    def test_the_tail_guns_must_fire_inside_their_arcs(self):
+        fired = CLEAN.replace(
+            "AI probe invariants:", "AI probe slewed guns: rounds=43 with_target=43 out_of_arc=0\nAI probe invariants:"
+        )
+        self.assertEqual(ai.tail_guns_fired_problems(fired), [])
+        self.assertTrue(any("never fired" in p for p in ai.tail_guns_fired_problems(CLEAN)))
+        out = fired.replace("out_of_arc=0", "out_of_arc=2")
+        self.assertTrue(any("outside the arcs" in p for p in ai.tail_guns_fired_problems(out)))
+
+    def test_the_bomber_vs_su27_fights_check_their_tail_guns(self):
+        checks = {s.name: s.check for s in ai.scenarios()}
+        for name in ("ai-b52-vs-su27-2v2", "ai-tu26-vs-su27-2v2", "ai-tu95-vs-su27-2v2"):
+            self.assertIs(checks[name], ai.tail_guns_fired_problems, name)
+
+
 def matrix_case(name: str, *extra: str) -> str:
     """One `--probe-matrix` case: its header, then a clean probe's own lines and `extra` before the closing line."""
     body = CLEAN.replace("AI probe invariants:", "".join(f"{line}\n" for line in extra) + "AI probe invariants:")

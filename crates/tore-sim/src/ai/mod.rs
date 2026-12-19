@@ -31,6 +31,7 @@ pub mod experience;
 pub mod fitted;
 pub mod formation;
 pub mod geometry;
+pub mod gunner;
 pub mod gunnery;
 pub mod helicopter_ahead;
 pub mod helicopter_defense;

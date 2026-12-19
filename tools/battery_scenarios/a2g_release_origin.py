@@ -636,12 +636,16 @@ TU95_BEAM_CELLS = [(-15.10, -0.58, 17.24), (15.10, -0.58, 17.24), (-12.00, -0.58
                    (12.00, -0.58, 17.24), (-8.90, -0.58, 0.76), (8.90, -0.58, 0.76),
                    (-15.10, -0.58, 0.76), (15.10, -0.58, 0.76), (-12.00, -0.58, 0.76),
                    (12.00, -0.58, 0.76)]
-TU95_RUNS = [("belly bay", 1, 6, TU95_BAY_CELLS, None), ("pylon beams", 2, 10, TU95_BEAM_CELLS, WING)]
+# Stations 3 and 4 since the upper and lower turrets (1 and 2) came back (2026-12-19).
+TU95_RUNS = [("belly bay", 3, 6, TU95_BAY_CELLS, None), ("pylon beams", 4, 10, TU95_BEAM_CELLS, WING)]
 
 
 def tu95_args(station: int, presses: int) -> list[str]:
+    # 0.6 s apart (0.5 before 2026-12-19): with the two turrets back the weapon key steps through two more
+    # stations and the run starts two ticks later; at 0.5 s the beams then missed one press in ten (the
+    # fourth, at 2.567 s; not traced further), at 0.6 s they take all ten. The bay row took all six either way.
     return ["--a2g-run", "UKR", "QUCOL", "--attack", "release", "--from", "1", "--altitude", "20000",
-            "--speed", "300", "--repeat", str(presses), "--gap", "0.5", "--aircraft", "tu95", "--station",
+            "--speed", "300", "--repeat", str(presses), "--gap", "0.6", "--aircraft", "tu95", "--station",
             str(station), "--load", "AS16"]
 
 

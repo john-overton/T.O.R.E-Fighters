@@ -44,15 +44,24 @@ const TOUCHING_FT: f64 = 60.;
 const FLAP_TICKS: u64 = 360;
 const FLAP_ACTIVITY_CHANGES: usize = 30;
 const FLAP_PITCH_REVERSALS: usize = 60;
-/// How far outside a slewed gun's arcs (a bomber's tail gun) a round may
-/// leave, degrees: the gunner's lag at the barrel's top swing rate (6), the
-/// most a burst's aim error and a round's scatter add (3.5 and 1.2), and
-/// a tick of the bomber's turn. A round outside this went where the
-/// mount cannot point.
-const SLEWED_ROUND_MARGIN_DEG: f64 = 12.;
+/// How far outside a slewed gun's arcs (a bomber's turret) a round may
+/// leave, degrees. The gunner's barrel never leaves the arcs (2026-12-19,
+/// `ai::gunner`), so this is a round's own scatter (0.15 degree a side,
+/// four deviations), the gun's shared dispersion (0.25) and a tick of the
+/// bomber's turn and roll, with room to spare. A round outside this went
+/// where the mount cannot point.
+const SLEWED_ROUND_MARGIN_DEG: f64 = 4.;
 /// How far outside the arcs a slewed gun's target may be when it fires,
-/// degrees: the gunner sees its target at most a tick or two late.
-const SLEWED_TARGET_MARGIN_DEG: f64 = 5.;
+/// degrees: the gunner fires while its lead point is inside the arcs, and the
+/// lead point sits ahead of a crossing target by its crossing speed times the
+/// round's flight time. The Tu-95's upper and lower turrets (5 degree pitch
+/// arcs, restored 2026-12-19) fire at a fighter crossing close below or
+/// above: in the bomber set (`ai-probe-bombers`, 15,600 turret rounds) the
+/// farthest was 20.0 degrees past the upper turret's arc (Ace, side cases,
+/// one round a case; the round itself left inside the arc, 3.8 degrees from
+/// the rest pitch). 25 leaves room for that and still catches a gunner
+/// shooting at something behind its back.
+const SLEWED_TARGET_MARGIN_DEG: f64 = 25.;
 /// An aircraft in an airfield phase below this height above the surface is
 /// on its wheels for the pavement check, feet.
 const GROUND_AGL_FT: f64 = 20.;
@@ -512,10 +521,11 @@ impl ProbeInvariants {
 
     /// A gun round fresh this tick: when its mount is slewed (the B-52's,
     /// Tu-26's and Tu-95's tail guns), the round must leave inside the
-    /// mount's arcs and its target (the gunner's, [`AiActor::gun_target`])
-    /// must be inside them. `position` finds an aircraft's position by id.
+    /// mount's arcs and its target (the turret's own gunner's,
+    /// [`AiActor::gunner`]) must be inside them. `position` finds an
+    /// aircraft's position by id.
     ///
-    /// [`AiActor::gun_target`]: tore_sim::ai::mission::AiActor::gun_target
+    /// [`AiActor::gunner`]: tore_sim::ai::mission::AiActor::gunner
     fn slewed_round(
         &mut self,
         tick: u64,
@@ -555,12 +565,14 @@ impl ProbeInvariants {
             angles[0].abs() > limit[0] + margin || angles[1].abs() > limit[1] + margin
         };
         let fired = off(round.direction);
-        // A gun round carries no target of its own: the gunner's is the
-        // actor's gun target, placed where it really is.
-        let gun_target = actor.gun_target();
-        let target_id = round.target.or(gun_target.map(|t| t.id));
+        // A gun round carries no target of its own: the target is the
+        // turret's gunner's (2026-12-19), placed where it really is.
+        let station = tore_sim::ai::weapon_service::StationId(round.station as u8);
+        let target_id = round
+            .target
+            .or(actor.gunner(station).and_then(|g| g.target()));
         let target = target_id
-            .and_then(|id| position(id).or(gun_target.filter(|t| t.id == id).map(|t| t.position)))
+            .and_then(&position)
             .map(|at| off(std::array::from_fn(|i| at[i] - f.position[i])));
         self.slewed_with_target += u64::from(target.is_some());
         let round_out = outside(fired, SLEWED_ROUND_MARGIN_DEG);

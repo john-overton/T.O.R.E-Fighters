@@ -10308,6 +10308,32 @@ fn probe_render(
     Ok(())
 }
 
+/// What the AI probe saw of one turret's gunner (2026-12-19).
+#[derive(Default)]
+struct ProbeGunner {
+    first_target: Option<u64>,
+    first_fire: Option<u64>,
+    targets: std::collections::BTreeSet<u32>,
+    firing_ticks: u64,
+    peak_barrel: f64,
+}
+
+impl ProbeGunner {
+    fn observe(&mut self, tick: u64, readout: &tore_sim::ai::gunner::Readout) {
+        if let Some(target) = readout.target {
+            self.first_target.get_or_insert(tick);
+            self.targets.insert(target);
+        }
+        if readout.phase == tore_sim::ai::gunner::GunnerPhase::Firing {
+            self.first_fire.get_or_insert(tick);
+            self.firing_ticks += 1;
+        }
+        self.peak_barrel = self
+            .peak_barrel
+            .max(readout.barrel[0].hypot(readout.barrel[1]));
+    }
+}
+
 struct ProbeFlight {
     mission: world::World,
     /// The probe wing's parked start: the scripted takeoff's runway.
@@ -10363,6 +10389,11 @@ fn probe_fly(ticks: usize, script: &ProbeScript, run: ProbeFlight) -> AppResult<
     // only when something jammed, so other probes read as before.
     let mut jamming = std::collections::BTreeMap::<u32, (u64, u64)>::new();
     let mut strobes: Option<(u64, usize)> = None;
+    // The AI turrets' gunners (2026-12-19): per actor and station, the first
+    // tick a target was taken and the first tick fired on, the targets taken,
+    // the ticks spent firing and the greatest barrel swing. Printed only for
+    // aircraft with a turret, so other probes read as before.
+    let mut gunners = std::collections::BTreeMap::<(u32, u8), ProbeGunner>::new();
     for tick in 0..ticks as u64 {
         if let Some(recording) = &mut recording {
             recording.start_tick(None, &mut mission.combat);
@@ -10834,6 +10865,19 @@ fn probe_fly(ticks: usize, script: &ProbeScript, run: ProbeFlight) -> AppResult<
             .mission()
             .actors()
         {
+            for gunner in actor.gunners() {
+                let readout = gunner.readout();
+                let seen = gunners.entry((actor.id(), readout.station.0)).or_default();
+                seen.observe(tick, &readout);
+            }
+        }
+        for actor in mission
+            .ai_wings
+            .as_ref()
+            .expect(PROBE_BRIDGE)
+            .mission()
+            .actors()
+        {
             if !actor.flight().crashed {
                 damage_before_crash.insert(actor.id(), actor.flight().damage_fraction);
             }
@@ -10951,6 +10995,24 @@ fn probe_fly(ticks: usize, script: &ProbeScript, run: ProbeFlight) -> AppResult<
     }
     for (id, (first, on)) in &jamming {
         println!("AI probe jammer: actor={id} first_on_tick={first} ticks_on={on}");
+    }
+    for ((id, station), seen) in &gunners {
+        let gunner = bridge
+            .mission()
+            .actor(*id)
+            .and_then(|a| a.gunner(tore_sim::ai::weapon_service::StationId(*station)))
+            .map(|g| g.readout());
+        println!(
+            "AI probe gunner: actor={id} station={station} first_target_tick={:?} first_fire_tick={:?} targets={:?} bursts={} rounds={} firing_ticks={} peak_barrel_deg={:.1} phase={}",
+            seen.first_target,
+            seen.first_fire,
+            seen.targets,
+            gunner.map_or(0, |g| g.bursts),
+            gunner.map_or(0, |g| g.rounds),
+            seen.firing_ticks,
+            seen.peak_barrel.to_degrees(),
+            gunner.map_or("gone", |g| g.phase.label()),
+        );
     }
     if let Some((first, most)) = strobes {
         println!("AI probe strobes: first_tick={first} most={most}");

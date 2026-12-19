@@ -782,7 +782,14 @@ impl Guns {
     /// `now`, for the rounds let go at the ticks before it.
     fn note_trains(&mut self, now: u64, picture: &RenderSnapshot) {
         for pose in &picture.targets {
-            let Some(aim) = drawn_train(pose) else {
+            // A turret's barrel (2026-12-19) is noted once it has left its
+            // rest direction, and from then on, so a barrel that comes back
+            // to rest is noted back there too.
+            let Some(aim) = drawn_train(pose).or_else(|| {
+                turret_train(pose).filter(|aim| {
+                    self.trains.contains_key(&pose.id) || aim.iter().flatten().any(|v| *v != 0.)
+                })
+            }) else {
                 continue;
             };
             let train = self.trains.entry(pose.id).or_default();
@@ -854,13 +861,23 @@ impl Guns {
                 if now - release > BACKLOG_TICKS || self.others.len() >= MAX_ROUNDS {
                     continue;
                 }
-                let gun = gun_slot(pose, station).map(|slot| {
+                let gun = if let Some(slot) = gun_slot(pose, station) {
                     let train = self
                         .train_at(burst.shooter, release)
                         .or_else(|| drawn_train(pose))
                         .unwrap_or_default();
-                    (slot, train)
-                });
+                    Some(Gun::Gunship(slot, train))
+                } else {
+                    // A turret's rounds leave along its barrel as the host
+                    // laid it (2026-12-19), at rest when none was drawn.
+                    turret_slot(stations, station).map(|slot| {
+                        let train = self
+                            .train_at(burst.shooter, release)
+                            .or_else(|| turret_train(pose))
+                            .unwrap_or_default();
+                        Gun::Turret(train[slot])
+                    })
+                };
                 if let Some(round) = other_round(
                     pose,
                     station,
@@ -1024,7 +1041,7 @@ fn other_id(serial: u32) -> u32 {
 fn other_round(
     pose: &AircraftPose,
     station: &Station,
-    gun: Option<(usize, GunAim)>,
+    gun: Option<Gun>,
     release: u64,
     now: u64,
     tracer: bool,
@@ -1048,8 +1065,16 @@ fn other_round(
         controls: Default::default(),
         deployed: Default::default(),
     };
-    let (slot, train) = gun.unzip();
-    let (muzzle, direction) = gun_line(launcher, station, slot, train.unwrap_or_default());
+    let (muzzle, direction) = match gun {
+        Some(Gun::Gunship(slot, train)) => gun_line(launcher, station, Some(slot), train),
+        Some(Gun::Turret([heading, pitch])) => (
+            gunship::world_mount(launcher, station.mount),
+            station
+                .slew
+                .barrel_direction(launcher.basis, [heading * PI, pitch * FRAC_PI_2]),
+        ),
+        None => gun_line(launcher, station, None, GunAim::default()),
+    };
     let seed = [*next_id, pose.id, 0];
     *next_id = next_id.wrapping_add(1);
     let mut round = Round::release(
@@ -1072,8 +1097,9 @@ fn other_round(
 /// Where a round of `station` leaves an aircraft flying as `launcher`, and
 /// the line it leaves along before its spread: an AC-130 gun (its `slot`)
 /// from the tip of its barrel along the barrel, trained as `aim` says (the
-/// host's [`gunship::muzzle`] and [`gunship::direction`]); a slewed gun (the
-/// B-52's tail gun) from its mount along its rest direction; any other gun
+/// host's [`gunship::muzzle`] and [`gunship::direction`]); a slewed gun with
+/// no barrel drawn from its mount along its rest direction (a turret with a
+/// barrel is [`other_round`]'s); any other gun
 /// from its mount along the nose. A barrel with no train drawn (zero, which
 /// no gun's arc reaches) points as its mesh lies, as the drawn barrel and
 /// its flash do.
@@ -1115,6 +1141,34 @@ fn gun_slot(pose: &AircraftPose, station: &Station) -> Option<usize> {
                 .position(|gun| station.weapon.source.eq_ignore_ascii_case(gun))
         })
         .flatten()
+}
+
+/// How another aircraft's gun round leaves: an AC-130 gun (its slot) along
+/// its train, or a turret along its barrel (heading and pitch from the
+/// mount's rest direction, in device units).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Gun {
+    Gunship(usize, GunAim),
+    Turret([f64; 2]),
+}
+
+/// The slot of `station`'s barrel in a pose's gun-mount devices when it is a
+/// turret: its place among the slewed gun stations, in station order (the
+/// host's [`tore_world::snapshot::ai_devices`]), when one of the three.
+fn turret_slot(stations: &[Station], station: &Station) -> Option<usize> {
+    stations
+        .iter()
+        .filter(|s| s.slew.is_slewed() && live::is_gun(&s.weapon))
+        .position(|s| std::ptr::eq(s, station))
+        .filter(|slot| *slot < 3)
+}
+
+/// The turrets' barrels a pose other than an AC-130's is drawn with.
+fn turret_train(pose: &AircraftPose) -> Option<GunAim> {
+    let devices = pose.devices?;
+    (pose.aircraft != Some(AircraftId::Ac130)).then(|| {
+        std::array::from_fn(|slot| [devices[GUN_AIM + slot * 2], devices[GUN_AIM + slot * 2 + 1]])
+    })
 }
 
 /// The gun train an AC-130's pose is drawn with.
@@ -1306,6 +1360,67 @@ mod tests {
         assert_eq!(run(true, false, bomb_selected(true)).1, 0);
         // Disarmed: none.
         assert_eq!(run(false, true, bomb_selected(false)).1, 0);
+    }
+
+    /// Another aircraft's turret (2026-12-19): its rounds leave along the
+    /// barrel its pose carries in the gun-mount slots, as the host laid it,
+    /// to within the wire's step and the gun's own spread; with no barrel
+    /// drawn they leave along the rest direction, as before.
+    #[test]
+    fn a_turrets_round_leaves_along_the_barrel_its_pose_carries() {
+        use std::f64::consts::{FRAC_PI_2, PI};
+        use tore_sim::attitude::{dot, unit};
+        use tore_sim::combat::slew::Slew;
+        let weapon = gun((4, 3, 2));
+        let mut config = configuration(&weapon);
+        let mut turret = config.stations[0].clone();
+        turret.slew = Slew::from_record([32_760, 0, 5_460, 5_460]);
+        config.stations = vec![config.stations[0].clone(), turret];
+        let stations = config.stations.clone();
+        assert_eq!(turret_slot(&stations, &stations[1]), Some(0));
+        assert_eq!(turret_slot(&stations, &stations[0]), None);
+        let ground = |_: f64, _: f64| -100_000.;
+        let none = |_: AircraftId| &[][..];
+        let around = around(&ground, &none);
+        let host_barrel = [0.31, -0.12];
+        // The host's devices, through the wire's 1/32,767.
+        let step = |v: f64| (v * 32_767.).round() / 32_767.;
+        let mut pose = shooter_pose(100);
+        pose.aircraft = Some(AircraftId::B52);
+        let mut devices = [0.; DEVICES];
+        devices[GUN_AIM] = step(host_barrel[0] / PI);
+        devices[GUN_AIM + 1] = step(host_barrel[1] / FRAC_PI_2);
+        pose.devices = Some(devices);
+        let train = turret_train(&pose).unwrap();
+        let fly = |gun: Option<Gun>| {
+            let mut next = 1;
+            let round = other_round(
+                &pose,
+                &stations[1],
+                gun,
+                100,
+                104,
+                false,
+                &around,
+                &mut next,
+            )
+            .unwrap();
+            unit(std::array::from_fn(|i| {
+                round.position[i] - round.previous[i]
+            }))
+        };
+        let [yaw, pitch, bank] = pose.attitude;
+        let body = Basis::new(yaw, pitch, bank);
+        let host = stations[1].slew.barrel_direction(body, host_barrel);
+        let off = |a: Vector, b: Vector| dot(a, b).clamp(-1., 1.).acos().to_degrees();
+        // The round's path is its line plus the aircraft's own motion and
+        // the gun's spread: measured against the host's line, so a turret
+        // that ignored its barrel (the rest direction, 19 degrees away)
+        // would miss by far more.
+        let along = off(fly(Some(Gun::Turret(train[0]))), host);
+        let rest = off(fly(None), host);
+        assert!(along < 5., "{along} degrees off the host's barrel");
+        assert!(rest > along + 10., "rest {rest}, barrel {along}");
     }
 
     fn around<'a>(

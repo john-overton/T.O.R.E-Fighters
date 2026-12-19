@@ -149,10 +149,13 @@ STATIONS["tu26"] = [2000, 2, 2, 2, 0]
 # The Tu-95 Bear-H (T95-5, 2026-11-16): the tail turret (row 3, 2,000 rounds, now at the drawn
 # tail cone), the six default AS-16 in the belly bay (row 7) and the pylon row (row 8, ten
 # AS-16, empty by default and keeping an empty AS-16 selection). Rows 5 and 6 (the Bear-A to F
-# turrets) hold nothing and are not stations.
+# turrets) held nothing and were not stations; see the 2026-12-19 update below.
 # Update (T95-6, 2026-11-16): the pylon row now starts loaded with its ten AS-16 (the default load
 # is 16, six in the bay and ten on the beams), so it is a third live slot.
-STATIONS["tu95"] = [2000, 6, 10]
+# Update (2026-12-19, John: "Restore the TU-95 turrets"): rows 5 and 6, the upper and lower
+# turrets, hold their 2,000 rounds again, two more gun slots after the tail turret (slot 2 fired
+# 160 rounds from the upper turret, ammo [2000, 1840, 2000, 6, 10]).
+STATIONS["tu95"] = [2000, 2000, 2000, 6, 10]
 # The Su-34 (SU34-5, 2026-11-16): the GSh-30-1 (row 5, 180 rounds, the real magazine) and the
 # default AS-14 (row 6, four, two tandem pairs under the intake ducts), AT-12 (row 7, four, one a
 # pylon on the middle and outer underwing pylons) and AA-11 (row 8, two, the wingtip rails).
@@ -1434,8 +1437,10 @@ REFUSED_SLOTS = {
     # The Tu-95's AS-16 rows, the bay (slot 2) and the pylon beams (slot 3), are surface missiles
     # (T95-6, 2026-11-16): the Bear has its radar now, so they want a surface target. The
     # `a2g-sarh-as16-tu95` scenario launches one from each against the lead truck.
-    ("tu95", 2),
-    ("tu95", 3),
+    # Update (2026-12-19): the upper and lower turrets are slots 2 and 3 again, so the bay is slot 4
+    # and the beams slot 5.
+    ("tu95", 4),
+    ("tu95", 5),
 }
 
 
