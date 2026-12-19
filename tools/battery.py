@@ -567,10 +567,15 @@ def judge(s: Scenario, output: str, code: Optional[int], timed_out: bool, work: 
         f = work / rel
         if not f.exists() or f.stat().st_size == 0:
             problems.append(f"expected file not written: {rel}")
-    if s.check:
-        problems.extend(s.check(output))
-    if s.check_work:
-        problems.extend(s.check_work(work, output))
+    # A check that raises fails its own scenario; it must not stop the whole run
+    # (an uncaught error here leaves every later result unrecorded).
+    try:
+        if s.check:
+            problems.extend(s.check(output))
+        if s.check_work:
+            problems.extend(s.check_work(work, output))
+    except Exception as e:  # noqa: BLE001
+        problems.append(f"the scenario's check raised {type(e).__name__}: {str(e)[:200]}")
     return problems
 
 

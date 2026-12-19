@@ -11,13 +11,12 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 from typing import Callable, Optional
 
-from battery import ROOT, Scenario, Step
+from battery import ROOT, Scenario, Step, clone_profile
 
 from battery_scenarios import _ai_fuzz
 from battery_scenarios._debrief import kill_hit_problems
@@ -804,6 +803,22 @@ def lost_lead_route_checker(output: str) -> list[str]:
     return problems
 
 
+def fresh_profile(dest: Path) -> None:
+    """A fresh copy of the battery profile at `dest` for a repeat run. With shared caches
+    ($TORE_BATTERY_SHARED_CACHES=1) the terrain caches are linked, as in every scenario's own
+    copy, rather than copied: they can be tens of gigabytes and would not fit in /tmp."""
+    profile = Path(os.environ.get("TORE_BATTERY_PROFILE", ROOT / ".local" / "bugbash-data"))
+    clone_profile(profile, dest, os.environ.get("TORE_BATTERY_SHARED_CACHES") == "1")
+
+
+def scratch(prefix: str) -> tempfile.TemporaryDirectory:
+    """A temporary folder for repeat runs, on the battery's data root (a RAM disk) when it has one."""
+    root = os.environ.get("TORE_BATTERY_DATA_ROOT")
+    if root:
+        os.makedirs(root, exist_ok=True)
+    return tempfile.TemporaryDirectory(prefix=prefix, dir=root or None)
+
+
 def rerun_same(args: list[str]) -> Callable[[str], list[str]]:
     """Determinism: run the same probe again on a fresh profile copy and compare."""
 
@@ -813,12 +828,10 @@ def rerun_same(args: list[str]) -> Callable[[str], list[str]]:
 
     def check(output: str) -> list[str]:
         problems = probe_problems(output)
-        profile = Path(os.environ.get("TORE_BATTERY_PROFILE", ROOT / ".local" / "bugbash-data"))
         binary = os.environ.get("TORE_BATTERY_BIN", str(ROOT / "target" / "debug" / "tore-app"))
-        with tempfile.TemporaryDirectory(prefix="bb-ai-det-") as tmp:
+        with scratch("bb-ai-det-") as tmp:
             data = Path(tmp) / "data"
-            if subprocess.run(["cp", "-a", "--reflink=auto", str(profile), str(data)]).returncode != 0:
-                shutil.copytree(profile, data)
+            fresh_profile(data)
             env = dict(os.environ, TORE_DATA_DIR=str(data), TORE_NO_ERROR_DIALOG="1")
             again = subprocess.run([binary, *args], env=env, capture_output=True, text=True, errors="replace", timeout=900)
         a, b = strip(output), strip(again.stdout + again.stderr)
@@ -838,14 +851,12 @@ def recordings_match(args: list[str]) -> Callable[[str], list[str]]:
 
     def check(output: str) -> list[str]:
         problems = probe_problems(output)
-        profile = Path(os.environ.get("TORE_BATTERY_PROFILE", ROOT / ".local" / "bugbash-data"))
         binary = os.environ.get("TORE_BATTERY_BIN", str(ROOT / "target" / "debug" / "tore-app"))
-        with tempfile.TemporaryDirectory(prefix="bb-ai-rec-") as tmp:
+        with scratch("bb-ai-rec-") as tmp:
             paths = []
             for n in range(2):
                 data = Path(tmp) / f"data{n}"
-                if subprocess.run(["cp", "-a", "--reflink=auto", str(profile), str(data)]).returncode != 0:
-                    shutil.copytree(profile, data)
+                fresh_profile(data)
                 path = Path(tmp) / f"run{n}.tore-replay"
                 env = dict(os.environ, TORE_DATA_DIR=str(data), TORE_NO_ERROR_DIALOG="1")
                 subprocess.run([binary, *args, "--record-mission", str(path)], env=env, capture_output=True, timeout=900)
