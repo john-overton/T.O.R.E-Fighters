@@ -407,8 +407,9 @@ fn the_retail_b52_gun_row_is_a_slewed_tail_gun_in_the_configuration_and_the_ai_s
 
 /// BMB-C1 and BMB-C2, with B52-6/7's mount: the Tu-26's and Tu-95's tail
 /// gun (`T23_1.JT`, row 3 of each record) reads 180 degrees in the combat
-/// configuration and fires astern, and the Tu-95's dorsal and ventral rows
-/// (5 and 6, cleared by BMB-C2) are not stations at all (read from the user's
+/// configuration and fires astern; the Tu-95's dorsal and ventral rows (5
+/// and 6, cleared by BMB-C2, restored by John on 2026-12-19) are slewed
+/// turrets too, aft and 20 degrees up and down (read from the user's
 /// install).
 #[test]
 fn the_retail_tu26_and_tu95_gun_rows_are_slewed_tail_guns_that_fire_astern() {
@@ -437,14 +438,22 @@ fn the_retail_tu26_and_tu95_gun_rows_are_slewed_tail_guns_that_fire_astern() {
             .filter(|(_, s)| s.weapon.source.eq_ignore_ascii_case("T23_1.JT"))
             .map(|(i, _)| i)
             .collect();
-        // One tail gun each: the Tu-95's dorsal and ventral turrets are
-        // cleared and the Tu-26 never had them.
-        assert_eq!(guns.len(), 1, "{id:?}: the tail gun alone");
+        // The Tu-26 has the tail gun alone; the Tu-95 the tail gun and its
+        // upper and lower turrets (John, 2026-12-19), in record order.
+        let turrets = if id == AircraftId::Tu95 { 3 } else { 1 };
+        assert_eq!(guns.len(), turrets, "{id:?}: its turrets");
         let slew = config.stations[guns[0]].slew;
         assert!(slew.is_slewed(), "{id:?}");
         assert!((slew.rest[0] - std::f64::consts::PI).abs() < 1e-9, "{id:?}");
+        for (gun, up) in guns.iter().skip(1).zip([1., -1.]) {
+            let turret = config.stations[*gun].slew;
+            assert!(turret.is_slewed(), "{id:?}");
+            assert!((turret.rest[0] - std::f64::consts::PI).abs() < 1e-9);
+            assert!((turret.rest[1] - up * 20f64.to_radians()).abs() < 1e-3);
+            assert_eq!(config.stations[*gun].count, 2_000);
+        }
         for (index, station) in config.stations.iter().enumerate() {
-            if index != guns[0] {
+            if !guns.contains(&index) {
                 assert!(
                     !station.slew.is_slewed(),
                     "{id:?}: {}",

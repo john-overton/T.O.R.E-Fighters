@@ -542,10 +542,10 @@ def scenarios() -> list[Scenario]:
         ),
         Scenario(
             name="a2g-sarh-as16-tu95", lane="flight",
-            args=col + ["--aircraft", "tu95", "--load", "AS16", "--station", "1", "--count", "2", "--attack", "sarh",
+            args=col + ["--aircraft", "tu95", "--load", "AS16", "--station", "3", "--count", "2", "--attack", "sarh",
                         "--from", "4", "--altitude", "3000"],
             timeout=300,
-            then=[Step(col + ["--aircraft", "tu95", "--load", "AS16", "--station", "2", "--count", "2",
+            then=[Step(col + ["--aircraft", "tu95", "--load", "AS16", "--station", "4", "--count", "2",
                               "--attack", "sarh", "--from", "4", "--altitude", "3000"], timeout=300)],
             check=tu95_as16_problems,
             notes="T95-6: the Tu-95's default AS-16, one from the belly bay (the doors open first) and one from the pylon beam, each designated on the A-G page through the Bear's radar, launched at the column's lead truck and killing it.",

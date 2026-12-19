@@ -778,7 +778,7 @@ three batch C reviews in
 | Tu-95 | Empty weight, lb | 264,550 | 198,415 | 90,000 kg, `TU95.INF` (Bear-H); Wikipedia "Tupolev Tu-95" (Tu-95MS) 198,416 |
 | Tu-95 | Internal fuel, lb | 100,000 | 148,150 | 67,200 kg, Wikipedia "Tupolev Tu-95" (Tu-95MS) |
 | Tu-95 | Maximum take-off, lb | 407,850 | 414,470 | 188,000 kg, `TU95.INF` (Bear-H) and Wikipedia (the record's is Jane's Bear-F) |
-| Tu-95 | Rows 5 and 6 (`T23_1.JT`, Bear-A to F dorsal and ventral turrets), default | 2,000 rounds each | none | the Bear-H has the tail turret only (Wikipedia "Tupolev Tu-95"; `TU95.INF`); row 3, the tail gun, stays |
+| Tu-95 | Rows 5 and 6 (`T23_1.JT`, Bear-A to F dorsal and ventral turrets), default | 2,000 rounds each | 2,000 rounds each | BMB-C2 cleared them (the Bear-H has the tail turret only, Wikipedia "Tupolev Tu-95"; `TU95.INF`); John restored them on 2026-12-19 ("Restore the TU-95 turrets"), each with its own AI gunner. Row 3, the tail gun, stays |
 | Tu-95 | Row 8 (wing pylons) position, record units | 27 / -35 / 35 | 36 / -6 / 35 | 12 ft out (the retail 9 ft was inside the fuselage) and 2 ft below the reference point (the retail 11.7 ft was 2.4 ft under the gear's ground plane); **fitted** |
 | Tu-95 | Row 8 flags, capacity, weight class | `0x17e5`, 6, 160 | `0x1025`, 10, 0 | AS-16 only (`weapon_allowed` refuses every other weapon; the mask has no tank, pod, bomb or other seeker bit, B7); ten stores, the Tu-95MS16's ten underwing Kh-55 (Wikipedia "Kh-55"); the class byte tops out at 255 (nine AS-16), so none; **opinionated** |
 | Su-34 | Empty weight, lb | 36,000 | 49,604 | 22,500 kg, Wikipedia "Sukhoi Su-34" (read 2026-11-15) |

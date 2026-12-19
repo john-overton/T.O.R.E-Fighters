@@ -52,9 +52,16 @@ const FLAP_PITCH_REVERSALS: usize = 60;
 /// where the mount cannot point.
 const SLEWED_ROUND_MARGIN_DEG: f64 = 4.;
 /// How far outside the arcs a slewed gun's target may be when it fires,
-/// degrees: the gunner fires while its lead point is inside the arcs, and
-/// sees its target at most a tick or two late.
-const SLEWED_TARGET_MARGIN_DEG: f64 = 5.;
+/// degrees: the gunner fires while its lead point is inside the arcs, and the
+/// lead point sits ahead of a crossing target by its crossing speed times the
+/// round's flight time. The Tu-95's upper and lower turrets (5 degree pitch
+/// arcs, restored 2026-12-19) fire at a fighter crossing close below or
+/// above: in the bomber set (`ai-probe-bombers`, 15,600 turret rounds) the
+/// farthest was 20.0 degrees past the upper turret's arc (Ace, side cases,
+/// one round a case; the round itself left inside the arc, 3.8 degrees from
+/// the rest pitch). 25 leaves room for that and still catches a gunner
+/// shooting at something behind its back.
+const SLEWED_TARGET_MARGIN_DEG: f64 = 25.;
 /// An aircraft in an airfield phase below this height above the surface is
 /// on its wheels for the pavement check, feet.
 const GROUND_AGL_FT: f64 = 20.;

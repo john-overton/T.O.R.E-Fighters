@@ -15881,8 +15881,10 @@ shared bay grid, B2-6/9, round 3's pins) and, with it, B52-6/7's slewed gun moun
 (`m3-aircraft` already held `m3-b52` at `fdd34154`). The batch C Hardpoint rows carry no
 literal slew words: they are decoded from the record (`slewH`, `slewP`, `slewLimitH`,
 `slewLimitP`), so the Tu-26's and Tu-95's `T23_1.JT` row 3 reads 180 degrees and fires
-astern with no further change; the Tu-95's dorsal and ventral rows (5 and 6, cleared by
-BMB-C2) stay empty and are not stations. Pinned by
+astern with no further change; the Tu-95's dorsal and ventral rows (5 and 6) were cleared by
+BMB-C2 and were not stations until John restored them on 2026-12-19 ("Restore the TU-95
+turrets"): they are slewed turrets aft, 20 degrees up and down, each with its own AI gunner
+([AI gun employment](../spec/ai-gun-employment.md#bomber-gunners-2026-12-19)). Pinned by
 `the_retail_tu26_and_tu95_gun_rows_are_slewed_tail_guns_that_fire_astern` in
 `ai_wings/tail_gun_tests.rs`. The "rear-facing mount lands later" caveats above are met.
 
@@ -18641,7 +18643,7 @@ refusal are **fitted** or **opinionated** (agent decisions, 2026-11-16). No reta
 | Row | What it is now | Position (feet right / up / forward) | Capacity, class | Default |
 | ---: | --- | --- | --- | --- |
 | 3 | tail turret, `T23_1.JT`, slewed aft (`Station.slew`) | 0 / +2.0 / -80.67 (was 0 / 0 / -33.3) | 2,000 rounds | `T23_1.JT` x2,000 |
-| 5, 6 | the Bear-A to F dorsal and ventral turrets | cleared by BMB-C2, not stations | | none |
+| 5, 6 | the Bear-A to F dorsal and ventral turrets, `T23_1.JT`, slewed aft 20 degrees up and down | the record's (no turret is drawn there) | 2,000 rounds each | `T23_1.JT` x2,000 (cleared by BMB-C2, restored by John on 2026-12-19) |
 | 7 | belly bay, `Location::Magazine`, shared grid | 0 / -3.70 (belly plane) / +8.64 (the bay's middle, 13.0, less the missile's origin offset) | 6, class 160 (16,000 lb) | 6 `AS16.JT` |
 | 8 | wing pylons, `Location::Beam`, one beam a wing | +/-12.0 / -2.0 (record; the lugs hang 1.08 ft under the wing) / +9.0 (was +11.67) | 10 (five a wing), no weight class | none |
 | 0, 1, 2, 4 | the fixed sensor rows (`VIS300.SEE`, `TU95R.SEE`, `TU95.ECM`, `SU37L.SEE`) | unchanged, no body | | as retail |

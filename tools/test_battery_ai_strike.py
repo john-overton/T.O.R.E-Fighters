@@ -1699,7 +1699,7 @@ class Tu95Tests(unittest.TestCase):
 
     def stick(self, cells=None, **kwargs):
         cells = s.tu95_bay_cells(6) if cells is None else cells
-        return b2_run(cells, station=1, **kwargs).replace("aircraft=B2", "aircraft=Tu95")
+        return b2_run(cells, station=3, **kwargs).replace("aircraft=B2", "aircraft=Tu95")
 
     def test_the_bay_rows_first_places_are_the_right_ones(self):
         cells = s.tu95_bay_cells(6)
@@ -1721,15 +1721,15 @@ class Tu95Tests(unittest.TestCase):
         self.assertTrue(any("row's place" in p for p in s.tu95_stick_problems(self.stick(wrong))))
         shut = self.stick().replace("bay=1.00", "bay=0.00")
         self.assertTrue(any("doors at 0.00" in p for p in s.tu95_stick_problems(shut)))
-        other_row = b2_run(cells, station=2).replace("aircraft=B2", "aircraft=Tu95")
-        self.assertTrue(any("bay row (1)" in p for p in s.tu95_stick_problems(other_row)))
-        self.assertTrue(any("Tu95" in p for p in s.tu95_stick_problems(b2_run(cells, station=1))))
+        other_row = b2_run(cells, station=4).replace("aircraft=B2", "aircraft=Tu95")
+        self.assertTrue(any("bay row (3)" in p for p in s.tu95_stick_problems(other_row)))
+        self.assertTrue(any("Tu95" in p for p in s.tu95_stick_problems(b2_run(cells, station=3))))
 
     def test_the_antiship_runs_want_a_radar_missile_pick_a_stand_off_release_and_a_hit(self):
-        def run(station="1", aircraft="Tu95", release=True, bay=None, lost=False, kind="RadarAgm", hp="150/500",
+        def run(station="3", aircraft="Tu95", release=True, bay=None, lost=False, kind="RadarAgm", hp="150/500",
                 range_ft=27488, cell=None, impacts=1):
-            bay = station == "1" if bay is None and aircraft == "Tu95" else bool(bay)
-            cell = cell or {"1": (-1.59, -2.12, 8.64), "2": (-12.00, -0.58, 9.00)}.get(station, (-6.33, -4.91, 9.67))
+            bay = station == "3" if bay is None and aircraft == "Tu95" else bool(bay)
+            cell = cell or {"3": (-1.59, -2.12, 8.64), "4": (-12.00, -0.58, 9.00)}.get(station, (-6.33, -4.91, 9.67))
             lines = [
                 f"ai-strike: setup aircraft={aircraft} load=AS16.JT station={station} count=2 rounds=2 "
                 "target=0x50000003 name=Krivak target_at=1,2,3 hp=500 skill=1 profile=none handback=none "
@@ -1756,15 +1756,15 @@ class Tu95Tests(unittest.TestCase):
             lines.append("ai-strike: done")
             return "\n".join(lines)
 
-        check1, check2 = s.tu95_antiship_problems("1"), s.tu95_antiship_problems("2")
+        check1, check2 = s.tu95_antiship_problems("3"), s.tu95_antiship_problems("4")
         self.assertEqual(check1(run()), [])
-        self.assertEqual(check2(run("2")), [])
+        self.assertEqual(check2(run("4")), [])
         self.assertTrue(any("releases []" in p for p in check1(run(release=False, impacts=0))))
         self.assertTrue(any("never opened" in p for p in check1(run(bay=False)) ))
-        self.assertTrue(any("bay door moved" in p for p in check2(run("2", bay=True))))
+        self.assertTrue(any("bay door moved" in p for p in check2(run("4", bay=True))))
         self.assertTrue(any("was lost" in p for p in check1(run(lost=True))))
         self.assertTrue(any("RadarAgm" in p for p in check1(run(kind="Bomb"))))
-        self.assertTrue(any("station 2" in p for p in check2(run("1"))))
+        self.assertTrue(any("station 4" in p for p in check2(run("3"))))
         self.assertTrue(any("stand-off" in p for p in check1(run(range_ft=9000))))
         self.assertTrue(any("unhurt" in p for p in check1(run(hp="500/500"))))
         self.assertTrue(any("cell is" in p for p in check1(run(cell=(0.0, 0.0, 0.0)))))

@@ -1102,7 +1102,8 @@ compatible default selection without the active-radar bit, so the audit stops at
 (`0x1500` to `0x1120`) takes the AS-16 (and the Harpoon and AM-39 the same bit admits, as on
 the B-52); its glove pairs hold two each (4 and 6 before). The Tu-95's pylon row goes from
 the F-16C wing mask `0x17e5` to the AS-16 alone (`weapon_allowed`), one placement, ten
-stores, no weight class; its Bear-A to F turret rows (5 and 6) hold nothing.
+stores, no weight class; its Bear-A to F turret rows (5 and 6) hold nothing (restored on 2026-12-19
+by John's decision: 2,000 rounds each, their guns are not store placements).
 
 ```text
 ordnance TU26.PT: 5 source rows, 1 optional weapon rows, 129 compatible weapon placements, 0 tank placements; defaults and restart passed; catalog 37 normal, 83 Cheat

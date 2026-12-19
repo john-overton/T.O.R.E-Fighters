@@ -4264,8 +4264,8 @@ open-bay term applies by itself; it reaches the RCS page only.
 
 **Tail gun.** The mount is the drawn tail cone's point, 80.67 ft aft and 2.0 ft up
 (`TU95_GUN_MOUNT` `[0, 6, -242]`); the record's slew (heading 180 degrees, 45 degree arcs) is read by
-the B52-6 mount, so the gun fires astern from there. Rows 5 and 6 (the Bear-A to F turrets) hold
-nothing.
+the B52-6 mount, so the gun fires astern from there. Rows 5 and 6 (the Bear-A to F turrets) held
+nothing until John restored them on 2026-12-19 (2,000 rounds each, the record's positions).
 
 Provenance: the belly skin, the cone, the wing height and the disc are measured from `TU95.SH`; the
 six-missile bay and the ten pylon missiles are cited public figures (Wikipedia "Kh-55"); the width,

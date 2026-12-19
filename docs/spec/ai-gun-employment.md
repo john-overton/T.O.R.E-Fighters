@@ -207,8 +207,8 @@ Everything else below is opinionated or fitted.
 
 **One gunner per turret** (`tore_sim::ai::gunner`; agent decision on the structure). Every slewed gun station of an
 AI aircraft (`slewH`/`slewP` not both zero) has its own gunner: the B-52's tail gun, the Tu-26's tail turret, the
-Tu-95's tail turret (and, from the Tu-95 commit, its dorsal and ventral turrets). Several gunners fire at once, each
-on its own target. The pilot neither sees nor fires a turret: the pilot's gun and store views leave turret stations
+Tu-95's tail turret and its dorsal and ventral turrets (rows 5 and 6, restored by John on 2026-12-19: "Restore the TU-95
+turrets"). Several gunners fire at once, each on its own target. The pilot neither sees nor fires a turret: the pilot's gun and store views leave turret stations
 out, so a bomber pilot's behaviour is its own (a B-52's pilot no longer counts the tail gun as an air-to-air store).
 The AC-130's side guns are not turrets: their slew is the gunship's own default, worked by the gunship gunner of
 `docs/spec/gunsight-targeting.md`, and nothing here touches them.

@@ -440,8 +440,11 @@ pub const T26_BAY_REFUSED: [&str; 19] = [
     "RBK500.JT",
 ];
 /// The Tu-95's two Bear-A to F gun turret rows (`TU95.PT` rows 5 and 6,
-/// `T23_1.JT`, flags `0x180a`), whose defaults [`adjust_defaults`] clears
-/// (BMB-C2); row 3, the tail turret, stays.
+/// `T23_1.JT`, flags `0x180a`): the upper and lower aft turrets. BMB-C2
+/// cleared their defaults; John restored them on 2026-12-19 ("Restore the
+/// TU-95 turrets"), so [`adjust_defaults`] leaves them as the record has them
+/// (2,000 rounds each), each with its own AI gunner beside the tail turret
+/// (row 3).
 pub const TU95_EXTRA_GUNS: std::ops::RangeInclusive<usize> = 5..=6;
 /// The Tu-95's wing pylon row (`TU95.PT` row 8, flags `0x17e5`, paired, six):
 /// [`adjust_defaults`] moves it out and up, trims its mask and raises its
@@ -1432,9 +1435,10 @@ fn default_signature(id: AircraftId) -> &'static [Signature] {
 ///   the bay row refuses [`T26_BAY_REFUSED`] ([`weapon_allowed`]).
 /// - **Tu-95** (`TU95.PT`; BMB-C2, coordinator first pass 2026-11-15): rows 5
 ///   and 6, the Bear-A to F dorsal and ventral turrets (`T23_1.JT`, the real
-///   Bear-H has the tail turret alone, Wikipedia "Tupolev Tu-95"), hold
-///   nothing; row 3, the tail gun, stays (2,000 rounds, the review found no
-///   real magazine). Row 8, the wing pylons: x +-12 ft and 2 ft below the
+///   Bear-H has the tail turret alone, Wikipedia "Tupolev Tu-95"), held
+///   nothing until John restored them (2026-12-19, "Restore the TU-95
+///   turrets": the record's 2,000 rounds each, untouched); row 3, the tail
+///   gun, stays (2,000 rounds, the review found no real magazine). Row 8, the wing pylons: x +-12 ft and 2 ft below the
 ///   reference point ([`TU95_WING_POSITION`]; the retail 9 ft out and 11.7 ft
 ///   down was inside the fuselage and under the gear's ground plane), the mask
 ///   `0x17e5` to `0x1025` ([`TU95_WING_FLAGS`]: no tank, pod, bomb or
@@ -1550,9 +1554,8 @@ pub fn adjust_defaults(id: AircraftId, rows: &mut Vec<Hardpoint>) {
             }
         }
         AircraftId::Tu95 => {
-            for row in &mut rows[TU95_EXTRA_GUNS] {
-                row.store = None;
-            }
+            // Rows 5 and 6 (TU95_EXTRA_GUNS), the upper and lower turrets,
+            // keep the record's guns (John, 2026-12-19).
             rows[TU95_GUN].position = TU95_GUN_MOUNT;
             let pylons = &mut rows[TU95_WING_PYLONS];
             pylons.position = TU95_WING_POSITION;
@@ -3052,8 +3055,12 @@ mod tests {
         let mut rows = retail.clone();
         adjust_defaults(AircraftId::Tu95, &mut rows);
         let mut expected = key(&retail);
-        expected[5].3 = None;
-        expected[6].3 = None;
+        // Rows 5 and 6, the upper and lower turrets, keep their guns (John,
+        // 2026-12-19).
+        for row in TU95_EXTRA_GUNS {
+            assert_eq!(rows[row].store.as_deref(), Some("T23_1.JT"));
+            assert_eq!(rows[row].count, 2_000);
+        }
         expected[TU95_WING_PYLONS].1 = 0x1025;
         expected[TU95_WING_PYLONS].2 = [36, -6, 27];
         expected[TU95_WING_PYLONS].4 = 10;
