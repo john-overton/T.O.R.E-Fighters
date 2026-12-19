@@ -1007,7 +1007,7 @@ impl Combat {
                 let flight = actor.flight();
                 actors.push(Actor {
                     id: actor.id(),
-                    devices: alive.then(|| crate::snapshot::devices(flight)),
+                    devices: alive.then(|| crate::snapshot::ai_devices(actor)),
                     rotor: if alive {
                         flight.rotor_speed_percent().map(|percent| {
                             let (rotor_turns, rotor_tilt) = crate::snapshot::rotor_pose(flight);

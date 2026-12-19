@@ -641,6 +641,24 @@ pub fn set_devices(s: &mut flight::State, devices: [f64; DEVICES]) {
     };
 }
 
+/// [`devices`] of an AI aircraft. Its turrets' barrels (2026-12-19,
+/// [`tore_sim::ai::gunner`]) ride in the gun-mount slots the AC-130's guns
+/// use, so a client remakes a turret's rounds along its barrel: slot k is
+/// the k-th slewed gun station's barrel (station order, at most three), its
+/// heading and pitch from the mount's rest direction over pi and a right
+/// angle. Zero is the rest direction. An aircraft with no turret is drawn
+/// exactly as [`devices`] says.
+pub fn ai_devices(actor: &tore_sim::ai::mission::AiActor) -> [f64; DEVICES] {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let mut d = devices(actor.flight());
+    for (slot, gunner) in actor.gunners().iter().take(3).enumerate() {
+        let [heading, pitch] = gunner.barrel();
+        d[GUN_AIM + slot * 2] = heading / PI;
+        d[GUN_AIM + slot * 2 + 1] = pitch / FRAC_PI_2;
+    }
+    d
+}
+
 /// Apply combat-owned mount poses only to a display clone, leaving flight devices alone.
 pub fn set_gun_devices(s: &mut flight::State, devices: &[f64; DEVICES]) {
     s.gun_aim = std::array::from_fn(|mount| {

@@ -3338,6 +3338,17 @@ again with an observer; the capture format did not change for it.
   devices every snapshot carries, so a client sees it as it sees a human's), and an AI
   tail gunner lays its barrel with a fitted error, lag and swing rate. The AI actor
   checkpoint gains the bay hold tick and the station records a bay flag.
+  Still inside 84 (bomber gunners, 2026-12-19, John: "have angle sent in MP"): every
+  AI turret has its own gunner (docs/spec/ai-gun-employment.md, "Bomber gunners"),
+  which changes simulation behaviour without new bytes, and a turret's barrel goes on
+  the wire in the channel the AC-130's guns already use: the entity's six gun-mount
+  angles (`Devices::gun_aim`, 1/32,767 of heading over pi and elevation over a right
+  angle). On an aircraft other than the AC-130 slot k carries the barrel of its k-th
+  slewed gun station (station order; at most three), as heading and pitch from the
+  mount's rest direction; zero is the rest direction. A client remakes a turret's
+  rounds along that barrel, as it remakes an AC-130's along its train
+  (`net::guns`). The layout is unchanged, so the wire golden is too; 84 and
+  simulation version 12 cover it (v0.2.2 shipped protocol 82).
   Any change to the bytes raises it. A test
   (`wire_golden`) encodes a fixed set of sections and messages and compares
   them with a committed copy, `crates/tore-session/wire-golden.txt` (since
