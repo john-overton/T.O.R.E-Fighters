@@ -27,7 +27,9 @@ python3 tools/battery.py --scenario 'ai-regress-*'
 ```
 
 About 588 scenarios, each one `--ai-probe-ticks` run (plus the roster probe and
-the 1,008-case probe matrix). With the other lanes running on the same Ryzen 9
+the probe matrices: the 3,744-case fighter matrix and the 252-case bomber and
+support sets since 2026-12-19, see [below](#probe-matrices-by-aircraft-group-2026-12-19)).
+With the other lanes running on the same Ryzen 9
 7900X, the whole lane took 26 minutes at `--jobs 5` (final run 2026-09-28:
 444 of 445 passed, the one failure is the known failure below). The probe
 matrix alone is about 16 minutes and the six 30-minute runs 1 to 5 minutes
@@ -55,7 +57,7 @@ minutes cost about 4 minutes.
 | Recordings | `ai-record-*` | `--record-mission --verify-render` must say PASS |
 | Determinism | `ai-determinism-*` | the same arguments run twice on fresh profile copies give identical output; `ai-determinism-recordings` records a 5 v 5 twice and `--recording-diff` must say they match |
 | Regressions | `ai-regress-*` | one per defect fixed below, checked strictly; `ai-regress-missile-inert-end` requires active defense to end on the exact tick of post-burn defeat and decoy passage; two deterministic IR seeds retain a decoy-passage event with the two-second burst cadence |
-| Acceptance probes | `ai-roster-probe`, `ai-probe-matrix` | the fixed roster and 1,008-encounter probes |
+| Acceptance probes | `ai-roster-probe`, `ai-probe-matrix`, `ai-probe-bombers`, `ai-probe-support` | the fixed roster; the F-22A, F-22N and F/A-XX against every fighter and attack aircraft (3,744 encounters of 3 s), and fighters intercepting each bomber and each support type (252 encounters of 10 s each; [probe matrices](#probe-matrices-by-aircraft-group-2026-12-19)) |
 | Other theaters | `ai-theater-*` | all 16 base theaters: a 4 v 4 fight, an 8 v 8 without the leader attacking, wing-of-3 takeoffs at airports 1 and 3, and a pair ordered to land at airport 1 |
 | Every aircraft's takeoff | `ai-takeoff-*` | all 14 aircraft as a ground-started pair at Zaporizhzhya (UKR 1), Ras Al Khaimah (PGU 2), Chateaudun (FRA 3) and Nuchon Ni (NSK 5) |
 | Corrected aircraft records | `ai-records-land-*` | the Su-25 and the C-130, whose records the game corrects ([aircraft records](../spec/aircraft-records.md)), as a ground-started pair at Odesa (UKR 9): takeoff, 150 s of flight, a land order, landing and parking |
@@ -110,7 +112,12 @@ unchanged) and prints an `AI probe anomaly:` line the first time an aircraft:
 - hangs in the air below 30 kt for 10 s, is frozen for 2 s, or turns faster
   than 40 degrees a second for 30 s;
 - flips its activity 30 times, or its pitch stick 60 times, in 3 seconds;
-- dies within 60 ft of another aircraft (a mid-air collision).
+- dies within 60 ft of another aircraft (a mid-air collision);
+- fires a round from a slewed gun (the B-52's, Tu-26's and Tu-95's tail guns)
+  more than 12 degrees outside the mount's arcs, or at a target more than
+  5 degrees outside them (`tail gun fired out of arc`, 2026-12-19). A probe in
+  which a tail gun fired closes with `AI probe slewed guns: rounds=N
+  with_target=N out_of_arc=N`.
 
 It closes with `AI probe invariants:` and the peak heading rate, bank rate,
 speed and altitude. The lane's `check=` functions (`tools/battery_scenarios/ai.py`,
@@ -299,6 +306,12 @@ low-level class: `ai-big-a4e-vs-f22n-researched`, `ai-big-x31-vs-faxx-researched
 - Activity flapping and pitch-stick oscillation at a weapon's envelope edge,
   and mid-air collisions, are reported but allowed (see above and below);
   regression scenarios check strictly.
+- `ai-probe-bombers` (2026-12-19): in the rear cases of the B-52, Tu-26 and
+  Tu-95 (36 of the 252), the tail-gunning bomber switches between Attacking
+  and Acquiring every few ticks from about 1.1 s on (`activity flapping`, 30
+  changes in 3 s). It waits on the tail-gun AI work; the scenario allows it
+  through `KNOWN_MATRIX_ANOMALIES` in `tools/battery_scenarios/ai.py` and
+  fails once no case shows it, so the entry is removed then.
 
 ## Needs a decision
 
