@@ -107,6 +107,7 @@ mod instruments;
 mod internet_screen;
 mod lens_flare;
 mod loading;
+mod loadperf_probe;
 mod lobby_screen;
 mod locate;
 mod look;
@@ -12139,6 +12140,7 @@ fn run(event_loop: &mut Option<EventLoop<()>>, session: Session) -> AppResult<Ou
     let mut wing_loadout_probe = None;
     let mut animation_probe: Option<std::path::PathBuf> = None;
     let mut sensor_summary = false;
+    let mut loadperf_probe: Option<String> = None;
     let mut validate_weather = false;
     let mut validate_maps = false;
     let mut validate_ils = false;
@@ -13189,6 +13191,12 @@ fn run(event_loop: &mut Option<EventLoop<()>>, session: Session) -> AppResult<Ou
                 animation_probe = Some(args.next().ok_or("--animation-probe needs an output directory")?.into());
             }
             "--sensor-summary" => sensor_summary = true,
+            "--loadperf-probe" => {
+                loadperf_probe = Some(
+                    args.next()
+                        .ok_or("--loadperf-probe needs all or a comma-separated aircraft list")?,
+                );
+            }
             "--sensor-channel" => {
                 sensor_channel = Some(
                     match args
@@ -13650,6 +13658,7 @@ Weather: --weather-condition 0..5 selects one of the six source choices (clear, 
         && headless_ticks.is_none()
         && ai_probe.is_none()
         && !sensor_summary
+        && loadperf_probe.is_none()
         && !missile_acceptance
         && !combat_smoke
         && gunsight_probe.is_none()
@@ -13942,6 +13951,10 @@ Weather: --weather-condition 0..5 selects one of the six source choices (clear, 
             );
         }
         println!("Validated {} retail map layouts", catalog.len());
+        return Ok(Outcome::Done);
+    }
+    if let Some(spec) = &loadperf_probe {
+        loadperf_probe::run(&assets.theater_resources, spec)?;
         return Ok(Outcome::Done);
     }
     diagnostics::stage("aircraft loading");

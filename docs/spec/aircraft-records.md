@@ -91,7 +91,13 @@ unchanged, but a mixed-version session would disagree on these aircraft.
   drop tanks, 12,730 lb on the retail record) the scripted player and the AI lift
   off at about 138 to 154 kt and settle back onto the ground past the runway end,
   on the retail record as on the corrected one. Clean, it flies. Not changed
-  here.
+  here. Update (2026-12-19, loaded-performance sweep): the cause is its retail
+  `gearDrag` 179 (every other fixed-wing record 23 or 38), 0.70 of the weight in
+  drag while the gear is down; raised once airborne, the default load climbs at
+  11,738 ft/min, and only the heaviest load (two FAB-1000s) cannot get high
+  enough to raise it. With 23, the A-7A's correction, that load climbs away too
+  ([sweep](../testing/lane-flight.md#loaded-performance-stores-drag-2026-12-19)).
+  Proposed to John, not applied.
 - Listed for John in the audit: Rafale and F-16C empty weights about 20 percent
   low (copies of the Mirage 2000 and the F-16A), the MiG-29's fuel 1.6 times real,
   the F-22's pre-production weights, the IL-76's E-3 numbers, the AV-8's thrust,
