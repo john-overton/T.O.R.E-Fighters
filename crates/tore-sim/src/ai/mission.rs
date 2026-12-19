@@ -3504,6 +3504,25 @@ impl AiMission {
         }
         if actor.airfield_tick(&clearance, &own, tick, ground, surface, height, output)? {
             actor.trace.path = ActorPath::Airfield;
+            // The turrets' gunners stand their posts while the pilot flies a
+            // takeoff or a landing (a damaged bomber on its way home still
+            // shoots at a fighter in its arcs); on the ground they hold
+            // (2026-12-19). An aircraft with no turret skips this.
+            if actor.has_turrets() {
+                let airborne = !actor.flight.research.as_ref().is_some_and(|r| r.on_ground);
+                if airborne {
+                    for (index, target) in targets.iter_mut().enumerate() {
+                        target.terrain_blocked = terrain_blocked.as_ref().map_or_else(
+                            || sight.blocked(own.position, target.position),
+                            |blocked| blocked[index],
+                        );
+                    }
+                }
+                let launcher = actor.gun_launcher();
+                let seen: &[TargetView] = if airborne { &targets } else { &[] };
+                let fire = actor.step_turrets(tick, seen, world, &launcher);
+                output.launches.extend(fire);
+            }
             // A damaged or bingo pilot flying a landing sheds its load on the
             // way home, never on the ground (docs/spec/jettison.md).
             if !actor.flight.research.as_ref().is_some_and(|r| r.on_ground)
@@ -3791,24 +3810,7 @@ impl AiMission {
         let gun_target =
             selection.and_then(|s| observed_gun_target(&actor.awareness, world, s.id, tick));
         actor.gun_target = gun_target;
-        let launcher = crate::combat::live::Launcher {
-            position: actor.flight.position,
-            basis: crate::attitude::Basis::new(
-                actor.flight.yaw,
-                actor.flight.pitch,
-                actor.flight.bank,
-            ),
-            speed_fps: actor.flight.speed,
-            velocity: actor.flight.velocity,
-            radar: actor.flight.radar,
-            radar_power: actor.flight.radar,
-            alive: actor.alive(),
-            body_present: !actor.flight.wreck_gone(),
-            bay_ready: true,
-            jammer: false,
-            controls: crate::sensors::Controls::default(),
-            deployed: Default::default(),
-        };
+        let launcher = actor.gun_launcher();
         let gun_views = actor
             .guns
             .iter()
@@ -5370,6 +5372,33 @@ impl AiActor {
     /// among `targets` (the hostile aircraft this aircraft's own sensors
     /// hold), lays its barrel and asks for its rounds, which leave as launch
     /// events after the pilot's. The pilot's target plays no part.
+    /// Whether any station is a turret with a gunner of its own.
+    fn has_turrets(&self) -> bool {
+        !self.turrets.is_empty() || self.stations.iter().any(|s| self.turret(s.station))
+    }
+
+    /// This aircraft as the launcher of its guns, from its own flight.
+    fn gun_launcher(&self) -> crate::combat::live::Launcher {
+        crate::combat::live::Launcher {
+            position: self.flight.position,
+            basis: crate::attitude::Basis::new(
+                self.flight.yaw,
+                self.flight.pitch,
+                self.flight.bank,
+            ),
+            speed_fps: self.flight.speed,
+            velocity: self.flight.velocity,
+            radar: self.flight.radar,
+            radar_power: self.flight.radar,
+            alive: self.alive(),
+            body_present: !self.flight.wreck_gone(),
+            bay_ready: true,
+            jammer: false,
+            controls: crate::sensors::Controls::default(),
+            deployed: Default::default(),
+        }
+    }
+
     fn step_turrets(
         &mut self,
         tick: u64,
@@ -5413,7 +5442,15 @@ impl AiActor {
             actor: own,
             skill: self.controller.experience().level,
             launcher,
-            held: self.controller.weapons_held(),
+            // The gunner holds on a hold: the WeaponsHold stance or a hold
+            // fire order. A damaged bomber's pilot holds fire on the way home
+            // (`damage_return`), but that is the pilot's choice not to start
+            // a fight; the gunner still shoots at a fighter in its arcs
+            // (agent decision, 2026-12-19: self-defence, the gunner apart
+            // from the pilot).
+            held: self.controller.weapons_held()
+                && !(self.damage_return.is_some()
+                    && self.assignment.stance != engagement::Stance::WeaponsHold),
             candidates: &candidates,
         };
         let mut fire = Vec::new();

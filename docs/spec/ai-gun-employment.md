@@ -225,6 +225,7 @@ The AC-130's side guns are not turrets: their slew is the gunship's own default,
 | Each round's own scatter about the barrel, on top of the gun's shared dispersion | 0.15 degree (`ROUND_SCATTER_DEG`) | Fitted (agent) |
 | Fire while the barrel is this close to the aim point (and the lead is in the arcs and range, nothing is in the way, weapons are free, rounds remain) | 2 degrees (`FIRE_TOLERANCE_DEG`) | Fitted (agent) |
 | Bursts and recovery | the forward gun's: 0.5 s of fire, 0.5 s of recovery (`gunnery::Cycle`) | As above |
+| Weapons free: the gunner holds on the WeaponsHold stance or a hold fire order, but not on the hold a damaged pilot puts on itself going home (`damage_return`), and it stands its post while the pilot flies a takeoff or landing in the air; on the ground it holds | self-defence | Opinionated (agent, 2026-12-19: before, the damaged wingman's hold and its landing pattern silenced the gunner, and in the `*-vs-su27-2v2` fights no tail gun fired) |
 
 **John's numbers and how they were met.** The reference geometry is a fighter flying the bomber's course and speed
 (750 ft/s) steady 1,250 ft dead astern of the gun (the middle of John's 1,000 to 1,500 ft). The aim error was fitted
@@ -271,4 +272,4 @@ label no longer flickers with the gun: the burst is the gunner's.
 Tests: `ai::gunner::tests` (barrel rate and arcs, a fighter entering the arcs, reaction by skill, hold fire, the
 target rule, two gunners on two targets, determinism and a checkpoint taken mid-burst) and
 `ai_wings::tail_gun_tests` (the reference shares through the whole path, a tail gunner firing with no pilot target,
-the pilot's label through bursts).
+the pilot's label through bursts, a damaged bomber's gunner still firing on the way home).

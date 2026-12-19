@@ -267,6 +267,32 @@ fn a_tail_gunner_fires_when_the_pilot_has_no_target() {
     }
 }
 
+/// A damaged bomber's pilot turns for home with its weapons held (it starts
+/// no fight on the way), but its tail gunner still shoots at the fighter on
+/// its tail (agent decision, 2026-12-19: self-defence, the gunner apart from
+/// the pilot). Before, the hold silenced the gunner, and a bomber flying its
+/// landing never served its turrets at all, so in the bomber-against-Su-27
+/// fights the tail guns never fired.
+#[test]
+fn a_damaged_bombers_tail_gunner_still_fires_on_the_way_home() {
+    let (mut wings, mut targets, _) = gunner(tail_gun(), [0., 20_000., 1_500.], [0., 20_000., 0.]);
+    let mut held = wings.mission.actor(3).unwrap().flight().clone();
+    // A hydraulics hit: reason enough to go home (`damage::Response`).
+    held.systems.counts[14] = 1;
+    let mut asked = 0;
+    for _ in 0..240 {
+        *wings.mission.actor_mut(3).unwrap().flight_mut() = held.clone();
+        let output = wings
+            .advance(player_object([0., 20_000., 0.]), &mut targets, &flat)
+            .unwrap();
+        asked += output.launches.iter().filter(|e| e.actor == 3).count();
+    }
+    let actor = wings.mission.actor(3).unwrap();
+    assert!(actor.damage_return().is_some(), "the pilot is going home");
+    assert!(actor.controller().weapons_held(), "the pilot holds fire");
+    assert!(asked > 0, "the gunner still fires");
+}
+
 /// A fighter 10 degrees off the tail is inside the 30 degree arcs and 40
 /// degrees off is not (the lead of a fighter closing at 760 ft/s moves each
 /// a little further round, 16 and 59 degrees).
