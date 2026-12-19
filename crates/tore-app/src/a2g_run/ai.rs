@@ -1852,7 +1852,12 @@ fn print_rings(scene: &Scene, w: &Watch, t: f64, target_at: Option<Vector>) {
     if let Some(actor) = scene.actor(w.plane)
         && let Some(picture) = actor.ground_picture()
     {
-        let rings = tore_sim::ai::helicopter_threat::known_rings(picture, actor.identity().side);
+        // A fixed-wing striker's rings are sized for its own echo (SAM-3).
+        let rings = if actor.is_rotorcraft() {
+            tore_sim::ai::helicopter_threat::known_rings(picture, actor.identity().side)
+        } else {
+            tore_sim::ai::helicopter_threat::jet_rings(picture, actor.identity().side)
+        };
         let text: Vec<String> = rings
             .iter()
             .map(|r| {

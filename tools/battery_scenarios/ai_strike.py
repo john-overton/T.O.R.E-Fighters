@@ -2347,7 +2347,15 @@ def stealth_sa6_problems(output: str) -> list[str]:
     B-2, an F-117, a B-52 and an F-15E. The two stealth aircraft release and are not lost, and the
     B-2, which plans a stand-off release (a PLAN line) from outside the ring its own signature makes
     (18,000 ft, 21,596 with the doors open), stays outside it. The B-52 and the F-15E, signature 100,
-    see the SA-6's whole 77,000 ft ring: no stand-off release is possible and no PLAN is made."""
+    see the SA-6's whole 77,000 ft ring: no stand-off release is possible and no PLAN is made.
+
+    Update SA6-ABORT (0.2.3, John 2026-12-19): the B-52 and the F-15E no longer fly on into the ring
+    and die without a release. Each learns the SA-6 when it locks them (the F-15E sees it on its A-G
+    radar at the same moment), finds the target defended (no release of the AGM-65G outside the ring)
+    and says "target defended, RTB" (a THREAT line naming the SA-6) before the SA-6's first launch,
+    then turns out of the ring and goes home with no release. The B-52 comes home; the F-15E, hit
+    while it defends inside the ring, is not required to (in this harness a damaged jet with no home
+    airfield circles where it was hit)."""
     runs = parse_runs(output)
     if len(runs) != 4:
         return [f"expected four strike runs, got {len(runs)}"]
@@ -2386,6 +2394,19 @@ def stealth_sa6_problems(output: str) -> list[str]:
             problems.append(f"{label}: released inside the SA-6's ring")
         if not site_pass(run, "SA-6") >= 20_000:
             problems.append(f"{label}: came {site_pass(run, 'SA-6')} ft from the SA-6, want 20,000 or more")
+        # SA6-ABORT: the target is defended, said on the radio before the SA-6's first launch.
+        sa6 = next((f.get("id") for f in run.of("SITE") if f.get("name") == "SA-6"), None)
+        shots = [number(f.get("t")) for f in run.of("SHOT") if f.get("site") == sa6]
+        calls = run.of("THREAT")
+        if not calls:
+            problems.append(f"{label}: no threat call, want 'target defended, RTB' on the SA-6")
+        elif calls[0].get("decision") != "threat_home" or calls[0].get("ring") != sa6:
+            problems.append(f"{label}: first threat call {calls[0]}, want threat_home on the SA-6 ({sa6})")
+        elif shots and not number(calls[0].get("t")) <= shots[0]:
+            problems.append(f"{label}: called the abort at {calls[0].get('t')} s, after the SA-6's first launch "
+                            f"at {shots[0]} s")
+    if b52.of("LOST"):
+        problems.append("B-52: lost after it aborted")
     return problems
 
 
@@ -3244,9 +3265,12 @@ def scenarios() -> list[Scenario]:
         expect=[r"SITEPASS", r"summary"], check=stealth_sa6_problems,
         notes="SAM-3: a B-2, an F-117, a B-52 and an F-15E each strike the Ukraine column with an AGM-65G, 14 nm out, "
               "with one SA-6 4,000 ft beyond the target. The SA-6 ring of a signature-100 aircraft is 77,000 ft: the "
-              "B-52 and the F-15E can plan no release outside it and are shot down without one. The B-2 and the F-117 "
-              "release and live: the F-117 flies right over the site, the B-2 plans a stand-off release outside its "
-              "own 18,000 ft ring (a PLAN line) and stays out of it.",
+              "B-52 and the F-15E can plan no release outside it. Since SA6-ABORT (0.2.3) each calls 'target "
+              "defended, RTB' when the SA-6 locks it, before the first launch, turns out of the ring and goes home "
+              "with no release: the B-52 lands, the F-15E is hit while it defends (before 0.2.3 both flew on and were "
+              "shot down without a release). The B-2 and the F-117 release and live: the F-117 flies right over the "
+              "site, the B-2 plans a stand-off release outside its own 18,000 ft ring (a PLAN line) and stays out of "
+              "it.",
     ))
     extra.append(Scenario(
         name="ai-strike-stealth-b2-bay", lane="flight",
