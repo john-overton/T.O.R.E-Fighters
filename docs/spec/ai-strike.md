@@ -538,6 +538,10 @@ exit unless marked.
   as today, and the striker resumes at ingress when the threat is gone and the
   picture says safe (below). Damage or low fuel sends it home. Inside the
   committed-to-release window (below) a new trigger waits for the release.
+  A `b.BI` bomber (B-2, B-52, Tu-160, Tu-26, Tu-95) handed the flying back
+  does not fight: it flies [the bomber pilot](ai.md#b21-the-bomber-pilot-2026-12-19),
+  evading a fighter inside 20,000 ft and otherwise flying on, and resumes the
+  strike on the same test (2026-12-19, agent decision).
 - **Safe** (also used by takeover): no warning in the last 10 s, no known SAM
   covering the target, and no hostile fighter inside 15 nm. Fitted.
 - **Target dies early: retarget at once** (T.O.R.E opinionated change

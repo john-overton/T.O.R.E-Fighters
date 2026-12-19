@@ -327,6 +327,15 @@ pub enum MotionBranch {
         heading_deg: f64,
         pitch_deg: f64,
     },
+    /// The bomber pilot's move (docs/spec/ai.md, B21): a missile break, or
+    /// an evade of `threat`, on leg `leg` from 0.
+    Bomber {
+        kind: super::bomber::Kind,
+        threat: Option<u32>,
+        leg: u8,
+        heading_deg: f64,
+        pitch_deg: f64,
+    },
     /// A striker's pass, ingress or exit (docs/spec/ai-strike.md).
     Strike {
         heading_deg: f64,

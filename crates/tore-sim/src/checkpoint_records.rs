@@ -188,7 +188,9 @@ crate::checkpoint_struct!(FixedPod {
 // `wing_sweep` (F111-8, 2026-11-16) is coded: a swing wing with a sweep rate
 // moves its racks, and so every swivelling store's release point, by it, so a
 // checkpoint taken mid-sweep must restore it to step on identically. SIMULATION_VERSION
-// 12 is unreleased, so the field was added with no bump.
+// 12 is unreleased, so the field was added with no bump. So was
+// `behavior_family` (B21, 2026-12-19): the AI pilot a handed-over aircraft
+// gets is read from it.
 crate::checkpoint_struct!(Configuration {
     ecm,
     system_damage,
@@ -203,6 +205,7 @@ crate::checkpoint_struct!(Configuration {
     ecm_hardpoint,
     aircraft,
     strike_class,
+    behavior_family,
     stations,
     hit_points,
     target_category,
@@ -396,6 +399,7 @@ mod tests {
             ecm_hardpoint: Some(count + 2),
             aircraft: AircraftId::F18,
             strike_class: crate::models::strike_class::StrikeClass::Heavy,
+            behavior_family: crate::ai::controller::BehaviorFamily::FighterStrike,
             stations: (0..count)
                 .map(|i| Station {
                     slew: Default::default(),

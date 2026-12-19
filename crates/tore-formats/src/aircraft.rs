@@ -1491,6 +1491,11 @@ pub struct Aircraft {
     pub hardpoints: Vec<Hardpoint>,
     pub envelopes: Vec<Envelope>,
     pub sounds: BTreeMap<String, String>,
+    /// The NPC block's `ctName`: the AI behaviour script the record binds,
+    /// upper case as every resource name here (`F.BI` for the fighter
+    /// script, `B.BI` for the bombers' compiled `B.AI`); `None` when the
+    /// record names none.
+    pub ai_script: Option<String>,
 }
 impl Aircraft {
     /// This record as runtime identity `id`, which must be the identity it was
@@ -1704,6 +1709,7 @@ impl Aircraft {
             hardpoints,
             envelopes,
             sounds,
+            ai_script: resolve(&npc["ctName"])?,
         })
     }
     pub fn number(&self, key: &str) -> f64 {

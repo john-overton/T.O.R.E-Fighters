@@ -270,7 +270,7 @@ Family binding and catalog counts remain in the experience spec.
 | --- | --- | --- |
 | F-117 | Shares fighter air combat; ground pass requests a 5000 vertical offset and speed operand 300 while target remains ahead/valid | Target pose, maximum/minimum speed and attack path; offset axes are the [steering frame](../formats/ai.md#strike-maneuvers-steering-frame-and-orbit); release timing is the weapon service's gates ([weapons](../formats/weapons.md#ai-release-against-ground-targets)) |
 | Helicopter | Shares IR/radar response entry, distinct pursuit and pop-up attack; missile response turns toward a target with off-beam below 90 degrees, otherwise chooses a +/-90-degree break | Helicopter motion limits and target geometry; do not reuse fighter aerobatic trajectories. T.O.R.E builds the break (beamed to the threat, at speed and height, with terrain masking) as [helicopter defence](ai-strike.md#helicopter-defence) |
-| Bomber | Aircraft attack handler exits; ground attack uses a high pass; IR/radar reactions choose a +/-90-degree break | Target type, altitude, available stores, wing state and evasion limits; exit does not prove that defensive weapons cannot fire |
+| Bomber | Aircraft attack handler exits; ground attack uses a high pass; IR/radar reactions choose a +/-90-degree break | Target type, altitude, available stores, wing state and evasion limits; exit does not prove that defensive weapons cannot fire. Built as [the bomber pilot (B21)](#b21-the-bomber-pilot-2026-12-19) |
 | AC-130 | Ground attack repeatedly requests a circle with speed halfway between corner and maximum | Target pose and orbit parameters; the six circle arguments (left, 4,000 ft radius, 2,000 ft up, 35 degrees of bank capped by `maxBank`, speed, 5 s) and the gun arcs are in [Strike maneuvers, steering frame and orbit](../formats/ai.md#strike-maneuvers-steering-frame-and-orbit); the hit test is open |
 | Large/airliner | Handles hit and evade; hit requests a downward pitch from 0 through -24 degrees and speed operand 2000 | Damage event and aircraft limits; positive speed clamp prevents assuming literal 2000-unit achieved flight |
 | MOTH | Fighter-derived air behavior with distinct ground attack and shorter egress operands | Exact special-aircraft configuration and maneuver consumers; no ordinary aircraft alias |
@@ -288,6 +288,61 @@ orbits with its radius and height taken from its guns' reach, and the bombing
 class taken from the imported record rather than a list), see
 [AI strike](ai-strike.md#bombing-class), [heavy bombers](ai-strike.md#heavy-bombers)
 and [AC-130](ai-strike.md#ac-130).
+
+## B21: The bomber pilot (2026-12-19)
+
+Before this section every AI aircraft flew the fighter/strike family, so an AI
+B-52 with a fighter at its six turned to fight it and threw away the tail
+gunner's arc. Retail's bomber script `B.AI` never attacks an aircraft: it runs
+from fighters, breaks from missiles and ignores hits. T.O.R.E now flies it.
+
+**Who flies it.** The family comes from the aircraft record's behaviour script
+(its NPC `ctName`), not from a list of aircraft: a record naming `b.BI` flies
+the bomber pilot, every other record keeps the fighter/strike family it had.
+In the retail catalog ([fa-aircraft.csv](../formats/fa-aircraft.csv),
+`ai_script`) `b.BI` is bound to exactly six records: B-2 (`B2.PT`), B-52
+(`B52.PT`), Tu-160 (`TU160.PT`), Tu-26 (`TU26.PT`), Tu-95 (`TU95.PT`) and the
+base gun record `~BGUN.PT` (not imported, not an aircraft a player meets). The
+B-1B (`B1.PT`) names the fighter script `f.BI` in retail, so it keeps the
+fighter/strike family. A unit test reads the catalog and pins the set.
+
+| Rule | Provenance |
+| --- | --- |
+| A bomber never attacks or hunts an aircraft: it does not pursue, acquire, search for or orbit toward one. It still picks a target, so a tail gun can aim (the gunner is separate work) | Retail-backed (`B.AI` plane attack: exit, "this should never happen") |
+| A hostile fighter close enough starts an evade. Each evade first rolls the skill's "go straight" chance: 40, 25, 10 or 5 percent (Novice, Average, Experienced, Ace) to hold its heading at maximum speed for 6 s | Retail-backed (`B.AI` evade: `chance 40251005`, `move h ... maxSpeed 6`) |
+| Otherwise, fighter 30,000 ft or more away: fly directly away from it (the bearing to it plus 180), level, at maximum speed, for 3 s | Retail-backed (`move htotgt + 180 0 any maxSpeed 3`) |
+| Otherwise, inside 30,000 ft: jink away. Four legs of 4 s at maximum speed, centred on directly away. 65 percent of jinks weave in pitch: a centre pitch drawn from -7 to +7 degrees, negated to a dive when above 20,000 ft or when above 5,000 ft and slower than minimum speed plus 75 ft/s, halved beyond 10,000 ft, with the legs alternating 10 degrees above and below it. The rest weave in heading: the legs alternate between directly away and 15 degrees to one side (8 beyond 10,000 ft), the side drawn, pitch weaving 10 degrees either side of level. Every leg keeps the fighter within 15 degrees of dead astern | Retail-backed (`B.AI` jink operands; the script asks for `4 + random 4` legs, which the jink clamps to four) |
+| After each evade, choose again: an evade continues while the fighter is still a threat | Retail-backed (the script loops on the evade reason) |
+| A missile launched at it (IR or radar warning): break 90 degrees left or right (even odds) at corner speed and tell the wing to break the same way; the break ends at the new heading | Retail-backed (`%a=90; if percent 50 %a=-90; wm_break %a engageP; move h + %a engageP any corner 0`) |
+| The break ends within 5 degrees of the new heading, or after 15 s | Fitted (agent): retail's `move ... 0` runs until the heading is reached |
+| A hit is no reason: the bomber flies on. Observed incoming gunfire does not start the shared gun break ([visual awareness under fire](visual-awareness-under-fire.md)) either | Retail-backed for the hit (`B.AI` hit: exit); the gunfire break is suppressed as an agent decision (the fighter firing is inside the evade range, so the evade already flies) |
+| **Evade start: a hostile fighter within 20,000 ft** | **Opinionated (agent proposal, accepted by the coordinator on 2026-12-19).** Retail's mission reaction masks decide whether a fighter is evaded at all; T.O.R.E has no masks, so a distance stands in |
+| Once started, the evade keeps choosing while retail's threat perception would still evade that fighter: inside 20,000 ft at any aspect, or out to 158,400 ft (30 statute miles) while the bomber is within 100 degrees of the fighter's nose. A fighter that turns away or opens past 30 miles is let go | Native ([threat perception](../formats/ai.md), `Ignore()`); this is what lets the 30,000 ft extend branch run at all |
+| The shared missile defense (beam, notch, last-ditch, [missile defense flown by AI](#missile-defense-flown-by-ai)) and damage recovery still fly first when they engage, as for fighters | Opinionated (John, 2026-10-25, the shared defense), unchanged |
+| A wing order's maneuver flies over an evade (not over a break) | Fitted (agent) |
+| Draws come from the controller's seeded decision channel and the maneuver in flight is part of the AI checkpoint, so replays, network clients and checkpoints repeat it | Required by determinism |
+
+**Strike.** A bomber flying a strike keeps the strike: the strike's own
+steering has priority. The strike hands the flying back under its existing
+[Defend](ai-strike.md#egress-re-attack-and-going-home) test (a missile or gun
+defence, or a fighter inside 5 nm within 45 degrees of its nose, except in the
+5 s committed-to-release window). The bomber pilot then flies: it evades a
+fighter inside 20,000 ft and otherwise flies on. The strike resumes on its
+existing quiet-and-safe test (agent decision, so the strike and stand-off
+planning stay as they are).
+
+**No strike task** (for example an enemy bomber wing in Quick Mission, which
+is a CAP wing, with a fighter attacking it): it evades as above; with no
+fighter close, a leader flies back to its patrol area or route (now even with
+a fighter selected, which a fighter leader would chase), a wingman holds
+formation, and with nothing else it flies straight on. It goes home on fuel,
+damage or mission end as before (agent decision).
+
+The motion branch shows as `bomber` in the replay thought tree
+(`Straight`, `Extend`, `Jink` or `Break`, the fighter, the leg, heading and
+pitch). The probe option `--probe-bomber-trace SECONDS` prints `AI evade:`
+lines (heading, speed, branch, the nearest hostile fighter's distance and its
+angle off the tail).
 
 ## B30: Surface behavior
 

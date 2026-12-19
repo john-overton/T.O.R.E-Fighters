@@ -21,6 +21,7 @@
 pub mod airfield;
 // Exact checkpoints (docs/formats/checkpoint.md).
 pub mod awareness;
+pub mod bomber;
 mod checkpoint;
 pub mod controller;
 pub mod damage;

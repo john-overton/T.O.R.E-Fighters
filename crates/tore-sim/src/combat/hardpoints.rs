@@ -3038,6 +3038,7 @@ mod tests {
             ],
             envelopes: Vec::new(),
             sounds: Default::default(),
+            ai_script: None,
         };
         let a4e = default_records(&aircraft(tore_formats::aircraft::AircraftId::A4E));
         // A tank on the centreline row instead of the Mk 82s, one a wing on
@@ -3082,6 +3083,7 @@ mod tests {
             ],
             envelopes: Vec::new(),
             sounds: Default::default(),
+            ai_script: None,
         };
         // The fixture's row 5 is the Tornado's row; build one with it there.
         let mut tornado = aircraft(tore_formats::aircraft::AircraftId::Tornado);
