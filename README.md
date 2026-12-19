@@ -17,7 +17,7 @@
 
 <p align="center">
   <a href="docs/formats/theater.md"><img alt="16 theaters" src="https://img.shields.io/badge/theaters-16-3c7a57"></a>
-  <a href="docs/FLIGHT-MODEL.md"><img alt="36 retail aircraft plus the F/A-XX concept" src="https://img.shields.io/badge/aircraft-37%20flyable-3c7a57"></a>
+  <a href="docs/FLIGHT-MODEL.md"><img alt="70 retail aircraft plus the F/A-XX concept" src="https://img.shields.io/badge/aircraft-72%20flyable-3c7a57"></a>
   <a href="docs/baselines/weapons-systems.md"><img alt="135 weapon definitions" src="https://img.shields.io/badge/weapon%20definitions-135-3c7a57"></a>
   <a href="AGENTS.md"><img alt="No retail game data in this repository" src="https://img.shields.io/badge/retail%20game%20data-none%20shipped-6b4fbb"></a>
   <a href="MODS.md"><img alt="Mods keep their own license" src="https://img.shields.io/badge/mods-your%20own%20license-6b4fbb"></a>
@@ -180,10 +180,15 @@ missions while keeping its players connected. See the
 [multiplayer guide](docs/MULTIPLAYER.md) and
 [dedicated server guide](docs/DEDICATED-SERVER.md).
 
-**Aircraft and theaters.** Fly 36 reviewed retail aircraft plus the F/A-XX
-concept. The F/A-18D, Rafale C and other original roster aircraft are joined by
-Phantoms, the F-15C, F-16C, A-10, transports, radar aircraft, airliners and
-[the variety roster](docs/spec/aircraft-variety.md). All 16 theaters have their
+**Aircraft and theaters.** Fly 70 reviewed retail aircraft plus the F/A-XX
+concept, 72 selectable profiles in all (the Tornado IDS comes in combat and clean
+versions). The F/A-18D, Rafale C and other original roster aircraft are joined by
+Phantoms, the F-15C, F-15E, F-16C, A-10, Gripen, Mirage 2000, Mirage F1, Tornado,
+the bombers, transports, radar aircraft, airliners,
+[the variety roster](docs/spec/aircraft-variety.md) and the
+[variants](docs/baselines/aircraft-variants.md): the F-15J, A-7A, F/A-18C, the
+Rafale M and the desert, forest and snow versions of the F-16A, X-31, F-5E,
+Mirage 2000, Rafale, Su-27, Su-35 and MiG-29. All 16 theaters have their
 original terrain and scenery, with redrawn airports at real scale, runway and
 approach lights, tower radio and ILS guidance. City buildings, trees, bushes,
 rocks and grass fill out the landscape. Large fixed sites stand on level ground
