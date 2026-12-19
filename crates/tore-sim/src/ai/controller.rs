@@ -3875,7 +3875,11 @@ impl Controller {
         if !self.identity.is_leader() && frame.wing.leader.is_some() {
             return Activity::Formation;
         }
-        if self.profile.role == MissionRole::AirToAir {
+        // A bomber never searches for aircraft (B21), so it is not shown
+        // searching.
+        if self.profile.role == MissionRole::AirToAir
+            && self.profile.family != BehaviorFamily::Bomber
+        {
             return Activity::Searching;
         }
         Activity::Idle
