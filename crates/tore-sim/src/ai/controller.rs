@@ -1607,22 +1607,6 @@ impl Controller {
         if view.is_some() && !has_firing_solution && batch.activity == Some(Activity::Pursuing) {
             batch.activity = Some(Activity::Acquiring);
         }
-        // Tail-gun label (2026-12-19, fitted, agent decision; John asked for
-        // the bombers' guns to be done right): a slewed gun never reaches the
-        // gun-tracking branch above, so its burst used to say Attacking only
-        // on the ticks a round left and the pilot's label in between (about
-        // 30 changes a burst). While a slewed gun's burst runs the label holds
-        // Attacking, as a forward gun's does, so a burst is two changes.
-        // Forward guns never match (their stations are not slewed).
-        if self.gun_cycles.iter().any(|(station, cycle)| {
-            cycle.phase(frame.tick) == weapon_service::Phase::Fire
-                && frame
-                    .stations
-                    .iter()
-                    .any(|s| s.station.0 == *station && s.slew.is_slewed())
-        }) {
-            batch.activity = Some(Activity::Attacking);
-        }
         // B48: an aircraft whose internal fuel has reached zero is lost. That
         // outranks whatever tactical activity the rest of the tick produced.
         if fuel == Some(FuelState::OutOfFuel) {

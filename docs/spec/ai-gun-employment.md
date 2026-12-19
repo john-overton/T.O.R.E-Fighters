@@ -190,3 +190,85 @@ showed as a flicker and the AI probe flagged as `activity flapping`. While a sle
 `Attacking`, as a forward gun's does, so a burst is two changes. Forward guns are untouched (bit for bit: a fighter-only
 probe set gives the same output). Test: `ai_wings::tail_gun_tests::a_tail_gun_burst_holds_one_activity_label` (23
 changes in 3 s before, at most 8 now).
+
+## Bomber gunners (2026-12-19)
+
+John asked on 2026-12-19 for the bombers' guns to be done right in 0.2.3, the first release with bombers:
+"Turrets should pick their own targets", and "We should use opinionated numbers. Bullets in TORE are more
+realistic than retail, this should vary by aircraft skill. Start with 75% accuracy to start at highest skill and
+scale down 15% per level." This section replaces the BMB-AI aim error and swing rate above for slewed mounts, and
+the Step 0 label hold of the section before it (the pilot no longer sees a turret, so there is nothing to hold).
+Forward guns are untouched.
+
+**What is retail-backed.** Retail runs an AI aircraft's weapons apart from its pilot's script, and a gun row whose
+record carries slew limits turns toward its led target inside its arcs (the B52-6 section above; the research is in
+the m3-aircraft tail-gun report). Retail's per-weapon hit-chance bytes are not used: TORE's rounds are physical.
+Everything else below is opinionated or fitted.
+
+**One gunner per turret** (`tore_sim::ai::gunner`; agent decision on the structure). Every slewed gun station of an
+AI aircraft (`slewH`/`slewP` not both zero) has its own gunner: the B-52's tail gun, the Tu-26's tail turret, the
+Tu-95's tail turret (and, from the Tu-95 commit, its dorsal and ventral turrets). Several gunners fire at once, each
+on its own target. The pilot neither sees nor fires a turret: the pilot's gun and store views leave turret stations
+out, so a bomber pilot's behaviour is its own (a B-52's pilot no longer counts the tail gun as an air-to-air store).
+The AC-130's side guns are not turrets: their slew is the gunship's own default, worked by the gunship gunner of
+`docs/spec/gunsight-targeting.md`, and nothing here touches them.
+
+| Rule | Value | Provenance |
+| --- | --- | --- |
+| Target: the closest hostile aircraft the aircraft's own sensors hold whose lead point is inside the turret's arcs and range; a contact up to 10 degrees outside the arcs is tracked (the barrel waits at the arc's edge) but never fired on | `ENTRY_MARGIN_DEG` 10 | Opinionated (John: own targets; the rule is the agent's) |
+| Keep the target unless it left the arcs while another is in them, or another in the arcs is closer than 0.6 of its range; ties go to the lower id | `SWITCH_RANGE_SHARE` 0.6 | Opinionated (agent) |
+| Reaction: the first burst at a new target waits, Novice, Average, Experienced, Ace | 1.5, 1.0, 0.6, 0.3 s (`REACTION_S`) | Opinionated (agent) |
+| Barrel swing rate, the most it moves | 30 degrees a second (`BARREL_SLEW_DEG_PER_S`, BMB-AI's) | Fitted (agent) |
+| Tracking lag: the time constant with which the barrel closes on the aim point, Novice to Ace | 0.30, 0.20, 0.14, 0.10 s (`BARREL_LAG_S`) | Fitted (agent) |
+| Rate aid: the share of the lead's own angular rate (from the target's observed motion) the gunner swings with, Novice to Ace | 0.60, 0.75, 0.85, 0.92 (`RATE_AID`) | Fitted (agent) |
+| Aim error: one standard deviation on each of two axes, redrawn every burst, Novice to Ace | 1.00, 0.72, 0.52, 0.38 degrees (`AIM_ERROR_DEG`) | Fitted (agent), calibrated to John's numbers below |
+| Each round's own scatter about the barrel, on top of the gun's shared dispersion | 0.15 degree (`ROUND_SCATTER_DEG`) | Fitted (agent) |
+| Fire while the barrel is this close to the aim point (and the lead is in the arcs and range, nothing is in the way, weapons are free, rounds remain) | 2 degrees (`FIRE_TOLERANCE_DEG`) | Fitted (agent) |
+| Bursts and recovery | the forward gun's: 0.5 s of fire, 0.5 s of recovery (`gunnery::Cycle`) | As above |
+
+**John's numbers and how they were met.** The reference geometry is a fighter flying the bomber's course and speed
+(750 ft/s) steady 1,250 ft dead astern of the gun (the middle of John's 1,000 to 1,500 ft). The aim error was fitted
+with real rounds: the retail B-52 M61 (and the Tu-95's tail gun) from the user's install, fired by the AI bridge
+through combat at the player, counting every round that struck (`ai_wings::tail_gun_tests`, 60 s a case, about 950
+rounds). Share of rounds that struck:
+
+| Skill | 500 ft | 1,000 ft | 1,250 ft (reference) | 1,500 ft | 2,000 ft | 3,000 ft | 4,500 ft | 1,250 ft, 10 deg off the tail | 1,250 ft, 20 deg off |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Novice | 0.83 | 0.43 | **0.30** | 0.23 | 0.16 | 0.07 | 0.03 | 0.34 | 0.36 |
+| Average | 0.93 | 0.60 | **0.45** | 0.35 | 0.21 | 0.11 | 0.05 | 0.48 | 0.49 |
+| Experienced | 0.99 | 0.73 | **0.60** | 0.48 | 0.33 | 0.18 | 0.09 | 0.65 | 0.66 |
+| Ace | 1.00 | 0.86 | **0.74** | 0.63 | 0.45 | 0.23 | 0.12 | 0.79 | 0.78 |
+
+The Tu-95's tail gun gives the same table to within a point. A fighter off the tail shows a slightly larger target
+(more of its planform), so the share rises a little. For a fighter crossing the mount, the kinematic model of
+`ai::gunner::tests` (the same gunner; the angular miss against the measured aircraft volume, with no gravity or
+round flight, so its steady shares run lower than the table above: 0.20, 0.30, 0.46, 0.63) gives at 1,250 ft, as a
+share of the rounds fired:
+
+| Skill | steady | 5 deg/s | 10 deg/s | 20 deg/s | 40 deg/s |
+| --- | --- | --- | --- | --- | --- |
+| Novice | 0.20 | 0.16 | 0.15 | 0.13 | 0.00 |
+| Average | 0.30 | 0.33 | 0.20 | 0.16 | 0.00 |
+| Experienced | 0.46 | 0.52 | 0.41 | 0.26 | 0.34 |
+| Ace | 0.63 | 0.70 | 0.63 | 0.50 | 0.35 |
+
+The rate aid lets a gunner stay with a steady crosser, so crossing costs a better gunner little up to 10 degrees a
+second; past the barrel's 30 degrees a second only the better gunners keep a share, on the stretches where the lead
+moves slower than the line of sight. The crossing harness restarts the fighter 25 degrees off the other side each
+time it leaves, so its numbers carry some noise from the restarts. Run `print_the_tail_gunners_hit_shares` (with
+`TORE_GAME_DIR`) and `print_the_hit_share_table` for the current tables.
+
+**Determinism.** Every draw is a pure function of the actor, the station and the gunner's burst count (the aim
+error) or the round's ordinal (its scatter). The gunner's whole state (target, barrel, reaction deadline, burst
+cycle, burst count, rounds, phase, last tick) is in the AI checkpoint (`gunner_checkpoint.rs`). Checkpoints never
+cross builds, so no container version changes.
+
+**What the player and the tests see.** The gunner reports its own read-out (target, phase: idle, acquiring,
+tracking, firing, recovery; barrel angles; bursts and rounds), apart from the pilot's activity. The AI probe prints an
+`AI probe gunner:` line for every aircraft with a turret (fighter probes print nothing new). The pilot's activity
+label no longer flickers with the gun: the burst is the gunner's.
+
+Tests: `ai::gunner::tests` (barrel rate and arcs, a fighter entering the arcs, reaction by skill, hold fire, the
+target rule, two gunners on two targets, determinism and a checkpoint taken mid-burst) and
+`ai_wings::tail_gun_tests` (the reference shares through the whole path, a tail gunner firing with no pilot target,
+the pilot's label through bursts).

@@ -10,6 +10,7 @@ use super::*;
 use std::path::PathBuf;
 use tore_formats::aircraft::Aircraft;
 use tore_import::MediaSource;
+use tore_sim::ai::gunner;
 use tore_sim::ai::{
     gunnery,
     weapon_service::{RequestId, StationId},
@@ -171,28 +172,99 @@ fn the_ai_controller_asks_for_tail_gun_rounds_against_a_fighter_behind_it() {
     assert_eq!(launches(Slew::default()), 0, "a forward gun cannot");
 }
 
-/// The tail-gun label (2026-12-19): while the tail gun fires its burst the
-/// AI aircraft's activity holds one label, not one per round. Over three
-/// seconds of bursts against a fighter astern the label changes at most
-/// twice a burst (it used to change about 30 times in a burst: Attacking on
-/// the ticks a round left, the pilot's label in between).
+/// The tail gun's gunner and the pilot's label (2026-12-19). The gunner
+/// fires whole bursts at the fighter astern and says so in its own read-out
+/// (`Firing` for each whole half-second burst); the pilot's activity does not
+/// follow the rounds (it used to change about 30 times in a burst: Attacking
+/// on the ticks a round left, the pilot's label in between).
 #[test]
-fn a_tail_gun_burst_holds_one_activity_label() {
+fn a_tail_gun_burst_is_the_gunners_and_leaves_the_pilots_label_alone() {
     let (mut wings, mut targets, _) = gunner(tail_gun(), [0., 20_000., 1_500.], [0., 20_000., 0.]);
+    // A full magazine, so no burst is cut short by the last round.
+    for station in wings.mission.actor_mut(3).unwrap().stations_mut() {
+        station.store.rounds = tore_sim::ai::weapon_service::Rounds::Finite(10_000);
+    }
     let held = wings.mission.actor(3).unwrap().flight().clone();
     let (mut changes, mut last, mut rounds) = (0, None, 0);
+    let mut runs = Vec::new();
+    let mut run = 0;
     for _ in 0..360 {
         *wings.mission.actor_mut(3).unwrap().flight_mut() = held.clone();
         let output = wings
             .advance(player_object([0., 20_000., 0.]), &mut targets, &flat)
             .unwrap();
         rounds += output.launches.iter().filter(|e| e.actor == 3).count();
-        let activity = wings.mission.actor(3).unwrap().activity();
+        let actor = wings.mission.actor(3).unwrap();
+        let activity = actor.activity();
         changes += usize::from(last.is_some_and(|l| l != activity));
         last = Some(activity);
+        let firing = actor.gunners()[0].readout().phase == gunner::GunnerPhase::Firing;
+        if firing {
+            run += 1;
+        } else if run > 0 {
+            runs.push(run);
+            run = 0;
+        }
     }
     assert!(rounds >= 6, "the tail gun fires bursts: {rounds} rounds");
-    assert!(changes <= 8, "{changes} label changes in 3 s of bursts");
+    assert!(
+        changes <= 2,
+        "{changes} pilot label changes in 3 s of bursts"
+    );
+    assert!(runs.len() >= 2, "{runs:?}");
+    // Whole half-second bursts (a burst the fighter's own manoeuvres cut
+    // short may end early).
+    assert!(
+        runs.iter().filter(|r| **r >= 50).count() >= 2,
+        "whole bursts: {runs:?}"
+    );
+}
+
+/// A bomber whose pilot has no target at all (disengaging, weapons free for
+/// self-defence) still has its tail gunner fire at a fighter on its tail:
+/// the gunner picks its own target (John, 2026-12-19: "Turrets should pick
+/// their own targets").
+#[test]
+fn a_tail_gunner_fires_when_the_pilot_has_no_target() {
+    let (mut wings, mut targets, _) = gunner(tail_gun(), [0., 20_000., 1_500.], [0., 20_000., 0.]);
+    wings
+        .mission
+        .actor_mut(3)
+        .unwrap()
+        .set_assignment(tore_sim::ai::engagement::Assignment {
+            role: tore_sim::ai::engagement::Role::Disengage,
+            stance: tore_sim::ai::engagement::Stance::SelfDefense,
+            ..Default::default()
+        });
+    let held = wings.mission.actor(3).unwrap().flight().clone();
+    let mut asked = 0;
+    for _ in 0..240 {
+        *wings.mission.actor_mut(3).unwrap().flight_mut() = held.clone();
+        let output = wings
+            .advance(player_object([0., 20_000., 0.]), &mut targets, &flat)
+            .unwrap();
+        let actor = wings.mission.actor(3).unwrap();
+        assert_eq!(actor.controller().target(), None, "the pilot has no target");
+        asked += output.launches.iter().filter(|e| e.actor == 3).count();
+    }
+    assert!(asked > 0, "the gunner fires on its own target");
+    // Weapons held: the gunner holds too.
+    wings
+        .mission
+        .actor_mut(3)
+        .unwrap()
+        .set_assignment(tore_sim::ai::engagement::Assignment {
+            role: tore_sim::ai::engagement::Role::Disengage,
+            stance: tore_sim::ai::engagement::Stance::WeaponsHold,
+            ..Default::default()
+        });
+    for _ in 0..240 {
+        *wings.mission.actor_mut(3).unwrap().flight_mut() = held.clone();
+        let output = wings
+            .advance(player_object([0., 20_000., 0.]), &mut targets, &flat)
+            .unwrap();
+        assert!(output.launches.iter().all(|e| e.actor != 3), "held");
+    }
 }
 
 /// A fighter 10 degrees off the tail is inside the 30 degree arcs and 40
@@ -358,6 +430,205 @@ fn the_retail_tu26_and_tu95_gun_rows_are_slewed_tail_guns_that_fire_astern() {
         let direction = config.stations[guns[0]].fire_direction(basis);
         for (got, nose) in direction.iter().zip(basis.forward) {
             assert!((got + nose).abs() < 1e-9, "{id:?} fires astern");
+        }
+    }
+}
+
+/// The calibration probe (2026-12-19): real rounds against a real target.
+/// AI actor 3 carries one turret (`weapon` on `mount`, `slew`, a deep
+/// magazine) at `skill` and flies straight along +z at 750 ft/s; the player
+/// flies the same course and speed `range` ft astern of the gun, `side` ft to
+/// one side and `up` ft above it. For `seconds` the bridge steps the AI (the
+/// gunner picks the player and fires), realises the rounds, and combat flies
+/// them and scores their hits on the player. Returns the rounds fired and the
+/// rounds that struck the player (the ledger's hits, whatever damage each
+/// round's roll then did). The player's hit points are topped up every tick,
+/// so the count runs on.
+#[allow(clippy::too_many_arguments)]
+fn trail(
+    weapon: &tore_formats::weapons::Weapon,
+    mount: Vector,
+    slew: Slew,
+    skill: tore_sim::ai::Experience,
+    range: f64,
+    side: f64,
+    up: f64,
+    seconds: u64,
+) -> (u32, u32) {
+    use tore_sim::ai::experience::{ExperienceOrigin, ResolvedExperience};
+    use tore_sim::ai::weapon_service::Rounds;
+    const SPEED: f64 = 750.;
+    let (mut wings, targets) = build(None);
+    for actor in wings.mission.actors_mut() {
+        actor.set_stations(Vec::new());
+    }
+    let mut combat = crate::test_support::combat_fixture(false);
+    combat.targets = targets;
+    let actor = wings.mission.actor_mut(3).unwrap();
+    let mut stations = simple_stations(0, 1, AI_STORE_SPEED);
+    stations[0].slew = slew;
+    stations[0].mount = mount;
+    stations[0].employment_limit_deg = None;
+    stations[0].store.rounds = Rounds::Finite(1_000_000);
+    actor.set_stations(stations);
+    actor.set_guns([(1, weapon.clone())].into());
+    actor.set_experience(ResolvedExperience {
+        level: skill,
+        origin: ExperienceOrigin::ExplicitPerObject,
+    });
+    wings.weapons.insert((3, 1), weapon.clone());
+    wings
+        .mission
+        .order(3, WingRequest::TargetAssignment(TargetOrder::FreeSelection))
+        .unwrap()
+        .unwrap();
+    let mut player =
+        flight::State::new(&crate::test_support::aircraft(), [0., 20_000., 0.]).unwrap();
+    let (mut fired, mut hit) = (0, 0);
+    for tick in 0..seconds * 120 {
+        let t = tick as f64 / 120.;
+        // The fixture's friendly F/A-18s (1 and 2) are kept far off, so the
+        // player is the only fighter the gunner can take.
+        for (id, x) in [(1, 60_000.), (2, 62_000.)] {
+            wings.mission.actor_mut(id).unwrap().flight_mut().position = [x, 20_000., 0.];
+        }
+        let bomber = wings.mission.actor_mut(3).unwrap().flight_mut();
+        bomber.position = [0., 20_000., SPEED * t];
+        bomber.velocity = [0., 0., SPEED];
+        bomber.speed = SPEED;
+        (bomber.yaw, bomber.pitch, bomber.bank) = (0., 0., 0.);
+        player.position = [-side, 20_000. + mount[1] + up, SPEED * t + mount[2] - range];
+        player.velocity = [0., 0., SPEED];
+        player.speed = SPEED;
+        (player.yaw, player.pitch, player.bank) = (0., 0., 0.);
+        // The world's order: combat flies the rounds in the air, then the AI
+        // steps and its new rounds join them (`World::step`).
+        combat.own_mut().hp = 1_000_000;
+        combat.step(
+            &[tore_sim::combat::live::OwnshipInput {
+                aircraft: 0,
+                held: false,
+                launcher: crate::combat::launcher(&player),
+            }],
+            flat,
+        );
+        // Every round that struck, whatever damage its roll did.
+        hit += combat
+            .ledger
+            .take_outcomes()
+            .iter()
+            .filter(|o| matches!(o.resolution, tore_sim::combat::ledger::Resolution::Hit(_)))
+            .count() as u32;
+        let before = wings.mission.actor(3).unwrap().rounds_remaining();
+        wings
+            .step(
+                &mut combat,
+                &[super::tests::human(&player)],
+                &crate::test_support::terrain(),
+            )
+            .unwrap();
+        fired += before - wings.mission.actor(3).unwrap().rounds_remaining();
+    }
+    (fired, hit)
+}
+
+/// The retail B-52 M61, its mount and its slew, from the user's install.
+fn retail_tail_gun(id: AircraftId) -> Option<(tore_formats::weapons::Weapon, Vector, Slew)> {
+    let media = MediaSource::detect(&install()).ok()?;
+    let archives: Vec<_> = ["FA_1.LIB", "FA_2.LIB", "FA_4B.LIB", "FA_4D.LIB"]
+        .iter()
+        .filter_map(|name| media.archive(name).ok())
+        .collect();
+    let read = |name: &str| -> std::io::Result<Vec<u8>> {
+        archives
+            .iter()
+            .find_map(|library| library.read(name).ok())
+            .ok_or_else(|| std::io::Error::other(format!("missing {name}")))
+    };
+    let bytes = read(id.pt()).ok()?;
+    let aircraft = Aircraft::parse_as(&bytes, id).ok()?;
+    let config = live::Configuration::from_source(&aircraft, &read).ok()?;
+    let specs = station_specs(&config, false);
+    let gun = config
+        .stations
+        .iter()
+        .position(|s| s.slew.is_slewed() && live::is_gun(&s.weapon))?;
+    Some((
+        config.stations[gun].weapon.clone(),
+        specs[gun].mount,
+        specs[gun].slew,
+    ))
+}
+
+/// John's accuracy (2026-12-19): a gunner hits with 75 percent of the rounds
+/// it fires at a fighter flying steady 1,250 ft dead astern at Ace, and 15
+/// points less a level. Measured with real rounds through the bridge and
+/// combat on the retail B-52 tail gun (read from the user's install; skipped
+/// without one), each within 5 points.
+#[test]
+fn a_tail_gunner_hits_with_johns_share_of_its_rounds_at_the_reference_geometry() {
+    let Some((weapon, mount, slew)) = retail_tail_gun(AircraftId::B52) else {
+        eprintln!("skipped: no retail install at {}", install().display());
+        return;
+    };
+    for skill in tore_sim::ai::Experience::ALL {
+        let (fired, hit) = trail(
+            &weapon,
+            mount,
+            slew,
+            skill,
+            gunner::REFERENCE_RANGE_FT,
+            0.,
+            0.,
+            60,
+        );
+        let share = f64::from(hit) / f64::from(fired.max(1));
+        let wanted = gunner::REFERENCE_HIT_SHARE[skill as usize];
+        assert!(fired > 200, "{skill:?}: {fired} rounds");
+        assert!(
+            (share - wanted).abs() <= 0.05,
+            "{skill:?}: {hit} of {fired} ({share:.3}), wanted {wanted}"
+        );
+    }
+}
+
+/// The calibration table the spec reports, printed with `--ignored
+/// --nocapture` (set `TORE_GAME_DIR` for the retail gun).
+#[test]
+#[ignore = "prints the calibration probe's table"]
+fn print_the_tail_gunners_hit_shares() {
+    for id in [AircraftId::B52, AircraftId::Tu95] {
+        let Some((weapon, mount, slew)) = retail_tail_gun(id) else {
+            eprintln!("skipped: no retail install");
+            return;
+        };
+        for skill in tore_sim::ai::Experience::ALL {
+            let mut line = format!("{id:?} {skill:?}");
+            for range in [500., 1_000., 1_250., 1_500., 2_000., 3_000., 4_500.] {
+                let (fired, hit) = trail(&weapon, mount, slew, skill, range, 0., 0., 60);
+                line += &format!(
+                    " {range}:{hit}/{fired}={:.2}",
+                    f64::from(hit) / f64::from(fired.max(1))
+                );
+            }
+            for degrees in [10_f64, 20.] {
+                let a = degrees.to_radians();
+                let (fired, hit) = trail(
+                    &weapon,
+                    mount,
+                    slew,
+                    skill,
+                    1_250. * a.cos(),
+                    1_250. * a.sin(),
+                    0.,
+                    60,
+                );
+                line += &format!(
+                    " off{degrees}:{hit}/{fired}={:.2}",
+                    f64::from(hit) / f64::from(fired.max(1))
+                );
+            }
+            println!("{line}");
         }
     }
 }

@@ -385,6 +385,10 @@ pub struct AiActor {
     stations: Vec<StationSpec>,
     guns: std::collections::BTreeMap<u8, tore_formats::weapons::Weapon>,
     gun_target: Option<super::gunnery::Target>,
+    /// One gunner per turret station (a slewed gun, 2026-12-19), in station
+    /// order: each picks its own target and lays its own barrel
+    /// ([`super::gunner`]). Empty on every aircraft without one.
+    turrets: Vec<super::gunner::Gunner>,
     dispensers: Vec<DispenserStore>,
     wing_slot: u8,
     home_airport: Option<super::route::Position>,
@@ -519,6 +523,7 @@ impl AiActor {
             stations: setup.stations,
             guns: Default::default(),
             gun_target: None,
+            turrets: Vec::new(),
             dispensers: setup.dispensers,
             wing_slot: setup.wing_slot,
             home_airport: setup.home_airport,
@@ -1024,6 +1029,24 @@ impl AiActor {
     }
     pub fn physical_gun(&self, station: StationId) -> bool {
         self.guns.contains_key(&station.0)
+    }
+    /// Whether `station` is a turret: a gun whose mount points away from the
+    /// nose ([`crate::combat::slew`]), worked by its own gunner
+    /// ([`super::gunner`]) and never by the pilot.
+    pub fn turret(&self, station: StationId) -> bool {
+        self.guns.contains_key(&station.0)
+            && self
+                .stations
+                .iter()
+                .any(|s| s.station == station && s.slew.is_slewed())
+    }
+    /// The gunners of this aircraft's turrets, in station order.
+    pub fn gunners(&self) -> &[super::gunner::Gunner] {
+        &self.turrets
+    }
+    /// The gunner of turret `station`.
+    pub fn gunner(&self, station: StationId) -> Option<&super::gunner::Gunner> {
+        self.turrets.iter().find(|g| g.station() == station)
     }
     pub fn debit_gun_round(&mut self, station: StationId) -> bool {
         let Some(store) = self.stations.iter_mut().find(|s| s.station == station) else {
@@ -3756,28 +3779,8 @@ impl AiMission {
         actor.controller.set_mission_search_bearing(cue);
         actor.trace.search_cue_deg = cue;
         actor.update_search_contact(&protected);
-        let gun_target = selection
-            .and_then(|s| {
-                actor
-                    .awareness
-                    .current_observations()
-                    .find(|o| o.target.id == s.id)
-            })
-            .map(|s| super::gunnery::Target {
-                id: s.target.id,
-                position: awareness::held_position(s, tick),
-                velocity: s.velocity,
-                basis: world
-                    .iter()
-                    .find(|o| o.id == s.target.id)
-                    .and_then(|o| o.observable.as_ref())
-                    .map(|o| o.basis)
-                    .unwrap_or(crate::attitude::Basis::new(
-                        s.target.heading_deg.to_radians(),
-                        s.target.pitch_deg.to_radians(),
-                        0.,
-                    )),
-            });
+        let gun_target =
+            selection.and_then(|s| observed_gun_target(&actor.awareness, world, s.id, tick));
         actor.gun_target = gun_target;
         let launcher = crate::combat::live::Launcher {
             position: actor.flight.position,
@@ -3802,6 +3805,10 @@ impl AiMission {
             .iter()
             .filter_map(|(index, weapon)| {
                 let station = actor.stations.iter().find(|s| s.station.0 == *index)?;
+                // A turret is its gunner's, never the pilot's (2026-12-19).
+                if station.slew.is_slewed() {
+                    return None;
+                }
                 Some(super::gunnery::View {
                     station: station.station,
                     ammunition: station.store.rounds,
@@ -3824,6 +3831,9 @@ impl AiMission {
             })
             .collect();
         actor.controller.set_gun_views(gun_views);
+        // The turrets' gunners (2026-12-19), each on its own target among the
+        // hostile aircraft this aircraft's own sensors hold.
+        let turret_fire = actor.step_turrets(tick, &targets[..observed_len], world, &launcher);
         // A striker's pass, flown below a B47 defence (slice ST-T).
         let strike = actor.strike_step(
             tick,
@@ -4005,6 +4015,8 @@ impl AiMission {
                 output.launches.push(event);
             }
         }
+        // The turrets' rounds, after the pilot's (2026-12-19).
+        output.launches.extend(turret_fire);
 
         // B47: debit each device only when its quarter-second release is due.
         if let Some(devices) = batch.devices {
@@ -5340,6 +5352,93 @@ impl AiActor {
         })
     }
 
+    /// One tick of every turret's gunner (2026-12-19, [`super::gunner`]):
+    /// the gunners follow the turret stations, each picks its own target
+    /// among `targets` (the hostile aircraft this aircraft's own sensors
+    /// hold), lays its barrel and asks for its rounds, which leave as launch
+    /// events after the pilot's. The pilot's target plays no part.
+    fn step_turrets(
+        &mut self,
+        tick: u64,
+        targets: &[TargetView],
+        world: &[WorldObject],
+        launcher: &crate::combat::live::Launcher,
+    ) -> Vec<LaunchEvent> {
+        let turrets: Vec<StationId> = self
+            .stations
+            .iter()
+            .filter(|s| self.turret(s.station))
+            .map(|s| s.station)
+            .collect();
+        if turrets.is_empty() && self.turrets.is_empty() {
+            return Vec::new();
+        }
+        // The gunners follow the stations: a turret gained or lost (a
+        // configuration set after the actor was built) gains or loses its
+        // gunner, the rest keep theirs.
+        self.turrets.retain(|g| turrets.contains(&g.station()));
+        for (at, station) in turrets.iter().enumerate() {
+            if self.turrets.get(at).is_none_or(|g| g.station() != *station) {
+                self.turrets
+                    .insert(at, super::gunner::Gunner::new(*station));
+            }
+        }
+        let side = self.identity.side;
+        let own = self.identity.actor.0;
+        let candidates: Vec<super::gunner::Candidate> = targets
+            .iter()
+            .filter(|t| t.id != own && t.side != side && t.valid && t.is_aircraft && !t.link_track)
+            .filter_map(|t| {
+                Some(super::gunner::Candidate {
+                    target: observed_gun_target(&self.awareness, world, t.id, tick)?,
+                    blocked: t.terrain_blocked,
+                })
+            })
+            .collect();
+        let inputs = super::gunner::Inputs {
+            tick,
+            actor: own,
+            skill: self.controller.experience().level,
+            launcher,
+            held: self.controller.weapons_held(),
+            candidates: &candidates,
+        };
+        let mut fire = Vec::new();
+        for gunner in &mut self.turrets {
+            let station = gunner.station();
+            let (Some(spec), Some(weapon)) = (
+                self.stations.iter().find(|s| s.station == station),
+                self.guns.get(&station.0),
+            ) else {
+                continue;
+            };
+            let turret = super::gunner::Turret {
+                station,
+                weapon,
+                mount: spec.mount,
+                slew: spec.slew,
+                armed: !spec.store.inhibited && !spec.is_empty(),
+                minimum_range_ft: spec.minimum_range_ft,
+                maximum_range_ft: spec
+                    .maximum_range_ft
+                    .unwrap_or_else(|| f64::from(weapon.seeker.zones[1].maximum_range.max(0))),
+            };
+            if let Some(target) = gunner.step(&turret, &inputs) {
+                fire.push(LaunchEvent {
+                    actor: own,
+                    station,
+                    target,
+                    // The gunner's own numbering, apart from the pilot's.
+                    request_id: weapon_service::RequestId(
+                        (1 << 63) | (u64::from(station.0) << 48) | gunner.readout().rounds,
+                    ),
+                    projectiles: 1,
+                });
+            }
+        }
+        fire
+    }
+
     /// The target the stores are pointed at when their envelopes are judged.
     fn station_aim<'a>(&self, targets: &'a [TargetView], own: &OwnState) -> Option<&'a TargetView> {
         // Point the stores at the target this actor is actually holding, not
@@ -5364,6 +5463,9 @@ impl AiActor {
         let target = self.station_aim(targets, own);
         self.stations
             .iter()
+            // A turret is its gunner's: the pilot neither sees nor fires it
+            // (2026-12-19, [`super::gunner`]).
+            .filter(|s| !self.turret(s.station))
             .map(|s| {
                 let pointing = target
                     .map(|t| pointing_error_deg(own, t.position))
@@ -5946,6 +6048,36 @@ fn wrap_signed(value: f64) -> f64 {
         v += 360.0;
     }
     v
+}
+
+/// The gun's view of aircraft `id` from what `awareness` holds now: its
+/// position held to `tick`, its observed velocity and the attitude the
+/// world shows (or its observed heading and pitch). `None` when the
+/// aircraft's own sensors do not hold it: no hidden lookup.
+fn observed_gun_target(
+    awareness: &Memory,
+    world: &[WorldObject],
+    id: u32,
+    tick: u64,
+) -> Option<super::gunnery::Target> {
+    let s = awareness
+        .current_observations()
+        .find(|o| o.target.id == id)?;
+    Some(super::gunnery::Target {
+        id: s.target.id,
+        position: awareness::held_position(s, tick),
+        velocity: s.velocity,
+        basis: world
+            .iter()
+            .find(|o| o.id == s.target.id)
+            .and_then(|o| o.observable.as_ref())
+            .map(|o| o.basis)
+            .unwrap_or(crate::attitude::Basis::new(
+                s.target.heading_deg.to_radians(),
+                s.target.pitch_deg.to_radians(),
+                0.,
+            )),
+    })
 }
 
 /// Build one AI actor's stores from a simple description.
