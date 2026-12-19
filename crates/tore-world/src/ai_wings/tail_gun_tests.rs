@@ -171,6 +171,30 @@ fn the_ai_controller_asks_for_tail_gun_rounds_against_a_fighter_behind_it() {
     assert_eq!(launches(Slew::default()), 0, "a forward gun cannot");
 }
 
+/// The tail-gun label (2026-12-19): while the tail gun fires its burst the
+/// AI aircraft's activity holds one label, not one per round. Over three
+/// seconds of bursts against a fighter astern the label changes at most
+/// twice a burst (it used to change about 30 times in a burst: Attacking on
+/// the ticks a round left, the pilot's label in between).
+#[test]
+fn a_tail_gun_burst_holds_one_activity_label() {
+    let (mut wings, mut targets, _) = gunner(tail_gun(), [0., 20_000., 1_500.], [0., 20_000., 0.]);
+    let held = wings.mission.actor(3).unwrap().flight().clone();
+    let (mut changes, mut last, mut rounds) = (0, None, 0);
+    for _ in 0..360 {
+        *wings.mission.actor_mut(3).unwrap().flight_mut() = held.clone();
+        let output = wings
+            .advance(player_object([0., 20_000., 0.]), &mut targets, &flat)
+            .unwrap();
+        rounds += output.launches.iter().filter(|e| e.actor == 3).count();
+        let activity = wings.mission.actor(3).unwrap().activity();
+        changes += usize::from(last.is_some_and(|l| l != activity));
+        last = Some(activity);
+    }
+    assert!(rounds >= 6, "the tail gun fires bursts: {rounds} rounds");
+    assert!(changes <= 8, "{changes} label changes in 3 s of bursts");
+}
+
 /// A fighter 10 degrees off the tail is inside the 30 degree arcs and 40
 /// degrees off is not (the lead of a fighter closing at 760 ft/s moves each
 /// a little further round, 16 and 59 degrees).

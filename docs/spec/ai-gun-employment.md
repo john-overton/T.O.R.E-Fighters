@@ -180,3 +180,13 @@ rear arcs with the rules and the aim error above, and no rule was added. The mou
 tail. `flight-tu26-tail-gun` (`--aircraft f22 --probe-enemy-aircraft tu26 --probe-geometry rear --separation 1 --probe-guns`): the AI Tu-26 fired 253
 rounds at the closing F-22 and 4 hit (1.6 percent; the B-52's run is 2 of 176). See [the Tu-26
 section](../formats/aircraft-variety.md#tu-26-backfire-c-ordnance-sensors-hud-and-cockpit-t26-67-2026-11-16).
+
+## Update (2026-12-19): the tail-gun label holds through a burst
+
+**Fitted**, an agent decision (John asked on 2026-12-19 for the bombers' guns to be done right in 0.2.3). A slewed gun never
+runs the forward gun's tracking motion, so its burst used to read `Attacking` only on the ticks a round left and the
+pilot's label (`Pursuing` or `Acquiring`) in between: about 30 label changes in a 0.5 s burst, which Show Target Info
+showed as a flicker and the AI probe flagged as `activity flapping`. While a slewed gun's burst runs the label now holds
+`Attacking`, as a forward gun's does, so a burst is two changes. Forward guns are untouched (bit for bit: a fighter-only
+probe set gives the same output). Test: `ai_wings::tail_gun_tests::a_tail_gun_burst_holds_one_activity_label` (23
+changes in 3 s before, at most 8 now).
