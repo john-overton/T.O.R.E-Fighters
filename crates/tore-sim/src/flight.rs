@@ -3871,6 +3871,7 @@ pub(crate) mod integration_tests {
             object: BTreeMap::new(),
             hardpoints: vec![],
             sounds: BTreeMap::new(),
+            ai_script: None,
             envelopes: (-2..=6)
                 .map(|g| Envelope {
                     g,

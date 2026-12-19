@@ -353,8 +353,8 @@ Every line starts `ai-strike:` and is `key=value` words (the battery reads them 
 | `PHASE name=...` | The striker's strike phase (Ingress, Attack, Lase, Exit, TurnBack, Wait, Defend, Home, HoldOff), each time it changes |
 | `TARGET target=T phase=P` | The striker's strike target, each time it changes, with the phase it changed in: an early retarget (a target killed before the pass released, John, 2026-10-28) changes it inside `Attack` |
 | `COMMIT open=yes\|no release_s=S held_defence=yes\|no held_at=T\|none` | The committed-to-release window (John, 2026-10-28) opened or closed: the estimated seconds to the release (`none` once the pass has ended or released, or while the cue is not closing on the aim) and, on closing, whether a missile or gunfire defence was pending while it was open (one the window held back) and when it was first seen (`held_at`, the run's seconds) |
-| `THREAT decision=D target=T ring=R words="..."` | A helicopter's threat decision (slice H4): `threat_hold_off`, `threat_resume`, `threat_retarget`, `threat_home` or `threat_leave`, the target it concerns and the ring that blocked it (a defence's id, `0x0` for an ambush); the replay records each as an `ai.strike` event. Followed by a `RINGS` line |
-| `RINGS n=N rings=id:radius:from_target,...` | The threat rings a helicopter knows (slice H4), with each `THREAT` line and each `PHASE` change of a helicopter: the defence's id, the ring's radius and its distance from the target, feet |
+| `THREAT decision=D target=T ring=R words="..."` | A helicopter's threat decision (slice H4): `threat_hold_off`, `threat_resume`, `threat_retarget`, `threat_home` or `threat_leave`, the target it concerns and the ring that blocked it (a defence's id, `0x0` for an ambush); the replay records each as an `ai.strike` event. Followed by a `RINGS` line. Since SA6-ABORT (2026-12-19) a fixed-wing striker's defended target too: `threat_retarget` or `threat_home` |
+| `RINGS n=N rings=id:radius:from_target,...` | The threat rings a helicopter knows (slice H4), with each `THREAT` line and each `PHASE` change of a helicopter: the defence's id, the ring's radius and its distance from the target, feet. For a fixed-wing striker (SA6-ABORT, 2026-12-19) the rings it plans with, sized for its own echo |
 | `HOLDOFF` | Every ten seconds of a hold-off (slice H4): seconds held, distance from the hold point, height above the ground and range to the target |
 | `NOLAZE decision=manual or rtb` | A striker with laser stores and no laser support decided (slice ST-G): `reason` (`no_laze_manual` or `no_laze_rtb`), the store, station and target, and the `words` on the radio. Once |
 | `SITE` | Once, after `setup`: each standing hostile SAM or gun site of the mission (id, name, class `SAM` or `AAA`, hit points) and its horizontal distance from the target (`target_ft`) and from the start (`start_ft`), for reading a defended run (slice ST-H) |
@@ -444,7 +444,7 @@ adds order kinds.
 | `ai-strike-su34-default` (SU34-9) | An AI Su-34 on its default load picks its own store (`--station 1 --choose-store`) | A laser store (the AS-14, `guided=Guiding` on its own spot), landed within 150 ft of the tank, the tank hurt, egress, not lost |
 | `ai-strike-su34-quick-wing` (SU34-9) | A Quick Mission with the Ukraine factory as the ground target and a Su-34 wing (`--station 1 --quick-wing`) | `ROLE strike` from the record's bomber class word, an AS-14 from station 1 guiding on the wing's own spot, landed within 150 ft, something destroyed, egress, not lost |
 | `ai-strike-su34-antiship` (SU34-9) | An AI Su-34 with two AGM-84E on its wing row (`--station 2 --count 2`), 15 nm from the Ukraine surface fleet's Krivak, 40 s | One Harpoon leaves each wing ((-18.00, -1.89, -3.40) and the mirror), both hit and the Krivak is destroyed, no bay door moves, not lost inside the window. The jet is shot down at about 52 s if the run goes on (the lone driver-flown wing flies on in formation: open) |
-| `ai-strike-stealth-sa6` (SAM-3, 2026-11-16) | A B-2, an F-117, a B-52 and an F-15E each strike `~QUCOL` with an AGM-65G, 14 nm out (`--from 14 --site-pass`), with one SA-6 left standing 4,000 ft beyond the target (seed 1's other sites moved 500,000 ft away) | The B-2 and F-117 release, kill and live; the B-2 makes a `PLAN` and stays outside its own 18,000 ft ring (`SITEPASS`) and opens its doors outside the 21,596 ft open-bay ring (`BAY ... sam_ft`); the F-117 flies over the site; the B-52 and F-15E, whose SA-6 ring is the whole 77,000 ft, make no plan and release nothing ([AI strike, update SAM-3](../spec/ai-strike.md#update-sam-3-2026-11-16-stealth-against-threat-rings)). Update (RADAR-MERGE, 2026-11-17): the B-2 plans with its jammer, so its rings are 10,537 and 12,456 ft (`SITERING ... ring_ft=10537 jammer=yes`), and those are what its pass and doors are checked against; the F-117's `SITERING` reads 18,000 with `jammer=no` |
+| `ai-strike-stealth-sa6` (SAM-3, 2026-11-16) | A B-2, an F-117, a B-52 and an F-15E each strike `~QUCOL` with an AGM-65G, 14 nm out (`--from 14 --site-pass`), with one SA-6 left standing 4,000 ft beyond the target (seed 1's other sites moved 500,000 ft away) | The B-2 and F-117 release, kill and live; the B-2 makes a `PLAN` and stays outside its own 18,000 ft ring (`SITEPASS`) and opens its doors outside the 21,596 ft open-bay ring (`BAY ... sam_ft`); the F-117 flies over the site; the B-52 and F-15E, whose SA-6 ring is the whole 77,000 ft, make no plan and release nothing ([AI strike, update SAM-3](../spec/ai-strike.md#update-sam-3-2026-11-16-stealth-against-threat-rings)). Update (RADAR-MERGE, 2026-11-17): the B-2 plans with its jammer, so its rings are 10,537 and 12,456 ft (`SITERING ... ring_ft=10537 jammer=yes`), and those are what its pass and doors are checked against; the F-117's `SITERING` reads 18,000 with `jammer=no`. Update (SA6-ABORT, 2026-12-19): the B-52 and F-15E each make a `THREAT decision=threat_home` naming the SA-6 no later than its first launch (`SHOT`), plan and release nothing, and the B-52 is not lost ([AI strike, update SA6-ABORT](../spec/ai-strike.md#update-sa6-abort-2026-12-19-defended-targets)) |
 | `ai-strike-stealth-b2-bay` (SAM-3) | A B-2 with an AGM-65G in its bay and an SA-6 8,000 ft short of the target | Its usual release is between the closed-bay and open-bay rings, so it plans farther out (a `PLAN` past 29,500 ft), opens the doors outside the 21,596 ft ring, releases, kills and lives. Update (RADAR-MERGE, 2026-11-17): run with `--ecm-failed`, so the B-2 plans SAM-3's clean rings (`SITERING ... jammer=no`); with a working jammer they would be 10,537 and 12,456 ft, which no AGM-65G release can sit between |
 | `ai-strike-stealth-control-2s6` (SAM-3) | An F-15E (signature 100) with an AGM-65G against a target a lone 2S6 covers (seed 8) | Its plan and its release are outside the 26,000 ft full-size ring, it stays out of the 24,000 ft reach and is not lost: a signature-100 aircraft stands off as before |
 | `ai-strike-jammer-rings` (RADAR-MERGE, 2026-11-17) | A B-1B (Mk 82s in its bays, 20,000 ft) and an F-15E (AGM-65G) each run 14 nm at `~QUCOL` with the lone SA-6 4,000 ft beyond the target, 120 s, `--site-pass` | Each `SITERING` for the SA-6 says `jammer=yes`; the F-15E's ring is its clean one, the B-1B's is held to 55,996 ft, the range the SA-6 burns through its jammer at the worst aspect ([radar guide, RADAR-MERGE](../radar.md#update-radar-merge-2026-11-17-jammed-threat-rings)) |
@@ -530,6 +530,117 @@ TORE_BATTERY_PROFILE="$PWD/.local/dev-profile" python3 tools/battery.py --scenar
 
 The profile must contain a current runtime import. Rendering cases use the
 required agent window wrapper; their captures remain local.
+
+## Loaded performance: stores drag (2026-12-19)
+
+John (2026-12-19): "Retail did not include external ordnance drag and everything was approximated,
+we need to test to make sure drag from external stores doesn't cause a plane to be underpowered."
+The `flight-loads-*` scenarios, one per selectable profile (72: the 70 retail records, the F/A-XX
+and the Tornado IDS (Clean)), in
+[`tools/battery_scenarios/flight_loads.py`](../../tools/battery_scenarios/flight_loads.py), run
+`tore-app --loadperf-probe KEY` ([`loadperf_probe.rs`](../../crates/tore-app/src/loadperf_probe.rs)).
+For each aircraft, on the hybrid (default) and the legacy adapter, the probe flies three loads:
+
+- **clean**: every external station, tank and designator pod empty, the internal tank full (or
+  filled to the maximum takeoff weight, the B-52H);
+- **default**: the record's own mission load, as the Load Ordnance page opens it;
+- **heavy**: the heaviest load the Load Ordnance rules accept with the default's fuel: each station
+  takes whichever catalog weapon or tank weighs most at its capacity, then, while the total is over
+  the maximum takeoff weight, the load takes the single change (a lighter store or one fewer) that
+  gives up least. The drag law is a mass law, so the heaviest load is its worst case.
+
+Fuel is held constant through every run. Each line (`loadperf: aircraft=... model=... load=...`)
+reports the weights, the drag factor the model states for the load (`drag_law`, see
+[FLIGHT-MODEL.md](../FLIGHT-MODEL.md#loaded-performance-and-the-stores-drag-law)) and the factor
+measured from the drag trace in every level run, and:
+
+- **Takeoff and climb-out** (hybrid, fixed-wing): a flat sea-level runway, full power (afterburner
+  where fitted), the app's 0.35 back stick (full back stick past 1.3 times the loaded flapped
+  minimum speed if the nose has not come up), gear up once 10 ft up and climbing, then a minute's
+  speed-held climb at 1.2 times the liftoff speed or 1.15 times the loaded minimum level speed. The
+  ground roll and the climb rate 30 to 60 s after liftoff.
+- **Level flight** at a low (1,000 ft) and a medium altitude (15,000 ft fighters, 20,000 ft heavies,
+  5,000 ft rotorcraft) at full military power and full afterburner: the top level speed it settles
+  at (or the envelope edge, or where it can no longer hold altitude) and the best climb rate on the
+  way (specific excess power).
+- **A moderate level turn** at the medium altitude, 2 minutes at 45 degrees of bank (30 for heavies
+  and rotorcraft) holding a cruise speed with the throttle: altitude lost, speed at the end, throttle
+  used, and the lowest envelope G limit met.
+- **Rotorcraft** on the hybrid adapter: a trimmed hover at 1,000 ft and the trimmed top speed in
+  forward flight.
+
+Thresholds (agent decision 2026-12-19, `opinionated`, round numbers for the player's experience,
+not published performance). FAIL is underpowered or a bug; WARN is reported, not failed:
+
+| Check | FAIL | WARN |
+| --- | --- | --- |
+| Ground roll | no liftoff, or over the 12,000 ft merged-field runway | fighters over 5,532 ft (KURILE 3, a typical field) |
+| Climb-out, 30 to 60 s after liftoff | fighters under 500 ft/min, heavies under 200 | fighters under 2,000, heavies under 500 |
+| Best low-altitude climb rate | fighters under 1,000 ft/min, heavies under 300 | fighters under 3,000, heavies under 1,000 |
+| Level top speed, low and medium | under 250 kt (rotorcraft 80) | fighters under 350 kt (rotorcraft 120) |
+| Cruise: full military power at the medium altitude | cannot hold 250 kt (rotorcraft 80) | |
+| Moderate turn | crashed, or lost more than 500 ft | lift-limited (the loaded G limit under the bank's load factor), or the speed bleeds under 250 kt (heavies 180, rotorcraft 60) |
+| Bookkeeping | the flight's carried weight differs from the Load Ordnance total, or a measured drag factor differs from the stated law by over 0.5 percent | |
+
+Two judging rules are agent decisions: a legacy-adapter run that sinks at 85 percent or more of
+the envelope's top speed is a WARN (the legacy adapter has no 1 G floor, a known limit, see
+`check_sprint` in [`flight.py`](../../tools/battery_scenarios/flight.py)); and the AC-130's top
+speed floor is 240 kt, because its record's 1 G row tops out at 261 kt, heavies level out at 0.96
+of it by design ([variety flight](../spec/variety-flight.md)) and its load drag is 0, so 249 and
+246 kt is the same on every load.
+
+Run one aircraft, or all 72 in one process (about 3 minutes in a debug build):
+
+```sh
+TORE_DATA_DIR=<profile copy> target/debug/tore-app --loadperf-probe f18 --no-audio
+TORE_DATA_DIR=<profile copy> target/debug/tore-app --loadperf-probe all --no-audio > loads.log
+python3 tools/battery_scenarios/flight_loads.py loads.log > loads.md   # the Markdown table
+```
+
+Through the battery: `--scenario 'flight-loads-*'` (72 scenarios, 55 s with `--jobs 4`; each one
+takes 1 to 3 s). Development switches on the probe, never read by the game:
+`TORE_LOADPERF_TRACE=1` prints the level and takeoff traces, `TORE_LOADPERF_LAW=retail|nobay|cap:N`
+flies a what-if drag law (by giving the flight's record the `loadedDrag` that makes the game's law
+equal it for the held load), and `TORE_LOADPERF_FIELD=gearDrag=23` flies a what-if PLANE word.
+
+### Results, 2026-12-19
+
+432 rows (72 aircraft, 3 loads, 2 adapters): 374 pass, 57 WARN, 1 FAIL. 44 of the WARNs are only
+the known legacy sink near top speed. The full table is kept outside the repository with the run.
+
+- **No aircraft is made underpowered by stores drag.** Every load of every aircraft leaves the
+  runway, climbs and holds 250 kt or more at full military power at its cruise altitude, except
+  the MiG-17F at its heaviest load (below) and the AC-130 on every load (its record's own speed,
+  above).
+- **The law is applied once, in the right units.** The drag factor measured in every level run
+  equals `1 + (fuel + carried) / empty * loadedDrag / 100` within 0.5 percent on both adapters, and
+  the carried weight the flight sees equals the Load Ordnance total less empty weight and fuel on
+  every load: tanks, bays and the gun are counted as the page counts them.
+- **What stores cost.** The largest factor is the F/A-18's heaviest load, 1.74 (two Mk 84, four
+  missiles and three tanks at its 49,224 lb maximum). Clean to heaviest, the worst top-speed losses
+  at full military power at 1,000 ft are 76 to 77 kt (F-15 at 67,443 lb, 618 to 542 kt; X-31,
+  1,101 to 1,024 kt), the F/A-18 461 to 401 kt, and best climb rates fall by about half. Ground
+  rolls grow with weight, not drag: the longest heavy-load rolls are the Tu-95 (7,893 ft), B-52H
+  (7,739 ft) and B-2 (7,451 ft), inside the 12,000 ft merged runway but longer than most retail
+  fields.
+- **MiG-17F, heaviest load (FAIL, known failure).** With two FAB-1000s (13,064 lb of 13,380) it
+  lifts off but floats in ground effect under the 10 ft gear-up height and never accelerates: its
+  retail `gearDrag` is 179, against 23 or 38 on every other fixed-wing record, so the extended gear
+  is 0.70 of the weight in drag (9,100 lbf against 7,450 lbf of thrust). This is the long-standing
+  "MiG-17F cannot climb away with its drop tanks" finding: with the gear raised once airborne the
+  default load climbs (11,738 ft/min), and the app's scripted takeoff never raises the gear. With
+  `gearDrag` 23 (the A-7A's correction, VAR-2) the heaviest load lifts off in 2,272 ft at 160 kt
+  and climbs 10,716 ft/min. Proposed to John, not applied.
+- **Tu-160, default and heaviest (WARN).** At 600,000 lb the loading divisor holds its G limit to
+  1.14 to 1.15 at 20,000 ft (measured at 309 and 357 kt), under the 1.155 G a 30 degree level bank needs: it loses 650 to 1,100 ft
+  in two minutes with the throttle a third open. A G limit, not thrust.
+- **A-10 (WARN)**: tops out at 346 kt clean and 308 kt with its heaviest load at 1,000 ft. The
+  slowest heavy climb-outs pass: B-2 589 ft/min, E-3 933, Tu-95 1,102 at their safe climb speed,
+  with best climb rates of 3,268 to 3,717 ft/min.
+- **Bay stores** count toward the drag factor like any carried weight (the law counts internal fuel
+  too). Only the Tu-160, Tu-95 and Tu-26 have both a bay load and a nonzero `loadedDrag`; leaving
+  bay stores out would gain them 3 to 7 kt. The F-22, F-22N, F/A-XX, F-117, B-1B, B-2 and B-52H have
+  `loadedDrag` 0, so their stores (the F-22's 7,230 lb on wing pylons included) add no drag at all.
 
 ## What it means for the game
 

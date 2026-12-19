@@ -67,6 +67,11 @@ FAMILIES: dict[str, tuple[str, tuple[str, ...]]] = {
         "transition and conversion, the V-22 corridor, autorotation, the vortex ring state, Easy flight physics",
         ("flight-powered-*",),
     ),
+    "flight-loads": (
+        "loaded performance: every aircraft clean, with its default and its heaviest load, on both adapters "
+        "(takeoff, climb, level top speed, a moderate turn; stores drag)",
+        ("flight-loads-*",),
+    ),
     "flight-stall": (
         "stall, spin and liftoff speeds, and the recoveries",
         ("flight-stall-*", "flight-stallrecover-*", "flight-spin-*", "flight-spinrecover-*", "flight-liftoff-*"),
@@ -370,9 +375,9 @@ RULES: tuple[Rule, ...] = (
     # tore-sim: flight model.
     _r("crates/tore-sim/src/models/variety/*", FLIGHT_CORE + ("flight-damage", "flight-powered"), "the powered-lift aircraft's parameters"),
     _r("crates/tore-sim/src/models/*", FLIGHT_CORE + ("flight-damage",), "per-aircraft flight tables"),
-    _r("crates/tore-sim/src/flight.rs", FLIGHT_CORE + ("flight-powered",), "flight model; the powered-lift aircraft's start and step"),
+    _r("crates/tore-sim/src/flight.rs", FLIGHT_CORE + ("flight-powered", "flight-loads"), "flight model; the powered-lift aircraft's start and step"),
     _r("crates/tore-sim/src/flight/powered/*", FLIGHT_CORE + ("flight-powered", "flight-damage"), "the powered-lift flight: rotors, jets, tiltrotor, stability, starts, hover hold's flight"),
-    _r("crates/tore-sim/src/flight/*", FLIGHT_CORE, "flight model"),
+    _r("crates/tore-sim/src/flight/*", FLIGHT_CORE + ("flight-loads",), "flight model; the stores drag law"),
     _r("crates/tore-sim/src/research.rs", FLIGHT_CORE + ("flight-powered",), "researched flight model; the off-airfield touchdown rule"),
     _r("crates/tore-sim/src/touchdown.rs", FLIGHT_CORE + ("flight-powered", "flight-damage"), "the shared touchdown rule"),
     _r("crates/tore-sim/src/native.rs", FLIGHT_CORE, "native flight research path"),
@@ -806,6 +811,7 @@ RULES: tuple[Rule, ...] = (
     _r("crates/tore-app/src/net/*", ("net-window",), "the game's network play: joining, hosting, chat, debrief, files", windowed=True),
     # main.rs holds the command line and the probes, including the AI probe's scripted pilot, so it reaches
     # every kind of headless run.
+    _r("crates/tore-app/src/loadperf_probe.rs", ("flight-loads",), "the loaded-performance probe"),
     _r("crates/tore-app/src/main.rs", MAIN_FAMILIES, "command line, probes and start-up wiring"),
     _r("crates/tore-app/*", MAIN_FAMILIES, "tore-app, unmapped file"),
     # Tools.
@@ -817,6 +823,7 @@ RULES: tuple[Rule, ...] = (
     _r("tools/test_battery.py", (), "the battery runner's tests", unit_tests=("test_battery",)),
     _r("tools/battery_scenarios/animation.py", ("flight-animation",), "CPU animation regressions", unit_tests=("test_battery_animation",)),
     _r("tools/battery_scenarios/flight.py", LANE_SMOKE["flight"], "flight scenarios", unit_tests=("test_battery_flight",)),
+    _r("tools/battery_scenarios/flight_loads.py", ("flight-loads",), "the loaded-performance scenarios", unit_tests=("test_battery_flight_loads",)),
     _r("tools/battery_scenarios/_powered.py", ("flight-powered",), "the powered-lift flight scenarios", unit_tests=("test_battery_flight",)),
     _r("tools/test_battery_flight.py", (), "flight scenario tests", unit_tests=("test_battery_flight",)),
     _r("tools/battery_scenarios/render.py", ("flight-views",), "render capture scenarios", windowed=True, unit_tests=("test_battery",)),

@@ -671,6 +671,9 @@ pub struct Configuration {
     /// How the aircraft bombs, read from its imported record
     /// ([`crate::models::strike_class`]).
     pub strike_class: StrikeClass,
+    /// The AI pilot an AI flying it uses, from the record's behaviour script
+    /// ([`crate::ai::controller::BehaviorFamily::of_aircraft`]).
+    pub behavior_family: crate::ai::controller::BehaviorFamily,
     pub stations: Vec<Station>,
     pub hit_points: i32,
     pub target_category: u16,
@@ -1542,6 +1545,7 @@ impl Configuration {
             engines,
             aircraft: a.id,
             strike_class: StrikeClass::of_aircraft(a),
+            behavior_family: crate::ai::controller::BehaviorFamily::of_aircraft(a),
             stations,
             hit_points,
             target_category: a
@@ -8954,6 +8958,7 @@ mod tests {
                 ecm_hardpoint: Some(2),
                 aircraft: AircraftId::F18,
                 strike_class: StrikeClass::Fighter,
+                behavior_family: crate::ai::controller::BehaviorFamily::FighterStrike,
                 stations: vec![Station {
                     slew: Default::default(),
                     weapon: w,

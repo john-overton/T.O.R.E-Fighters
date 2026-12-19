@@ -1641,17 +1641,22 @@ impl AiActor {
         Ok(true)
     }
 
-    /// A helicopter's (or the V-22's) way home past the threat rings in its
-    /// ground picture (slice H2): the point to fly to first, when a known
-    /// ring stands across the straight line to the landing point or it is
-    /// inside one ([`super::threat_route`]).
+    /// A striker's way home past the threat rings in its ground picture: the
+    /// point to fly to first, when a known ring stands across the straight
+    /// line to the landing point or it is inside one
+    /// ([`super::threat_route`]). A helicopter's (or the V-22's) rings since
+    /// slice H2; a fixed-wing striker's, sized for its own echo as its
+    /// stand-off plans them, since 0.2.3 (docs/spec/ai-strike.md, "Update
+    /// SA6-ABORT").
     fn home_detour(&self) -> Option<[f64; 2]> {
         let sequence = self.airfield.as_ref()?;
-        if sequence.lift() != super::airfield::Lift::Rotor {
-            return None;
-        }
         let picture = self.ground.as_deref()?;
-        let rings = super::helicopter_threat::known_rings(picture, self.identity.side);
+        let side = self.identity.side;
+        let rings = if sequence.lift() == super::airfield::Lift::Rotor {
+            super::helicopter_threat::known_rings(picture, side)
+        } else {
+            super::helicopter_threat::jet_rings(picture, side)
+        };
         super::threat_route::detour(&rings, self.flight.position, sequence.landing_point())
     }
 
@@ -3736,7 +3741,11 @@ impl AiMission {
                 })
                 .map(|p| p.position)
         } else if actor.assignment.role == engagement::Role::CombatAirPatrol
-            && selection.is_none()
+            // A bomber never flies at its target (B21), so it keeps to its
+            // patrol region with one selected too.
+            && (selection.is_none()
+                || actor.controller.profile().family
+                    == super::controller::BehaviorFamily::Bomber)
             && (!actor.neutral
                 || (actor.identity.is_leader() && actor.formation_order_tick.is_none()))
         {
@@ -4915,9 +4924,13 @@ impl AiActor {
             format!("{:?}", self.incoming_fire),
             "the indexed rounds changed what the aircraft saw"
         );
+        // `B.AI` does nothing on a hit: a bomber does not break from
+        // gunfire, it evades the fighter that fires (docs/spec/ai.md, B21).
+        let bomber = self.controller.profile().family == super::controller::BehaviorFamily::Bomber;
         let fire_motion = self
             .incoming_fire
-            .motion(tick, self.id(), gunfire_own, |p| ground(p[0], p[2]));
+            .motion(tick, self.id(), gunfire_own, |p| ground(p[0], p[2]))
+            .filter(|_| !bomber);
         let missile_motion = self.last_defense.and_then(|d| d.motion);
         let fire_selected = fire_motion.is_some()
             && (missile_motion.is_none()

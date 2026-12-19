@@ -317,6 +317,15 @@ impl Ordnance {
         self.message = Some(words);
         true
     }
+    /// The weapons the page's catalog offers this load (flight support and
+    /// the station rules applied), for the loaded-performance probe.
+    pub(crate) fn catalog_weapons(&self) -> &[Weapon] {
+        &self.catalog
+    }
+    /// The external tanks the page's catalog offers this load.
+    pub(crate) fn catalog_tanks(&self) -> &[tore_sim::combat::live::TankStore] {
+        &self.tank_catalog
+    }
     /// Whether the lobby's page may use Cheat loading.
     pub fn cheat_allowed(&self) -> bool {
         !self.lobby || self.lobby_cheat
@@ -2607,6 +2616,70 @@ fn validate_dragging(load: &Loadout, data: &BTreeMap<String, Vec<u8>>) -> AppRes
     source_catalog_drag(&mut ui, source, weapon, &mut pixels)?;
     // Isolate weapon conservation from deliberate replacement of a tank.
     ui.loadout.clear_tanks()?;
+    let (checked, skipped) = sweep_station_transfers(&mut ui, load, source, weapon, &mut pixels)?;
+    println!(
+        "{}: {checked} station transfers checked, {skipped} cross-page transfers skipped",
+        load.aircraft.label()
+    );
+    // The bay rows (2026-12-19): the first external row above never reaches a
+    // bomber's bays (the B-52's is its pylon Harpoon row, which fits no other
+    // station, so it checked none), so every editable bay row with a mount
+    // (`bays::station`) is swept as a source too, loaded through the catalog
+    // first when it starts empty. A bay drag the page refuses (into a B-2 bay
+    // row whose other row keeps stores) is checked as refused.
+    let editable = load.editable_stations();
+    for (row, slot) in load
+        .configuration
+        .hardpoint_slots
+        .iter()
+        .enumerate()
+        .filter_map(|(row, slot)| Some((row, (*slot)?)))
+    {
+        if slot == source
+            || tore_sim::combat::bays::station(load.aircraft, row).is_none()
+            || !editable.iter().any(|station| station.weapon == Some(slot))
+        {
+            continue;
+        }
+        let weapon = &load.configuration.stations[slot].weapon;
+        let mut ui = Ordnance::new(load.clone(), data)?;
+        if !ui
+            .catalog
+            .iter()
+            .any(|offered| offered.source == weapon.source)
+        {
+            println!(
+                "{}: bay row {row} ({}) is not on the catalog, its transfers skipped",
+                load.aircraft.label(),
+                weapon.source
+            );
+            continue;
+        }
+        if ui.loadout.quantities[slot] == 0 {
+            source_catalog_drag(&mut ui, slot, weapon, &mut pixels)?;
+        }
+        ui.loadout.clear_tanks()?;
+        let (checked, skipped) = sweep_station_transfers(&mut ui, load, slot, weapon, &mut pixels)?;
+        println!(
+            "{}: bay row {row}: {checked} station transfers checked, {skipped} cross-page transfers skipped",
+            load.aircraft.label()
+        );
+    }
+    Ok(())
+}
+
+/// Drag one step of `source`'s stores onto every other station that can take
+/// `weapon`, each from the loadout `ui` holds now with that station emptied,
+/// and check what moved ([`check_station_transfer`]). Returns the transfers
+/// checked and the ones skipped because the two stations are on different
+/// pages.
+fn sweep_station_transfers(
+    ui: &mut Ordnance,
+    load: &Loadout,
+    source: usize,
+    weapon: &Weapon,
+    pixels: &mut [u8],
+) -> AppResult<(usize, usize)> {
     let filled = ui.loadout.clone();
     let mut checked = 0;
     let mut skipped = 0;
@@ -2617,9 +2690,9 @@ fn validate_dragging(load: &Loadout, data: &BTreeMap<String, Vec<u8>>) -> AppRes
         ui.loadout.quantities[target] = 0;
         ui.loadout.refresh_equipment()?;
         let before = ui.loadout.clone();
-        let from = source_station_point(&mut ui, source, &mut pixels)?;
+        let from = source_station_point(ui, source, pixels)?;
         let source_page = ui.station_page;
-        let to = source_station_point(&mut ui, target, &mut pixels)?;
+        let to = source_station_point(ui, target, pixels)?;
         // Only the visible page has hit targets. Report skipped pairs rather
         // than allowing the first cross-page target to end the aircraft's sweep.
         if ui.station_page != source_page {
@@ -2653,11 +2726,7 @@ fn validate_dragging(load: &Loadout, data: &BTreeMap<String, Vec<u8>>) -> AppRes
         );
         checked += 1;
     }
-    println!(
-        "{}: {checked} station transfers checked, {skipped} cross-page transfers skipped",
-        load.aircraft.label()
-    );
-    Ok(())
+    Ok((checked, skipped))
 }
 
 fn validate_removed_stores(

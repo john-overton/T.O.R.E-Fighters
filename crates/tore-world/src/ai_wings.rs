@@ -1440,7 +1440,8 @@ impl AiWings {
                         human_controlled: false,
                     },
                     profile: BehaviorProfile {
-                        family: BehaviorFamily::FighterStrike,
+                        // The record's behaviour script picks the pilot (B21).
+                        family: BehaviorFamily::of_aircraft(aircraft),
                         role: MissionRole::AirToAir,
                     },
                     experience: member.experience,
@@ -1640,7 +1641,11 @@ impl AiWings {
                 human_controlled: false,
             },
             profile: BehaviorProfile {
-                family: BehaviorFamily::FighterStrike,
+                // The record's behaviour script picks the pilot (B21).
+                family: insert
+                    .config
+                    .as_ref()
+                    .map_or(BehaviorFamily::FighterStrike, |c| c.behavior_family),
                 role: MissionRole::AirToAir,
             },
             experience: insert.experience,

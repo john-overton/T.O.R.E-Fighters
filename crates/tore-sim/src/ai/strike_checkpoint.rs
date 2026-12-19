@@ -8,7 +8,9 @@
 //! and whether the exit or turn back follows an early retarget; and (T.O.R.E,
 //! John, 2026-10-29) the pass's stand-off release plan, whether it was given
 //! up, and when its last stand-off round lands; and (T.O.R.E, John,
-//! 2026-10-29) a helicopter's move-ahead ambush plan.
+//! 2026-10-29) a helicopter's move-ahead ambush plan; and (T.O.R.E, John,
+//! 2026-12-19) the defences whose rings denied a target to its stand-off
+//! store, and the ring it is leaving on its way home.
 //! `inputs` is per-step scratch: the host hands it over before every mission
 //! step and the step takes it, so between steps it is always empty and a
 //! restored strike starts without it. `Context`, `Order`, `Steer`, `Handling`,
@@ -202,6 +204,8 @@ crate::checkpoint_struct!(Strike {
     release_plan,
     plan_dropped,
     standoff_until,
+    defended,
+    leaving,
 } skip {
     bay_demand = false,
     inputs = None,

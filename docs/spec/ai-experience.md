@@ -192,11 +192,17 @@ they do not mean those aircraft are flyable in T.O.R.E.
 | Fighter/strike | 99 | Pursuit, merge, defensive maneuvers, attack runs and wingman cooperation |
 | F-117 | 1 | Fighter-family air combat and its distinct ground-attack pass |
 | Helicopter | 18 | Helicopter pursuit, evasion and ground attack, without assuming fighter aerobatics |
-| Bomber | 6 | Ground attack and evasion; source air-to-air handler exits |
+| Bomber | 6 | Ground attack and evasion; source air-to-air handler exits. Built 2026-12-19 for the five imported bombers (B-2, B-52, Tu-160, Tu-26, Tu-95; the sixth record is the base gun `~BGUN.PT`), chosen from the record's `b.BI` script: [the bomber pilot](ai.md#b21-the-bomber-pilot-2026-12-19) |
 | AC-130 | 1 | Repeated circling attack and evasion |
 | Large aircraft | 7 | Hit and evade responses |
 | Airliner | 11 | Hit and evade responses |
 | Special MOTH family | 2 | Fighter-family behavior with altered attack/egress rules |
+
+Since 2026-12-19 the family an AI aircraft flies is read from its record's
+behaviour script (`ctName`): `b.BI` flies the bomber pilot, every other script
+still flies the fighter/strike family, which the other families above stand in
+for until they are built. The B-1B (`B1.PT`) names `f.BI` and so flies the
+fighter/strike family, as in retail.
 
 F18.PT remains F/A-18D and RAFALE.PT remains Rafale C. Both bind to the fighter
 family. Behaviour-family membership never authorizes substituting variants.

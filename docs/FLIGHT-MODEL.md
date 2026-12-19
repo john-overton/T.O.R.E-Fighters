@@ -544,6 +544,45 @@ hybrid adapter turns them into the highest and lowest G it will deliver:
   figure ([overspeed](spec/overspeed.md)).
 - The autopilot makes no promise outside the envelope ([autopilot](spec/autopilot.md)).
 
+### Loaded performance and the stores drag law
+
+Fixed-wing aircraft on both adapters, and the AV-8 and Yak-141, add drag with load: the airframe
+drag is multiplied by `1 + loading * loadedDrag / 100`, with the same
+`loading = (fuel + carried weight) / empty weight` as the divisor above and `loadedDrag` from the
+PT (0 to 65 percent; 0 on the transports, airliners, radar aircraft, B-52H, B-2, B-1B, F-117,
+F-22, F-22N and F/A-XX). Internal fuel and bay stores count like any other weight: it is a mass
+law, not a per-store drag model (individual store drag coefficients are not imported, see
+Payload above). The helicopters and the V-22 use the carried weight only. The g-pull, gear, flap
+and airbrake terms are proportional to weight.
+
+The loaded-performance sweep (2026-12-19, John: "we need to test to make sure drag from external
+stores doesn't cause a plane to be underpowered") flies every selectable aircraft clean, with its
+default load and with the heaviest load the Load Ordnance page allows, on both adapters:
+`tore-app --loadperf-probe all|KEY[,KEY...]` and the `flight-loads-*` battery scenarios
+([method, thresholds and results](testing/lane-flight.md#loaded-performance-stores-drag-2026-12-19)).
+It found the law applied once and in the right units on every load, the flight's carried weight
+equal to the Load Ordnance total, and no aircraft made underpowered by stores drag. The
+heaviest factor is the F/A-18's 1.74; the worst clean-to-heaviest top-speed loss at full
+military power at 1,000 ft is 77 kt.
+
+Open, for John (proposals with the sweep's numbers, none applied):
+
+- **MiG-17F gear drag.** Its retail `gearDrag` 179 (every other fixed-wing record 23 or 38) is
+  0.70 of the weight with the gear down, more than its thrust at its heaviest load: with two
+  FAB-1000s it lifts off and cannot climb high enough to raise the gear. The same correction as
+  the A-7A's (VAR-2, 153 to 23) gives a 2,272 ft roll and 10,716 ft/min climb-out at that load,
+  and closes the drop-tank climb-away finding in [aircraft records](spec/aircraft-records.md).
+- **Retail denominator.** The original's loading (decoded, `tore_formats::flight_model::loading`)
+  divides by the maximum takeoff weight less the empty weight and caps at 100 percent; ours divides
+  by the empty weight. Changing it moves heavy-load factors by -0.20 to +0.20 (Tu-160 1.60 to 1.40,
+  F-15 1.54 to 1.39, Su-27 1.33 to 1.50) and top speeds by about -45 to +35 kt; no FAIL comes
+  or goes, only a few legacy near-top-speed warnings. Not needed for power; a fidelity choice.
+- **Bay stores out of the drag.** Only the Tu-160, Tu-95 and Tu-26 have both bay stores and a
+  nonzero `loadedDrag`; excluding bay stores gains them 3 to 7 kt. Not needed for power.
+- **Tu-160 turn.** At 600,000 lb its loaded G limit is 1.14 to 1.15 at 309 and 357 kt at
+  20,000 ft, under a 30 degree level bank's 1.155 G: it slowly descends in such a turn. A `loadedElevator` matter, not
+  drag.
+
 ### Weight-scaled stall speed
 
 `opinionated`, requested by John on 2026-09-29; the reference weights and the

@@ -137,6 +137,26 @@ row is the Harpoon pylon pair (row 7), and its only other external rows, the thr
 rows, refuse the `AGM84E.JT` by name (`aircraft_stations::B52_BAY_REFUSED`). Its bay to
 bay drags are not exercised by this sweep.
 
+Update (2026-12-19, branch `m3-bombertests`): the sweep now also takes every editable bay
+row with a mount (`bays::station`: the F-22A, F-22N, F/A-XX, F-117, B-2, B-52, B-1B,
+Tu-160, Tu-26 and Tu-95 bays) as a source, loaded through the catalog first when it starts
+empty, and drags it to every other station that takes its store. The loadout stage
+(`TORE_CREATOR_STAGE=loadouts tore-app --validate-creator --no-audio`, debug build,
+isolated profile copy) exited 0 with no problem lines: 138 transfers checked (97 before),
+12 of them correct refusals. The B-52 now checks 9 from its three bay rows (the Mk 82 into
+another bay row moves one, into the pylon pair two); the B-2's bay rows add the Paveway
+III row 7 to row 8 and back, both refused because the other bay's Mk 82 row keeps its 32;
+the B-1B checks every pair of its three bay rows, the Tu-160 its row 5 bay to row 4. The
+Tu-95 and Tu-26 bays were already the first external row.
+
+| Aircraft/store | Source row | Destination row | Before drag | After drag | Result |
+| --- | --- | --- | --- | --- | --- |
+| B52.PT / MK82.JT | 3, bay, 9 | 5, bay, capacity 9 | [9, 0] | [8, 1] | Moved one |
+| B52.PT / MK82.JT | 3, bay, 9 | 7, pylon pair, capacity 18 | [9, 0] | [7, 2] | Moved two |
+| B2.PT / PAVEWA3.JT | 7, left bay Paveway, 4 | 8, right bay Paveway, capacity 4 | [4, 0] | [4, 0] | Refused: row 6 holds 32 |
+| B1.PT / MK82AIR.JT | 6, bay, 4 | 7, bay, capacity 4 | [4, 0] | [3, 1] | Moved one |
+| TU160.PT / AS16.JT | 5, bay, 6 | 4, bay, capacity 6 | [6, 0] | [5, 1] | Moved one |
+
 ## Evidence and limits
 
 The failing run used the task's isolated imported profile and a diagnostic-only

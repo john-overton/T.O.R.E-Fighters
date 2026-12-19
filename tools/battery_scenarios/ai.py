@@ -9,6 +9,7 @@ open ground hazards and radio lines that repeat. See docs/testing/lane-ai.md.
 """
 from __future__ import annotations
 
+import dataclasses
 import os
 import re
 import subprocess
@@ -275,7 +276,7 @@ def checker(**kw) -> Callable[[str], list[str]]:
     return lambda output: probe_problems(output, **kw)
 
 
-B2_ACTOR = re.compile(r"^actor=(\d+) (\S+ [\d-]+) B2 activity=\S+ alive=\w+ rounds=(\d+) ", re.M)
+B2_ACTOR = re.compile(r"^actor=(\d+) (\S+ [\d-]+) B2 activity=.+? alive=\w+ rounds=(\d+) ", re.M)
 STORES_LINE = re.compile(r"^AI stores: actor=(\d+) .*? stations=\[(.*)\]$", re.M)
 SHOT_AT_STATION = re.compile(r"^AI probe attack: .* missiles=(\d+) gun_bursts=(\d+) gun_rounds=(\d+) ", re.M)
 
@@ -323,14 +324,11 @@ def f111_unarmed_problems(output: str, *, wings: int, shots: int | None = None) 
     return problems
 
 
-AI_ATTACK_HITS = re.compile(r"^AI probe attack: .*? hits=(\d+) ", re.M)
-
-
 def tu26_gun_fight_problems(output: str) -> list[str]:
     """`ai-tu26-quick-mission-2v2` (slice T26-9): the probe's usual checks, every Tu-26 still holds all six
     AS-16 (a surface radar missile is refused against an aircraft, so nothing fires one), and the tail guns
-    engaged: the fight has shots in it, at least one round hit, and at least one Tu-26 spent rounds of its
-    2,000."""
+    engaged: the fight has shots in it and at least one Tu-26 spent rounds of its 2,000 (since B21, 2026-12-19, no
+    hit is required: no bomber chases another)."""
     problems = probe_problems(output)
     lines = STORES_LINE.findall(output)
     if len(lines) < 3:
@@ -341,9 +339,8 @@ def tu26_gun_fight_problems(output: str) -> list[str]:
     total = SHOTS.search(output)
     if total is None or int(total.group(1)) == 0:
         problems.append("no shot in an all-Tu-26 fight: the tail guns never fired")
-    hits = AI_ATTACK_HITS.search(output)
-    if hits is None or int(hits.group(1)) == 0:
-        problems.append("no hit in an all-Tu-26 fight: the tail guns never connected")
+    # Update B21 (2026-12-19): bombers fly retail B.AI, which never attacks or chases an aircraft, and a Tu-26 is
+    # no fighter, so nobody evades either: the guns fire, but a hit is no longer required.
     spent = [2006 - int(m.group(1)) for m in re.finditer(r"^actor=\d+ \S+ [\d-]+ Tu26 .*? rounds=(\d+) ", output, re.M)]
     if not spent or max(spent) <= 0:
         problems.append(f"no Tu-26 spent a round of its 2,006 (spent {spent})")
@@ -456,7 +453,7 @@ def b1b_no_air_to_air_checker(nobody_shoots: bool = True) -> Callable[[str], lis
     return check
 
 
-TU160_ACTOR = re.compile(r"^actor=(\d+) (\S+ [\d-]+) Tu160 activity=\S+ alive=\w+ rounds=(\d+) ", re.M)
+TU160_ACTOR = re.compile(r"^actor=(\d+) (\S+ [\d-]+) Tu160 activity=.+? alive=\w+ rounds=(\d+) ", re.M)
 
 
 def tu160_no_air_to_air_checker() -> Callable[[str], list[str]]:
@@ -2415,7 +2412,8 @@ def scenarios() -> list[Scenario]:
     # 13l. The Tu-26 Backfire-C in a mission (slice T26-9, 2026-11-16): the strike class is Heavy by the rule,
     # the record's tail gun is the B-52's slewed mount (it fires astern with BMB-AI's aim error), and the
     # AS-16 rows are surface radar missiles, refused against an aircraft. In an all-Tu-26 fight the tail
-    # guns are the only weapons: the probe's usual checks must hold, the guns must have fired and hit.
+    # guns are the only weapons: the probe's usual checks must hold and the guns must have fired (B21, 2026-12-19:
+    # bombers no longer chase each other, so a hit is not required).
     # The strike itself is `ai-strike-tu26-*` (ai_strike.py).
     out.append(probe("tu26-quick-mission-2v2", fight(2, 2, "--aircraft", "tu26",
                                                      "--probe-friendly-aircraft", "tu26",
@@ -2424,7 +2422,7 @@ def scenarios() -> list[Scenario]:
                      check=tu26_gun_fight_problems,
                      notes="All Tu-26: the player's wing and the enemy wing fly the TU26.PT identity (two NK-25 "
                            "class engines, swing wing, tail gun, six AS-16 on the pylons, an empty bay) in a 2 v 2. "
-                           "The AS-16 rows are refused against aircraft; the tail guns do the shooting and hit."))
+                           "The AS-16 rows are refused against aircraft; the tail guns do the shooting."))
     out.append(probe("tu26-vs-su27-2v2", fight(2, 2, "--aircraft", "tu26",
                                                "--probe-friendly-aircraft", "tu26",
                                                "--probe-enemy-aircraft", "su27",
@@ -2487,9 +2485,31 @@ def scenarios() -> list[Scenario]:
                            "Su-27s, whoever wins."))
     # 14. The fixed acceptance probes.
     out.append(Scenario(name="ai-roster-probe", lane="ai", args=["--ai-roster-probe-ticks", "3600", "--no-audio"], timeout=1800))
+    # The fighter matrix (2026-12-19): the F-22A, F-22N and F/A-XX against every fighter and attack aircraft
+    # (`AircraftId::probe_group`, a reviewed test grouping), 3,744 cases. The bombers and the support types
+    # (airliners, transports, AWACS, the AC-130) left it for their own sets below.
     out.append(Scenario(name="ai-probe-matrix", lane="ai",
                         args=["--probe-matrix", "{work}/matrix", "--ai-probe-ticks", "360", "--separation", "1", "--no-audio"],
-                        timeout=3600, check=matrix_problems))
+                        timeout=3600, check=matrix_problems,
+                        notes=f"The fighter matrix: {FIGHTER_MATRIX_CASES:,} cases, 3 s each, no anomaly at all."))
+    # Fighters intercepting bombers and support types (2026-12-19, John: "Bombers should definitely get their own
+    # tests"): the same three player aircraft and their AI wingmen against a pair of each, head, side and rear, the
+    # novice and the ace, both flight adapters, 10 s from 1 nm.
+    for group, cases, notes in (
+        ("bombers", BOMBER_MATRIX_CASES,
+         "Fighters intercept each bomber (B-52, B-2, F-117, B-1B, Tu-160, Tu-26, Tu-95) from head, side and rear: "
+         "every case completes, no bomber is lost or does anything impossible in its first 3 s, and the B-52, Tu-26 "
+         "and Tu-95 tail guns fire, only inside their arcs and only at targets inside them. Known: the tail gunners "
+         "flap between Attacking and Acquiring in the rear cases (pending the tail-gun AI work)."),
+        ("support", SUPPORT_MATRIX_CASES,
+         "Fighters intercept each support type (C-130, AC-130, E-3, Il-76, E-2, 747, A310) from head, side and "
+         "rear: every case completes and none is lost or does anything impossible in its first 3 s."),
+    ):
+        out.append(Scenario(name=f"ai-probe-{group}", lane="ai",
+                            args=["--probe-matrix", "{work}/matrix", "--probe-matrix-opponents", group,
+                                  "--probe-matrix-skills", "novice,ace", "--ai-probe-ticks", str(GROUP_MATRIX_TICKS),
+                                  "--separation", "1", "--no-audio"],
+                            timeout=1800, check=group_matrix_checker(group, cases), notes=notes))
     for s in out:
         if s.name in KNOWN_FAILURES:
             s.known_failure = KNOWN_FAILURES[s.name]
@@ -2509,11 +2529,102 @@ def fuzz_checker(seed: int, args: list[str], ticks: int) -> Callable[[str], list
     return check
 
 
+# The probe matrices (`--probe-matrix`): the player's F-22A, F-22N and F/A-XX wing against each opponent of a probe
+# group, by skill, starting geometry (head, side, rear) and flight adapter (legacy, researched).
+MATRIX_PLAYERS = 3
+MATRIX_SHAPES = 3 * 2
+# The fighter and attack group (`AircraftId::probe_group`): 52 opponents at all four skills.
+FIGHTER_MATRIX_CASES = MATRIX_PLAYERS * 52 * 4 * MATRIX_SHAPES
+# The bomber and support groups: seven opponents each, at novice and ace.
+BOMBER_MATRIX_CASES = MATRIX_PLAYERS * 7 * 2 * MATRIX_SHAPES
+SUPPORT_MATRIX_CASES = MATRIX_PLAYERS * 7 * 2 * MATRIX_SHAPES
+# The group matrices fly 10 s a case; the first 3 s (the fighter matrix's whole case) are checked strictly.
+GROUP_MATRIX_TICKS = 1200
+GROUP_MATRIX_STRICT_TICKS = 360
+MATRIX_CASE = re.compile(r"^AI probe matrix: (\S+)$", re.M)
+ANOMALY_TICK = re.compile(r"^t=(\d+) \(")
+DESTROYED = re.compile(r"^t=(\d+) \([\d.]+s\) destroyed: (Enemy \d-\d)$", re.M)
+SLEWED_GUNS = re.compile(r"^AI probe slewed guns: rounds=(\d+) with_target=(\d+) out_of_arc=(\d+)$", re.M)
+# The bombers whose records carry a slewed (tail) gun, as the case names spell them.
+TAIL_GUNNERS = ("B52", "TU26", "TU95")
+
+
+@dataclasses.dataclass(frozen=True)
+class KnownMatrixAnomaly:
+    """A known anomaly in a probe matrix: allowed in the cases whose name matches `cases`, when its line (after
+    `AI probe anomaly: t=... (...s) `) matches `anomaly`. A group matrix fails once no case shows it any more, so the
+    entry is removed when the work it waits on lands."""
+    cases: str
+    anomaly: str
+    why: str
+
+
+# 2026-12-19: the Tu-26, Tu-95 and B-52 tail gunners used to switch Attacking/Acquiring every few ticks against a
+# fighter astern. The bomber pilot (B21, retail B.AI) ended it; no group has a known anomaly now.
+KNOWN_MATRIX_ANOMALIES: dict[str, tuple[KnownMatrixAnomaly, ...]] = {}
+
+
 def matrix_problems(output: str) -> list[str]:
+    """`ai-probe-matrix`: every case of the fighter matrix ran, and none printed an anomaly of any kind."""
     problems = []
-    cases = len(re.findall(r"^AI probe matrix: ", output, re.M))
-    if cases < 1008:
-        problems.append(f"probe matrix ran {cases} of 1008 cases")
+    cases = len(MATRIX_CASE.findall(output))
+    if cases != FIGHTER_MATRIX_CASES:
+        problems.append(f"probe matrix ran {cases} of {FIGHTER_MATRIX_CASES} cases")
     for line in ANOMALY.findall(output):
         problems.append(f"anomaly: {line[:200]}")
     return problems[:40]
+
+
+def matrix_case_outputs(output: str) -> list[tuple[str, str]]:
+    """Each case's name and its own output, in order."""
+    parts = MATRIX_CASE.split(output)
+    return list(zip(parts[1::2], parts[2::2]))
+
+
+def group_matrix_problems(output: str, *, cases: int, known: tuple[KnownMatrixAnomaly, ...] = ()) -> list[str]:
+    """`ai-probe-bombers`, `ai-probe-support`: fighters intercepting a group's aircraft. Every case ran and finished
+    with the probe's usual checks. In the first 3 s every anomaly fails the case unless it is a known one; after
+    that the lane's usual allowances apply (`KNOWN_ANOMALIES`), and a tail gun firing out of its arc always fails.
+    No opponent (the enemy wing) is lost in the first 3 s. Each tail gunner fired, every round inside the arcs."""
+    problems: list[str] = []
+    runs = matrix_case_outputs(output)
+    if len(runs) != cases:
+        problems.append(f"probe matrix ran {len(runs)} of {cases} cases")
+    seen = [0] * len(known)
+    rounds: dict[str, int] = {}
+    for name, body in runs:
+        found = [p for p in probe_problems(body) if not p.startswith("anomaly: ")]
+        if "no 'AI probe invariants' line (probe did not finish?)" in found:
+            problems.append(f"{name}: the case did not finish")
+            continue
+        for line in ANOMALY.findall(body):
+            tick = ANOMALY_TICK.match(line)
+            what = re.sub(r"^t=\d+ \([\d.]+s\) ", "", line)
+            matched = [i for i, k in enumerate(known) if re.search(k.cases, name) and re.search(k.anomaly, what)]
+            for i in matched:
+                seen[i] += 1
+            early = tick is not None and int(tick.group(1)) < GROUP_MATRIX_STRICT_TICKS
+            allowed = not early and any(kind in what for kind in KNOWN_ANOMALIES)
+            if not matched and not allowed:
+                found.append(f"anomaly: {line[:200]}")
+        for tick, label in DESTROYED.findall(body):
+            if int(tick) < GROUP_MATRIX_STRICT_TICKS:
+                found.append(f"{label} lost at tick {tick}, inside the first 3 s")
+        aircraft = name.split("-")[1]
+        for m in SLEWED_GUNS.finditer(body):
+            rounds[aircraft] = rounds.get(aircraft, 0) + int(m.group(1))
+            if aircraft not in TAIL_GUNNERS:
+                found.append(f"{m.group(1)} slewed-gun rounds from an aircraft with no tail gun")
+        problems.extend(f"{name}: {p}" for p in found)
+    for aircraft in sorted({name.split("-")[1] for name, _ in runs} & set(TAIL_GUNNERS)):
+        if rounds.get(aircraft, 0) == 0:
+            problems.append(f"the {aircraft} tail gun never fired in any case, so its arcs were never checked")
+    for entry, count in zip(known, seen):
+        if count == 0:
+            problems.append(f"known anomaly no longer seen, remove it from KNOWN_MATRIX_ANOMALIES: {entry.why}")
+    return problems[:40]
+
+
+def group_matrix_checker(group: str, cases: int) -> Callable[[str], list[str]]:
+    known = KNOWN_MATRIX_ANOMALIES.get(group, ())
+    return lambda output: group_matrix_problems(output, cases=cases, known=known)

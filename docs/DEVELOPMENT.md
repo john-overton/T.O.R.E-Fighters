@@ -1651,7 +1651,7 @@ recovery phase and physical throttle/power/temperature. [Validation](baselines/a
 `--probe-guns` keeps the player attack script on its gun.
 `--probe-ai-guns-only` restricts AI stores to their carried gun without changing
 the player script. It is useful for sustained [gun-employment checks](baselines/ai-gun-implementation.md). `--probe-trace SECONDS` also
-prints enemy observation sources, permission, target and incoming-fire cues. `--probe-fuel-trace SECONDS` prints one `AI fuel:` line per AI aircraft at that interval (tick, aircraft, fuel, endurance, time home, fuel state, activity). `--probe-fuel POUNDS` starts every AI aircraft with that much internal fuel, so a return on low fuel can be probed in a minute. `--probe-rotor-trace SECONDS` prints one `AI rotor:` line per AI helicopter or V-22 at that interval: height over the ground, speed, climb, pitch, bank, heading, nacelles, collective, rotor speed, the rotor adapter's regime and commanded heading, path, speed, climb and nacelles, the requested path, the terrain floor and the envelope maximum (slice HF1).
+prints enemy observation sources, permission, target and incoming-fire cues. `--probe-fuel-trace SECONDS` prints one `AI fuel:` line per AI aircraft at that interval (tick, aircraft, fuel, endurance, time home, fuel state, activity). `--probe-fuel POUNDS` starts every AI aircraft with that much internal fuel, so a return on low fuel can be probed in a minute. `--probe-rotor-trace SECONDS` prints one `AI rotor:` line per AI helicopter or V-22 at that interval: height over the ground, speed, climb, pitch, bank, heading, nacelles, collective, rotor speed, the rotor adapter's regime and commanded heading, path, speed, climb and nacelles, the requested path, the terrain floor and the envelope maximum (slice HF1). `--probe-bomber-trace SECONDS` prints one `AI evade:` line per AI aircraft at that interval: heading, speed, height, activity, motion branch (with the bomber pilot's `Straight`, `Extend`, `Jink` or `Break`) and the nearest hostile fighter it holds, its distance and its angle off the tail, 0 dead astern ([B21](spec/ai.md#b21-the-bomber-pilot-2026-12-19)).
 Structural damage without a system fault also prints an `AI damage:` line,
 with its exact `damage_fraction`, so a damaged crash is not labeled undamaged.
 That value is the aircraft's damage before any crash: a ground impact sets
@@ -1686,9 +1686,17 @@ TORE_DATA_DIR="$PWD/.local/dev-profile" cargo run --locked -p tore-app -- \
 ```
 
 `--probe-matrix NEW_DIR` runs and records one encounter per case with one imported
-world: F-22A/F-22N/F/A-XX by every opponent the AI can fly (40 of the 46 selectable
-aircraft, see [AI wingmen](spec/variety-flight.md#ai-wingmen)), four skills, three initial headings
-and both flight adapters. Use `--ai-probe-ticks 360 --separation 1 --verify-render`
+world: F-22A/F-22N/F/A-XX by every fighter and attack aircraft (52 of the 72
+selectable aircraft, the variants included), four skills, three initial headings
+and both flight adapters, 3,744 cases. `--probe-matrix-opponents bombers` flies it
+against the seven bombers instead, `support` against the airliners, transports,
+AWACS and the AC-130, and a comma list of aircraft ids against those;
+`--probe-matrix-skills novice,ace` keeps the skills named. The groups are a
+reviewed test grouping, `AircraftId::probe_group` (the helicopters, the V-22,
+the AV-8 and the Yak-141 are in none the matrix takes; see
+[AI wingmen](spec/variety-flight.md#ai-wingmen)), and the battery's sets are in
+[the AI lane](testing/lane-ai.md#probe-matrices-by-aircraft-group-2026-12-19).
+Use `--ai-probe-ticks 360 --separation 1 --verify-render`
 for close-contact acquisition, or a larger tick budget and the attack options
 for firing. It refuses an existing output directory. The usual actor, trace and
 verification lines are grouped under `AI probe matrix: CASE`. This is an
