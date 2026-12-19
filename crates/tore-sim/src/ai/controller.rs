@@ -1870,8 +1870,9 @@ impl Controller {
             formation_flight: false,
             afterburner: false,
         });
-        // The weapons' label (a gun firing) stands; otherwise the move's.
-        batch.activity.get_or_insert(if m.plan.kind == Kind::Break {
+        // The pilot's move is the label, whatever a tail gun does: the
+        // gunner's bursts would otherwise flip it every few ticks.
+        batch.activity = Some(if m.plan.kind == Kind::Break {
             Activity::Defending
         } else {
             Activity::Evading

@@ -338,6 +338,11 @@ a fighter selected, which a fighter leader would chase), a wingman holds
 formation, and with nothing else it flies straight on. It goes home on fuel,
 damage or mission end as before (agent decision).
 
+While it evades the bomber reads Evading, and while it breaks Defending,
+even while its tail gun fires (the gun's own label would flip it every few
+ticks); with no evade, a leader with no task reads Idle, not Searching, since
+it never searches (agent decisions).
+
 The motion branch shows as `bomber` in the replay thought tree
 (`Straight`, `Extend`, `Jink` or `Break`, the fighter, the leg, heading and
 pitch). The probe option `--probe-bomber-trace SECONDS` prints `AI evade:`
