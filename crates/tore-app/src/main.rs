@@ -7732,6 +7732,10 @@ struct ProbeScript {
     wing_route: Vec<[f64; 3]>,
     /// Ticks between `AI fuel:` lines (`--probe-fuel-trace`), 0 for none.
     fuel_trace_ticks: u64,
+    /// Ticks between `AI evade:` lines (`--probe-bomber-trace`), 0 for
+    /// none: each AI aircraft's heading, speed and motion branch, and where
+    /// the nearest hostile fighter it holds sits off its tail (B21).
+    bomber_trace_ticks: u64,
     /// Ticks between `AI rotor:` lines (`--probe-rotor-trace`), 0 for none:
     /// each AI helicopter and V-22's flight state and what the rotor
     /// adapter commanded (slice HF1).
@@ -10625,6 +10629,61 @@ fn probe_fly(ticks: usize, script: &ProbeScript, run: ProbeFlight) -> AppResult<
                             );
                         }
                     }
+                    if script.bomber_trace_ticks > 0 && tick % script.bomber_trace_ticks == 0 {
+                        // Each AI aircraft and the nearest hostile fighter it
+                        // holds: its distance and its angle off the tail (0
+                        // dead astern), for reading the bomber pilot (B21).
+                        for actor in bridge.mission().actors().iter() {
+                            let f = actor.flight();
+                            if f.crashed || !actor.alive() {
+                                continue;
+                            }
+                            let heading = f.yaw.to_degrees().rem_euclid(360.);
+                            let side = actor.identity().side;
+                            let threat = actor
+                                .trace()
+                                .targets
+                                .iter()
+                                .filter(|t| {
+                                    t.valid && t.is_aircraft && t.is_fighter && t.side != side
+                                })
+                                .map(|t| {
+                                    let d: [f64; 3] =
+                                        std::array::from_fn(|i| t.position[i] - f.position[i]);
+                                    let bearing = d[0].atan2(d[2]).to_degrees();
+                                    let off = (bearing - heading - 180.).rem_euclid(360.);
+                                    (
+                                        t.id,
+                                        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt(),
+                                        off.min(360. - off),
+                                    )
+                                })
+                                .min_by(|a, b| a.1.total_cmp(&b.1));
+                            let branch = format!("{:?}", actor.controller().trace().motion.branch);
+                            let name = branch
+                                .split([' ', '{', '('])
+                                .next()
+                                .unwrap_or_default()
+                                .to_owned();
+                            let kind = branch
+                                .split("kind: ")
+                                .nth(1)
+                                .and_then(|k| k.split([',', ' ']).next())
+                                .map(|k| format!(":{k}"))
+                                .unwrap_or_default();
+                            println!(
+                                "AI evade: tick={tick} actor={} aircraft={:?} hdg={heading:.0} kt={:.0} alt={:.0} activity={:?} branch={name}{kind} threat={}",
+                                actor.id(),
+                                actor.identity().aircraft,
+                                f.speed / tore_sim::runway_wind::FEET_PER_SECOND_PER_KNOT,
+                                f.position[1],
+                                actor.activity(),
+                                threat.map_or("-".to_owned(), |(id, d, off)| format!(
+                                    "{id} dist_ft={d:.0} off_tail_deg={off:.0}"
+                                )),
+                            );
+                        }
+                    }
                     if script.fuel_trace_ticks > 0 && tick % script.fuel_trace_ticks == 0 {
                         // Every actor's fuel judgement (B48), for reading the
                         // rotorcraft schedule (slice H3).
@@ -12439,6 +12498,13 @@ fn run(event_loop: &mut Option<EventLoop<()>>, session: Session) -> AppResult<Ou
                     return Err("--probe-fuel-trace needs 0..3600 seconds".into());
                 }
                 probe_script.fuel_trace_ticks = (seconds * 120.).round().max(1.) as u64;
+            }
+            "--probe-bomber-trace" => {
+                let seconds: f64 = args.next().ok_or("--probe-bomber-trace needs seconds")?.parse().map_err(|e| bad_number(&arg, &e))?;
+                if !(seconds > 0. && seconds <= 3600.) {
+                    return Err("--probe-bomber-trace needs 0..3600 seconds".into());
+                }
+                probe_script.bomber_trace_ticks = (seconds * 120.).round().max(1.) as u64;
             }
             "--probe-rotor-trace" => {
                 let seconds: f64 = args.next().ok_or("--probe-rotor-trace needs seconds")?.parse().map_err(|e| bad_number(&arg, &e))?;

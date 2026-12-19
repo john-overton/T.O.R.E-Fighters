@@ -17,6 +17,7 @@ use super::{
     DefenseMotion, DefenseSource, DeviceIntent, FallbackLog, IntentBatch, MissionRole,
     MotionIntent, SearchContact, SensorIntent, WeaponIntent,
 };
+use crate::ai::bomber::{Leg, Maneuver, Pilot, Plan};
 use crate::ai::fitted::Fallback;
 use crate::checkpoint::{Checkpoint, CheckpointError, Loader, Saver, invalid};
 
@@ -30,6 +31,37 @@ crate::checkpoint_enum!(BehaviorFamily {
     Airliner = 6,
     Moth = 7,
 });
+
+crate::checkpoint_enum!(crate::ai::bomber::Kind {
+    Break = 0,
+    Straight = 1,
+    Extend = 2,
+    Jink = 3,
+});
+
+crate::checkpoint_enum!(crate::ai::bomber::Speed {
+    Maximum = 0,
+    Corner = 1,
+});
+
+crate::checkpoint_struct!(Leg {
+    heading_deg,
+    pitch_deg,
+    speed,
+    seconds,
+});
+
+crate::checkpoint_struct!(Plan { kind, legs, count });
+
+crate::checkpoint_struct!(Maneuver {
+    plan,
+    threat,
+    leg,
+    leg_started,
+    motion_id,
+});
+
+crate::checkpoint_struct!(Pilot { maneuver, threat });
 
 crate::checkpoint_enum!(MissionRole {
     AirToAir = 0,
@@ -215,6 +247,7 @@ crate::checkpoint_struct!(Controller {
     mission_target,
     mission_rejoin,
     mission_search_bearing,
+    bomber,
 } skip {
     gun_views = Vec::new(),
     bay_demand = false,

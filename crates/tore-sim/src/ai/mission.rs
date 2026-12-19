@@ -3718,7 +3718,11 @@ impl AiMission {
                 })
                 .map(|p| p.position)
         } else if actor.assignment.role == engagement::Role::CombatAirPatrol
-            && selection.is_none()
+            // A bomber never flies at its target (B21), so it keeps to its
+            // patrol region with one selected too.
+            && (selection.is_none()
+                || actor.controller.profile().family
+                    == super::controller::BehaviorFamily::Bomber)
             && (!actor.neutral
                 || (actor.identity.is_leader() && actor.formation_order_tick.is_none()))
         {
@@ -4908,9 +4912,13 @@ impl AiActor {
             format!("{:?}", self.incoming_fire),
             "the indexed rounds changed what the aircraft saw"
         );
+        // `B.AI` does nothing on a hit: a bomber does not break from
+        // gunfire, it evades the fighter that fires (docs/spec/ai.md, B21).
+        let bomber = self.controller.profile().family == super::controller::BehaviorFamily::Bomber;
         let fire_motion = self
             .incoming_fire
-            .motion(tick, self.id(), gunfire_own, |p| ground(p[0], p[2]));
+            .motion(tick, self.id(), gunfire_own, |p| ground(p[0], p[2]))
+            .filter(|_| !bomber);
         let missile_motion = self.last_defense.and_then(|d| d.motion);
         let fire_selected = fire_motion.is_some()
             && (missile_motion.is_none()

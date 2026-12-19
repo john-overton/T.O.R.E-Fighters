@@ -555,6 +555,7 @@ mod tests {
             object: BTreeMap::new(),
             hardpoints: vec![],
             sounds: BTreeMap::new(),
+            ai_script: None,
             envelopes: [0, 1, 4]
                 .into_iter()
                 .map(|g| Envelope {

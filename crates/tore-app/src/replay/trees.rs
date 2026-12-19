@@ -512,6 +512,23 @@ pub fn motion_branch(
             "strike",
             format!("heading {heading_deg:.0}, pitch {pitch_deg:.0}"),
         ),
+        MotionBranch::Bomber {
+            kind,
+            threat,
+            leg,
+            heading_deg,
+            pitch_deg,
+        } => (
+            "bomber",
+            format!(
+                "{}{}, leg {}, heading {heading_deg:.0}, pitch {pitch_deg:.0}",
+                kind.label(),
+                threat
+                    .map(|id| format!(" from {}", who(id)))
+                    .unwrap_or_default(),
+                leg + 1
+            ),
+        ),
         MotionBranch::GunTracking {
             heading_deg,
             pitch_deg,
@@ -616,6 +633,7 @@ pub fn branch_code(controller: &ControllerTrace, actor: &ActorTrace) -> u8 {
         MotionBranch::None => 1,
         MotionBranch::DamageRecovery => 13,
         MotionBranch::Strike { .. } => 14,
+        MotionBranch::Bomber { .. } => 15,
         MotionBranch::MissileDefense { .. } => 2,
         MotionBranch::IncomingFire { .. } => 11,
         MotionBranch::GunTracking { .. } => 12,

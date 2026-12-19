@@ -624,6 +624,7 @@ fn configuration(stations: Vec<(Weapon, u16, bool)>) -> Configuration {
         ecm_hardpoint: Some(slots + 1),
         aircraft: AircraftId::F18,
         strike_class: crate::models::strike_class::StrikeClass::Fighter,
+        behavior_family: crate::ai::controller::BehaviorFamily::FighterStrike,
         stations: stations
             .into_iter()
             .map(|(weapon, count, internal)| Station {

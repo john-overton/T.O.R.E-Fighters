@@ -660,3 +660,16 @@ from sensor-dependent selection. Resetting pages for an AI handoff clears the
 flag. Seat combat command 37 carries `DesignateVisualTarget` and a target id.
 Same-build checkpoints preserve visual retention across host migration; older
 protocol checkpoints are not compatible with this state layout.
+
+## The bomber pilot (B21, 2026-12-19)
+
+The AI controller codes `bomber`, a `bomber::Pilot { maneuver, threat }`,
+after `mission_search_bearing`: the evade or break in flight (`Maneuver { plan,
+threat, leg, leg_started, motion_id }`, its `Plan { kind, legs, count }` of up
+to four `Leg { heading_deg, pitch_deg, speed, seconds }`) and the fighter the
+evade is held on ([the bomber pilot](../spec/ai.md#b21-the-bomber-pilot-2026-12-19)).
+`Kind` codes Break 0, Straight 1, Extend 2, Jink 3; `Speed` codes Maximum 0,
+Corner 1. `live::Configuration` codes `behavior_family` after `strike_class`,
+so an actor rebuilt from a checkpoint flies the same family. Same-build
+checkpoints only, as before: no container version changes, and
+`SIMULATION_VERSION` 12 (not yet released) already covers the state change.
