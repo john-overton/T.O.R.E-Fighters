@@ -26,7 +26,9 @@ def drive_partial(d: Drive) -> None:
         + f"shot {shots}/00-first-score.ppm\nkey k\n"
         + "key Shift+e\nwait 0.4\nkey Shift+e\nwait 3\nkey Escape\nwait 0.2\nkey Enter\nwait 12\n"
         + fire + "wait 20\nkey k\n"
-        + f"shot {shots}/00-second-score.ppm\nkey k\nkey Ctrl+q\nwait 4\n"
+        + f"shot {shots}/00-second-score.ppm\nkey k\nkey Ctrl+q\n"
+        # The shared Leave / Cancel panel opens on Cancel: Tab, Enter leaves.
+        + "wait 1\nkey Tab\nkey Enter\nwait 4\n"
         + pages + "key End\nkey ArrowLeft\nkey ArrowLeft\n"
         + f"shot {shots}/11-kills.ppm\nexit\n"
     )

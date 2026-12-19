@@ -206,6 +206,13 @@ full battery; it passed in SAM-2's new run). Both were rerun alone after rebuild
 Neither touches an aircraft's data. They were not rerun on a base build (the main worktree's build is
 not current).
 
+Note, 2026-12-19: `net-window-host` was a test timing fault, not a game fault. The hosting
+window's script flew 20 seconds and quit; the joining bot, started after the search, spent 10 to
+25 seconds of a debug build loading its content first, so it asked to join a game that had already
+ended. The v0.2.2 `main` build fails the same way. The host now flies a minute
+(`HOST_SCRIPT` in `tools/battery_scenarios/net.py`) and the scenario passes.
+`net-window-away-watch` was not looked at.
+
 Not run: `ai-probe-matrix` and the four `ai-missile-*` scenarios (the release build they need and
 the matrix's size; excluded by instruction), the 326 further candidates the budget left out of the
 plan, a full battery, `--native-flight-tables`, and any `SIMULATION_VERSION` or replay baseline

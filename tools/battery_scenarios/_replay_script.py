@@ -9,6 +9,7 @@ keys should have caused.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from battery import Scenario
@@ -93,7 +94,14 @@ def systems_check(work: Path, output: str, ac: str = "f18") -> list[str]:
 def missile_check(work: Path, output: str) -> list[str]:
     events, samples = load(work)
     problems = []
-    if count(events, "player.command", 0, command="designate") < 1:
+    # Key t designates the contact it picks: the recording names it `designate-id:N` (since 2026-10-23,
+    # radar and visual target selection); a bare `designate` is the older spelling.
+    designated = [
+        e for e in events
+        if e["kind"] == "player.command" and e.get("subject") == 0
+        and re.fullmatch(r"designate(-id:\d+)?", e.get("fields", {}).get("command", ""))
+    ]
+    if not designated:
         problems.append("key t did not designate a target")
     if count(events, "player.command", 0, command="selection-next") < 1:
         problems.append("key ] did not change the selection")
