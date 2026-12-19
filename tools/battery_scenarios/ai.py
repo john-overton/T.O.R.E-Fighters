@@ -276,7 +276,7 @@ def checker(**kw) -> Callable[[str], list[str]]:
     return lambda output: probe_problems(output, **kw)
 
 
-B2_ACTOR = re.compile(r"^actor=(\d+) (\S+ [\d-]+) B2 activity=\S+ alive=\w+ rounds=(\d+) ", re.M)
+B2_ACTOR = re.compile(r"^actor=(\d+) (\S+ [\d-]+) B2 activity=.+? alive=\w+ rounds=(\d+) ", re.M)
 STORES_LINE = re.compile(r"^AI stores: actor=(\d+) .*? stations=\[(.*)\]$", re.M)
 SHOT_AT_STATION = re.compile(r"^AI probe attack: .* missiles=(\d+) gun_bursts=(\d+) gun_rounds=(\d+) ", re.M)
 
@@ -324,14 +324,11 @@ def f111_unarmed_problems(output: str, *, wings: int, shots: int | None = None) 
     return problems
 
 
-AI_ATTACK_HITS = re.compile(r"^AI probe attack: .*? hits=(\d+) ", re.M)
-
-
 def tu26_gun_fight_problems(output: str) -> list[str]:
     """`ai-tu26-quick-mission-2v2` (slice T26-9): the probe's usual checks, every Tu-26 still holds all six
     AS-16 (a surface radar missile is refused against an aircraft, so nothing fires one), and the tail guns
-    engaged: the fight has shots in it, at least one round hit, and at least one Tu-26 spent rounds of its
-    2,000."""
+    engaged: the fight has shots in it and at least one Tu-26 spent rounds of its 2,000 (since B21, 2026-12-19, no
+    hit is required: no bomber chases another)."""
     problems = probe_problems(output)
     lines = STORES_LINE.findall(output)
     if len(lines) < 3:
@@ -342,9 +339,8 @@ def tu26_gun_fight_problems(output: str) -> list[str]:
     total = SHOTS.search(output)
     if total is None or int(total.group(1)) == 0:
         problems.append("no shot in an all-Tu-26 fight: the tail guns never fired")
-    hits = AI_ATTACK_HITS.search(output)
-    if hits is None or int(hits.group(1)) == 0:
-        problems.append("no hit in an all-Tu-26 fight: the tail guns never connected")
+    # Update B21 (2026-12-19): bombers fly retail B.AI, which never attacks or chases an aircraft, and a Tu-26 is
+    # no fighter, so nobody evades either: the guns fire, but a hit is no longer required.
     spent = [2006 - int(m.group(1)) for m in re.finditer(r"^actor=\d+ \S+ [\d-]+ Tu26 .*? rounds=(\d+) ", output, re.M)]
     if not spent or max(spent) <= 0:
         problems.append(f"no Tu-26 spent a round of its 2,006 (spent {spent})")
@@ -457,7 +453,7 @@ def b1b_no_air_to_air_checker(nobody_shoots: bool = True) -> Callable[[str], lis
     return check
 
 
-TU160_ACTOR = re.compile(r"^actor=(\d+) (\S+ [\d-]+) Tu160 activity=\S+ alive=\w+ rounds=(\d+) ", re.M)
+TU160_ACTOR = re.compile(r"^actor=(\d+) (\S+ [\d-]+) Tu160 activity=.+? alive=\w+ rounds=(\d+) ", re.M)
 
 
 def tu160_no_air_to_air_checker() -> Callable[[str], list[str]]:
@@ -2416,7 +2412,8 @@ def scenarios() -> list[Scenario]:
     # 13l. The Tu-26 Backfire-C in a mission (slice T26-9, 2026-11-16): the strike class is Heavy by the rule,
     # the record's tail gun is the B-52's slewed mount (it fires astern with BMB-AI's aim error), and the
     # AS-16 rows are surface radar missiles, refused against an aircraft. In an all-Tu-26 fight the tail
-    # guns are the only weapons: the probe's usual checks must hold, the guns must have fired and hit.
+    # guns are the only weapons: the probe's usual checks must hold and the guns must have fired (B21, 2026-12-19:
+    # bombers no longer chase each other, so a hit is not required).
     # The strike itself is `ai-strike-tu26-*` (ai_strike.py).
     out.append(probe("tu26-quick-mission-2v2", fight(2, 2, "--aircraft", "tu26",
                                                      "--probe-friendly-aircraft", "tu26",
@@ -2425,7 +2422,7 @@ def scenarios() -> list[Scenario]:
                      check=tu26_gun_fight_problems,
                      notes="All Tu-26: the player's wing and the enemy wing fly the TU26.PT identity (two NK-25 "
                            "class engines, swing wing, tail gun, six AS-16 on the pylons, an empty bay) in a 2 v 2. "
-                           "The AS-16 rows are refused against aircraft; the tail guns do the shooting and hit."))
+                           "The AS-16 rows are refused against aircraft; the tail guns do the shooting."))
     out.append(probe("tu26-vs-su27-2v2", fight(2, 2, "--aircraft", "tu26",
                                                "--probe-friendly-aircraft", "tu26",
                                                "--probe-enemy-aircraft", "su27",
@@ -2562,18 +2559,9 @@ class KnownMatrixAnomaly:
     why: str
 
 
-# 2026-12-19: the Tu-26, Tu-95 and B-52 tail gunners, with a fighter closing from behind 1 nm out, switch between
-# Attacking and Acquiring every few ticks from about 1 s on (30 changes in 3 s). The tail-gun AI is being studied
-# separately; this is not fixed here (docs/testing/lane-ai.md, "Known failures").
-KNOWN_MATRIX_ANOMALIES: dict[str, tuple[KnownMatrixAnomaly, ...]] = {
-    "bombers": (
-        KnownMatrixAnomaly(
-            cases=rf"^[A-Z0-9]+-({'|'.join(TAIL_GUNNERS)})-skill\d-Rear-",
-            anomaly=r"^activity flapping: Enemy 1-[12] \d+ changes in 3 s, now (Attacking|Acquiring)$",
-            why="tail-gun bombers flap Attacking/Acquiring against a fighter astern (pending the tail-gun AI work)",
-        ),
-    ),
-}
+# 2026-12-19: the Tu-26, Tu-95 and B-52 tail gunners used to switch Attacking/Acquiring every few ticks against a
+# fighter astern. The bomber pilot (B21, retail B.AI) ended it; no group has a known anomaly now.
+KNOWN_MATRIX_ANOMALIES: dict[str, tuple[KnownMatrixAnomaly, ...]] = {}
 
 
 def matrix_problems(output: str) -> list[str]:

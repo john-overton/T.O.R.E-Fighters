@@ -463,7 +463,8 @@ class HeavyBomberTests(unittest.TestCase):
         self.assertFalse([p for p in problems if "AS-16" in p or "shot" in p or "hit" in p or "round" in p or "stores" in p], problems)
         self.assertTrue(any("AS-16" in p for p in ai.tu26_gun_fight_problems(text.replace("AS-16 x2", "AS-16 x1", 1))))
         self.assertTrue(any("never fired" in p for p in ai.tu26_gun_fight_problems(text.replace("shots=189", "shots=0"))))
-        self.assertTrue(any("never connected" in p for p in ai.tu26_gun_fight_problems(text.replace("hits=3", "hits=0"))))
+        # Since B21 (2026-12-19) no bomber chases another, so a fight with no hit passes.
+        self.assertFalse([p for p in ai.tu26_gun_fight_problems(text.replace("hits=3", "hits=0")) if "hit" in p])
         self.assertTrue(any("spent" in p for p in ai.tu26_gun_fight_problems(text.replace("rounds=1949", "rounds=2006").replace("rounds=1948", "rounds=2006").replace("rounds=1947", "rounds=2006"))))
 
     def test_the_tu95_mission_scenarios_exist_and_the_gun_fight_check_reads_as16_and_shots(self):
@@ -523,8 +524,21 @@ class ProbeMatrixTests(unittest.TestCase):
         flap = matrix_case("F22-SU27-skill0-Head-legacy", "AI probe anomaly: t=9 (0.1s) activity flapping: Enemy 1-1 x")
         self.assertTrue(any("flapping" in p for p in ai.matrix_problems(text + flap)))
 
+    # The entry the bomber set carried until B21 (2026-12-19) ended the tail-gun flap; kept here to test the
+    # known-anomaly mechanism itself.
+    KNOWN = (
+        ai.KnownMatrixAnomaly(
+            cases=rf"^[A-Z0-9]+-({'|'.join(ai.TAIL_GUNNERS)})-skill\d-Rear-",
+            anomaly=r"^activity flapping: Enemy 1-[12] \d+ changes in 3 s, now (Attacking|Acquiring)$",
+            why="tail-gun bombers flap Attacking/Acquiring against a fighter astern",
+        ),
+    )
+
     def bombers(self, *cases: str) -> list[str]:
-        return ai.group_matrix_problems("".join(cases), cases=len(cases), known=ai.KNOWN_MATRIX_ANOMALIES["bombers"])
+        return ai.group_matrix_problems("".join(cases), cases=len(cases), known=self.KNOWN)
+
+    def test_no_group_carries_a_known_anomaly_since_b21(self):
+        self.assertEqual(ai.KNOWN_MATRIX_ANOMALIES, {})
 
     def test_the_tail_gun_flap_is_known_in_rear_cases_only(self):
         flap = "AI probe anomaly: t=138 (1.1s) activity flapping: Enemy 1-1 30 changes in 3 s, now Attacking"

@@ -312,6 +312,9 @@ low-level class: `ai-big-a4e-vs-f22n-researched`, `ai-big-x31-vs-faxx-researched
   changes in 3 s). It waits on the tail-gun AI work; the scenario allows it
   through `KNOWN_MATRIX_ANOMALIES` in `tools/battery_scenarios/ai.py` and
   fails once no case shows it, so the entry is removed then.
+  Update B21 (2026-12-19): the bomber pilot (retail B.AI, [AI spec B21](../spec/ai.md))
+  ended it (114 flapping cases to 0), so the entry is removed and the group has
+  no known anomaly.
 
 ## Needs a decision
 
