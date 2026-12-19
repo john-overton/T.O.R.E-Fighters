@@ -281,6 +281,19 @@ STORES_LINE = re.compile(r"^AI stores: actor=(\d+) .*? stations=\[(.*)\]$", re.M
 SHOT_AT_STATION = re.compile(r"^AI probe attack: .* missiles=(\d+) gun_bursts=(\d+) gun_rounds=(\d+) ", re.M)
 
 
+def tail_guns_fired_problems(output: str) -> list[str]:
+    """`ai-b52-vs-su27-2v2`, `ai-tu26-vs-su27-2v2`, `ai-tu95-vs-su27-2v2` (2026-12-19, the bomber gunners): the
+    probe's usual checks, and the bombers' turret gunners fired at the Su-27s, every round inside the arcs. Before
+    the gunners picked their own targets the tail guns never fired a round in these fights."""
+    problems = probe_problems(output)
+    m = SLEWED_GUNS.search(output)
+    if m is None or int(m.group(1)) == 0:
+        problems.append("the tail guns never fired a round at the Su-27s")
+    elif int(m.group(3)) > 0:
+        problems.append(f"{m.group(3)} tail-gun rounds left outside the arcs or at a target outside them")
+    return problems
+
+
 def b52_gun_fight_problems(output: str) -> list[str]:
     """`ai-b52-quick-mission-2v2` (slice B52-9): the probe's usual checks, every B-52 still holds all twelve
     Harpoons (a surface missile is refused against an aircraft, so nothing fires one), and the tail guns did
@@ -2352,8 +2365,9 @@ def scenarios() -> list[Scenario]:
                                               "--probe-friendly-aircraft", "b52",
                                               "--probe-enemy-aircraft", "su27",
                                               "--separation", "5", *attack), ticks=7200,
+                     check=tail_guns_fired_problems,
                      notes="The B-52 wing against Su-27s: the probe's usual checks hold for the B-52s and the "
-                           "Su-27s, whoever wins."))
+                           "Su-27s, whoever wins, and the tail gunners fire at the Su-27s inside their arcs."))
     # 13l. The B-1B Lancer in a mission (slice B1B-9, 2026-11-16): the strike class is Heavy by the rule
     # (maximum takeoff 477,000 lb), the record has no gun and no air-to-air store, and the Load Ordnance default
     # is the three bays' seven-packs (12 packs, 42,000 lb). Against its own kind and against Su-27s the B-1Bs
@@ -2427,8 +2441,9 @@ def scenarios() -> list[Scenario]:
                                                "--probe-friendly-aircraft", "tu26",
                                                "--probe-enemy-aircraft", "su27",
                                                "--separation", "5", *attack), ticks=7200,
+                     check=tail_guns_fired_problems,
                      notes="The Tu-26 wing against Su-27s: the probe's usual checks hold for the Tu-26s and the "
-                           "Su-27s, whoever wins."))
+                           "Su-27s, whoever wins, and the tail gunners fire at the Su-27s inside their arcs."))
     # 13l. The Tu-95 Bear-H in a mission (slice T95-9, 2026-11-16): the strike class is Heavy by the rule, the
     # record's tail turret is a slewed mount (it fires astern, with BMB-AI's aim error), and its AS-16 are
     # refused against an aircraft. In an all-Tu-95 fight the tail guns are the only weapons: the probe's usual
@@ -2462,8 +2477,9 @@ def scenarios() -> list[Scenario]:
                                                "--probe-friendly-aircraft", "tu95",
                                                "--probe-enemy-aircraft", "su27",
                                                "--separation", "5", *attack), ticks=7200,
+                     check=tail_guns_fired_problems,
                      notes="The Tu-95 wing against Su-27s: the probe's usual checks hold for the Tu-95s and the "
-                           "Su-27s, whoever wins."))
+                           "Su-27s, whoever wins, and the turret gunners fire at the Su-27s inside their arcs."))
     # 13l. The Su-34 Platypus in a mission (slice SU34-9, 2026-11-16): a fighter-bomber (strike class Fighter by the
     # rule) with the GSh-301, two AA-11 on the wingtip rails and AS-14 and AT-12 that are not on the air-to-air
     # list. In an all-Su-34 fight the gun and the AA-11 are the only weapons it uses on an aircraft: the probe's
