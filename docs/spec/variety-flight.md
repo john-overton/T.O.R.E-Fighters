@@ -178,8 +178,8 @@ landing](ai-airfield.md#vertical-takeoff-and-landing)).
   strikes. See [AI strike](ai-strike.md#ai-helicopters-in-quick-mission), "Who
   strikes".
 - The probe options `--probe-enemy-aircraft` and `--probe-friendly-aircraft` take
-  all six; `--probe-matrix` (fighters against fighters) still leaves them out as
-  opponents.
+  all six; `--probe-matrix` (fighters against fighters, or against the bombers or
+  support types it is told to take) still leaves them out as opponents.
 - How the AI flies the helicopters (their start height, the fuel schedule, the
   strike passes and the defence) is in
   [AI strike](ai-strike.md#ai-helicopters-in-quick-mission) and

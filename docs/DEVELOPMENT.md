@@ -1686,9 +1686,17 @@ TORE_DATA_DIR="$PWD/.local/dev-profile" cargo run --locked -p tore-app -- \
 ```
 
 `--probe-matrix NEW_DIR` runs and records one encounter per case with one imported
-world: F-22A/F-22N/F/A-XX by every opponent the AI can fly (40 of the 46 selectable
-aircraft, see [AI wingmen](spec/variety-flight.md#ai-wingmen)), four skills, three initial headings
-and both flight adapters. Use `--ai-probe-ticks 360 --separation 1 --verify-render`
+world: F-22A/F-22N/F/A-XX by every fighter and attack aircraft (52 of the 72
+selectable aircraft, the variants included), four skills, three initial headings
+and both flight adapters, 3,744 cases. `--probe-matrix-opponents bombers` flies it
+against the seven bombers instead, `support` against the airliners, transports,
+AWACS and the AC-130, and a comma list of aircraft ids against those;
+`--probe-matrix-skills novice,ace` keeps the skills named. The groups are a
+reviewed test grouping, `AircraftId::probe_group` (the helicopters, the V-22,
+the AV-8 and the Yak-141 are in none the matrix takes; see
+[AI wingmen](spec/variety-flight.md#ai-wingmen)), and the battery's sets are in
+[the AI lane](testing/lane-ai.md#probe-matrices-by-aircraft-group-2026-12-19).
+Use `--ai-probe-ticks 360 --separation 1 --verify-render`
 for close-contact acquisition, or a larger tick budget and the attack options
 for firing. It refuses an existing output directory. The usual actor, trace and
 verification lines are grouped under `AI probe matrix: CASE`. This is an
