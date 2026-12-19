@@ -1242,3 +1242,92 @@ fn an_unmasked_team_round_trips() {
     let picture = twin.actor(STRIKER).unwrap().ground_picture().unwrap();
     assert_eq!(picture.unmasked_at(130), Some(0));
 }
+
+#[test]
+fn a_fixed_wing_striker_learns_where_a_radar_painting_it_stands() {
+    // Since 0.2.3 (docs/spec/ai-strike.md, "Update SA6-ABORT"): a radar SAM
+    // 30 nmi north, beyond every list, paints the F/A-18 striker. It shows
+    // bright on the RWR, and the striker knows the site from the next
+    // refresh, as a helicopter has since slice H4. Before, a fixed-wing
+    // striker kept to its sensors and was shot at by a site it never knew.
+    let mut mission = striker(briefed_on(vec![]));
+    let subjects = [sam(300, 30., 75_000., true)];
+    observe(&mut mission, 0, &subjects);
+    assert!(known(&mission).is_empty(), "beyond its sensors");
+    mission.tick = 720;
+    mission.observe_ground(
+        GroundScene {
+            painted: &[(STRIKER, 300)],
+            launched: &[],
+            subjects: &subjects,
+            weather: &Weather::default(),
+        },
+        &flat,
+    );
+    assert_eq!(known(&mission), vec![300]);
+    // A radar painting another aircraft gives nothing away.
+    let mut other = striker(briefed_on(vec![]));
+    other.tick = 720;
+    other.observe_ground(
+        GroundScene {
+            painted: &[(STRIKER + 1, 300)],
+            launched: &[],
+            subjects: &subjects,
+            weather: &Weather::default(),
+        },
+        &flat,
+    );
+    assert!(known(&other).is_empty());
+}
+
+#[test]
+fn a_fixed_wing_striker_flies_home_out_of_a_ring_it_knows_first() {
+    // Since 0.2.3 (docs/spec/ai-strike.md, "Update SA6-ABORT"): the H2 way
+    // home round the known rings, for a jet too. The F/A-18 striker knows a
+    // SAM 2 nmi north (75,000 ft reach, a 77,000 ft ring) and is inside its
+    // ring, on its way to a strip 200,000 ft south: it leaves by the shortest
+    // way out first, straight away from the site. Before 0.2.3 a jet flew
+    // the straight line home whatever stood across it.
+    use crate::ai::airfield::{LandingOrder, LandingReason, RunwayView, Sequence};
+    let mut mission = striker(briefed_on(vec![]));
+    let subjects = [sam(300, 2., 75_000., true)];
+    mission.tick = 0;
+    mission.observe_ground(
+        GroundScene {
+            painted: &[(STRIKER, 300)],
+            launched: &[],
+            subjects: &subjects,
+            weather: &Weather::default(),
+        },
+        &flat,
+    );
+    assert_eq!(known(&mission), vec![300]);
+    let actor = mission.actor_mut(STRIKER).unwrap();
+    let order = LandingOrder {
+        runway: RunwayView {
+            airport: 9,
+            object: 90,
+            center: [0., 0., -200_000.],
+            heading: 0.,
+            length_ft: 8_000.,
+            elevation_ft: 0.,
+            anchors: None,
+        },
+        reason: LandingReason::Ordered,
+    };
+    let lift = actor.airfield_lift();
+    actor.airfield = Some(
+        Sequence::landing(
+            order,
+            [0., ALTITUDE, 0.],
+            [0.; 3],
+            40_000.,
+            Some((5_000., 600.)),
+        )
+        .with_lift(lift),
+    );
+    let [x, z] = actor.home_detour().expect("a way out first");
+    assert!(x.abs() < 1., "{x}");
+    let site = 2. * NMI;
+    assert!((z - (site - 78_000.)).abs() < 1., "{z}");
+}

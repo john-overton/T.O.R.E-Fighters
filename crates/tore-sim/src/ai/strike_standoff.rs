@@ -16,10 +16,16 @@
 //! ([`ReleasePlan`]). It releases there once the store reaches
 //! ([`super::Solution::reaches`]), turns away from the target and opens to
 //! the plan's range plus its turn plus [`STANDOFF_EXIT_FT`] before it turns
-//! back. With no such range, or with no defence covering the target, the
-//! pass is flown as before. The pass types, the line flown and the
-//! committed-to-release window are unchanged; the window times the planned
-//! release.
+//! back. With no defence covering the target the pass is flown as before.
+//! The pass types, the line flown and the committed-to-release window are
+//! unchanged; the window times the planned release.
+//!
+//! With a defence covering the target and no such range (the ring outreaches
+//! the store), the target is **defended** ([`Planning::Blocked`]): since
+//! 0.2.3 the striker does not press into the ring. It takes another target
+//! that ring does not cover, or goes home, and says so on the radio
+//! (docs/spec/ai-strike.md, "Update SA6-ABORT"; T.O.R.E opinionated change
+//! requested by John on 2026-12-19).
 use super::reach::{self, ShotLaunch};
 use super::{Context, Solution, StoreKind, Strike, bearing_deg, horizontal, turn_radius_ft};
 use crate::ai::helicopter_threat as threat;
@@ -57,6 +63,35 @@ pub struct ReleasePlan {
     pub advance_ft: f64,
 }
 
+/// What the stand-off planner found for the pass in hand.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Planning {
+    /// No stand-off applies: not a stand-off store, a takeover, or no known
+    /// defence covers the target; or no release clears the rings and only
+    /// ships' rings cover the target, or the store is anti-radiation. The
+    /// pass is flown as before.
+    None,
+    /// A release outside every ring.
+    Plan(ReleasePlan),
+    /// A known land defence covers the target and no reliable range within
+    /// the store's reach stands clear of the rings: the target is defended.
+    /// The land defence whose ring covers the target, the largest when
+    /// several do.
+    Blocked { ring: u32 },
+}
+
+/// What [`Strike::update_release_plan`] tells the pass this step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum PlanStep {
+    /// Fly on (with the plan, if there is one).
+    Fly,
+    /// Back at its plan while its last stand-off round flies: the pass ends
+    /// here.
+    EndHere,
+    /// The target is defended ([`Planning::Blocked`]).
+    Blocked { ring: u32 },
+}
+
 /// The point `range_ft` from `target` toward `own`, on the ground.
 fn toward(target: Vector, own: Vector, range_ft: f64) -> Vector {
     let b = bearing_deg(target, own).to_radians();
@@ -86,18 +121,20 @@ impl Strike {
         }
     }
 
-    /// The stand-off release for the pass in hand at a target at `target`,
-    /// if one is planned (see the module notes).
+    /// The stand-off release for the pass in hand at a target at `target`:
+    /// planned, blocked, or none (see the module notes).
     pub(super) fn plan_release(
         &self,
         cx: &Context<'_>,
         target: Vector,
         solution: Option<Solution>,
-    ) -> Option<ReleasePlan> {
+    ) -> Planning {
         if !self.stand_off_store(cx) || self.takeover.is_some() {
-            return None;
+            return Planning::None;
         }
-        let store = self.store(cx)?;
+        let Some(store) = self.store(cx) else {
+            return Planning::None;
+        };
         // A store from a bay is released with the doors open: the ring the
         // open bay shows is the one its release point, its turn away and the
         // target's cover are judged by, so the doors open outside it
@@ -105,18 +142,38 @@ impl Strike {
         let rings = threat::jet_rings_bay(cx.picture, cx.side, store.bay);
         // Only a known defence whose own reach covers the target changes the
         // pass.
-        let covered = rings
-            .iter()
-            .any(|r| horizontal(r.centre, target) < r.radius_ft - threat::RING_MARGIN_FT);
-        if !covered {
-            return None;
+        if covering(&rings, target).is_none() {
+            return Planning::None;
         }
+        // Only a land site's ring makes the target defended: a ship's
+        // defences come with every anti-ship strike, which presses as
+        // before (agent decision, 0.2.3: the AS-16 heavies' anti-ship runs).
+        // An anti-radiation store is the SEAD wing's: it goes for the radars
+        // as before, whatever outranges it (the Wild Weasel's job).
+        let sead = store.kind == StoreKind::AntiRadiation;
+        let land: Vec<threat::Ring> = rings
+            .iter()
+            .filter(|r| {
+                !cx.picture
+                    .threats()
+                    .defenses
+                    .iter()
+                    .any(|d| d.id == r.id && d.facts.ship)
+            })
+            .copied()
+            .collect();
+        let cover = covering(&land, target).filter(|_| !sead);
         let own = cx.own;
         let height = own.position[1] - target[1];
+        // A guided bomb's usual point is its sight's bar: with no bar yet
+        // there is nothing to judge, and the pass flies on.
         let usual = if store.kind.seeker() {
             reach::ground_reach(store.fire_range_from(height), height)
         } else {
-            solution?.bar_ft?
+            match solution.and_then(|s| s.bar_ft) {
+                Some(bar) => bar,
+                None => return Planning::None,
+            }
         };
         let advance = ADVANCE_TURNS * turn_radius_ft(own.speed.0, own.g_limit);
         let safe = |range: f64| {
@@ -137,7 +194,7 @@ impl Strike {
                 .shots
                 .shot(store.station, launch, reach::on_grid(usual))
                 .unwrap_or(usual / ROUND_FALLBACK_FPS);
-            return Some(ReleasePlan {
+            return Planning::Plan(ReleasePlan {
                 range_ft: usual,
                 seconds,
                 advance_ft: advance,
@@ -155,38 +212,51 @@ impl Strike {
                     }
                 })
             })
+            .map_or(
+                cover.map_or(Planning::None, |ring| Planning::Blocked { ring }),
+                Planning::Plan,
+            )
     }
 
     /// Plans the pass's stand-off release again this step, before it
     /// releases: a ring learned since, or a new height, may move it. A pass
     /// that has closed [`PLAN_SLACK_FT`] inside its plan without releasing
     /// gives it up (and is flown as before), unless its last stand-off
-    /// round still flies: then it ends there, and the answer is true.
+    /// round still flies: then it ends there ([`PlanStep::EndHere`]). A
+    /// target no release outside the rings can reach is reported
+    /// ([`PlanStep::Blocked`]).
     pub(super) fn update_release_plan(
         &mut self,
         cx: &Context<'_>,
         target: Vector,
         solution: Option<Solution>,
-    ) -> bool {
+    ) -> PlanStep {
         if self.released > 0 {
-            return false;
+            return PlanStep::Fly;
         }
         if self.plan_dropped {
             self.release_plan = None;
-            return false;
+            return PlanStep::Fly;
         }
-        self.release_plan = self.plan_release(cx, target, solution);
+        let planning = self.plan_release(cx, target, solution);
+        self.release_plan = match planning {
+            Planning::Plan(plan) => Some(plan),
+            Planning::None | Planning::Blocked { .. } => None,
+        };
+        if let Planning::Blocked { ring } = planning {
+            return PlanStep::Blocked { ring };
+        }
         let Some(plan) = self.release_plan else {
-            return false;
+            return PlanStep::Fly;
         };
         if horizontal(cx.own.position, target) < plan.range_ft - PLAN_SLACK_FT {
             if self.round_flying(cx.tick) {
-                return true;
+                return PlanStep::EndHere;
             }
             self.plan_dropped = true;
             self.release_plan = None;
         }
-        false
+        PlanStep::Fly
     }
 
     /// The planned release is due: the store reaches from here and the
@@ -223,6 +293,16 @@ impl Strike {
             .filter(|_| self.standing_off(tick))
             .map(|plan| plan.range_ft + plan.advance_ft + STANDOFF_EXIT_FT)
     }
+}
+
+/// The ring among `rings` whose defence's own reach covers `target` (the
+/// ring less its margin), the largest when several do.
+pub(super) fn covering(rings: &[threat::Ring], target: Vector) -> Option<u32> {
+    rings
+        .iter()
+        .filter(|r| horizontal(r.centre, target) < r.radius_ft - threat::RING_MARGIN_FT)
+        .max_by(|a, b| a.radius_ft.total_cmp(&b.radius_ft).then(b.id.cmp(&a.id)))
+        .map(|r| r.id)
 }
 
 #[cfg(test)]

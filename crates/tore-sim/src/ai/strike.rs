@@ -43,6 +43,7 @@
 use super::Experience;
 use super::awareness::ground::{BriefedKind, GroundPicture, RecentWarnings, ThreatLevel};
 use super::controller::{Activity, OwnState};
+use super::helicopter_threat::{self as threat, Decision};
 use super::motion::SpeedRequest;
 use super::targeting::{self, ObjectId, Side, StrikeSource};
 use super::weapon_service::StationId;
@@ -63,6 +64,7 @@ pub use lase::{
     LASE_RADIUS_TURNS, LASE_REACH_SHARE, LASE_WAIT_TICKS, Lase, LaseEnd, LaseInputs, LaseSensor,
     LaseUntil, WingFacts, bank_cap_deg, lase_radius_ft, orbit_speed_fps, turn_rate_deg,
 };
+use standoff::PlanStep;
 pub use standoff::{
     ADVANCE_TURNS, PLAN_SLACK_FT, ROUND_FALLBACK_FPS, ROUND_MARGIN_S, ReleasePlan, STANDOFF_EXIT_FT,
 };
@@ -920,6 +922,14 @@ pub struct Strike {
     plan_dropped: bool,
     /// The tick its last stand-off round is taken to land by.
     standoff_until: Option<u64>,
+    /// The known defences whose rings were found to deny a target to the
+    /// stand-off store in hand (since 0.2.3, docs/spec/ai-strike.md, "Update
+    /// SA6-ABORT"; John, 2026-12-19), ascending: a target such a ring still
+    /// covers is not taken again while the defence stays known.
+    defended: Vec<u32>,
+    /// Going home from a defended target: the defence whose ring it flies
+    /// out of, straight away from the site, before it is sent home.
+    leaving: Option<u32>,
     /// The strike wants the bay doors open this step (BMB-AI, 2026-11-16):
     /// the store it is about to release hangs in a bay. Worked out again
     /// every step, so a checkpoint leaves it out.
@@ -976,6 +986,8 @@ impl Strike {
             release_plan: None,
             plan_dropped: false,
             standoff_until: None,
+            defended: Vec::new(),
+            leaving: None,
             bay_demand: false,
             inputs: None,
         }
@@ -1216,8 +1228,11 @@ impl Strike {
                 return order;
             }
             // The threat has gone: resume when safe, else egress and look
-            // again from the exit distance (spec, "Defend" and "Safe").
-            if self.safe(cx) {
+            // again from the exit distance (spec, "Defend" and "Safe"). On
+            // its way out of a defended target's ring it flies on out.
+            if let Some(ring) = self.leaving {
+                self.leave(cx, ring);
+            } else if self.safe(cx) {
                 self.enter(Phase::Ingress, cx.tick);
             } else {
                 self.withdrawn = true;
@@ -1272,6 +1287,12 @@ impl Strike {
                     }
                 } else {
                     self.choose(cx);
+                }
+            }
+            Phase::Exit if self.leaving.is_some() => {
+                if self.left_ring(cx) {
+                    self.leaving = None;
+                    self.enter(Phase::Home, cx.tick);
                 }
             }
             Phase::Exit => {
@@ -1472,6 +1493,7 @@ impl Strike {
                     && b.side != cx.side
                     && b.side != Side(0)
                     && b.kind != BriefedKind::Ordered
+                    && !self.denied(cx, b.id)
                     && cx.mates.iter().filter(|id| **id == b.id).count()
                         >= targeting::STRIKE_ATTACKER_ALLOWANCE as usize
                     && can_attack_target(
@@ -1771,6 +1793,9 @@ impl Strike {
                 c.usable &= allow(c.id.0);
             }
         }
+        for c in &mut candidates {
+            c.usable &= !self.denied(cx, c.id.0);
+        }
         let ordered = candidates
             .iter()
             .any(|c| c.source == StrikeSource::Ordered && c.valid && c.side != cx.side);
@@ -1920,6 +1945,89 @@ impl Strike {
         self.holding = None;
         self.retargeted = false;
         self.enter(Phase::Exit, cx.tick);
+    }
+
+    /// A known defence's ring covers the target and no release of the store
+    /// in hand outside every ring reaches it (T.O.R.E opinionated change
+    /// requested by John on 2026-12-19, docs/spec/ai-strike.md, "Update
+    /// SA6-ABORT"): the striker does not press into the ring. It remembers
+    /// the defence, so no target its ring covers is taken while the defence
+    /// stays known, and takes another target, turning toward it, or with
+    /// none goes home. Either is said on the radio ("Target defended,
+    /// switching targets", "Target defended, RTB").
+    fn abandon(&mut self, cx: &Context<'_>, ring: u32) {
+        let blocked = self.target;
+        if let Err(at) = self.defended.binary_search(&ring) {
+            self.defended.insert(at, ring);
+        }
+        self.release_plan = None;
+        self.plan_dropped = false;
+        self.retargeted = false;
+        let next = self
+            .pick_target(cx)
+            .filter(|id| Some(*id) != blocked)
+            .and_then(|id| known_position(cx.picture, id).map(|at| (id, at)));
+        let decision = match next {
+            Some((id, _)) => {
+                self.target = Some(id);
+                self.pass_number = 0;
+                self.enter(Phase::TurnBack, cx.tick);
+                Decision::Retarget
+            }
+            None => {
+                self.target = None;
+                self.leave(cx, ring);
+                Decision::Home
+            }
+        };
+        self.heli.decide(decision, cx.tick, blocked, Some(ring));
+    }
+
+    /// Flies out of the ring of the defence `ring` on the way home from a
+    /// defended target: straight away from the site, as the exit flies
+    /// (climbing at maximum speed), until it is outside the ring; then the
+    /// strike is done and the mission sends it home.
+    fn leave(&mut self, cx: &Context<'_>, ring: u32) {
+        let own = cx.own.position;
+        self.exit_heading_deg = threat::jet_rings(cx.picture, cx.side)
+            .iter()
+            .find(|r| r.id == ring)
+            .filter(|r| horizontal(r.centre, own) > 1.)
+            .map_or(cx.own.heading_deg, |r| bearing_deg(r.centre, own));
+        self.leaving = Some(ring);
+        self.withdrawn = false;
+        self.holding = None;
+        self.retargeted = false;
+        self.enter(Phase::Exit, cx.tick);
+    }
+
+    /// Leaving a defended target's ring: true once outside it, or once its
+    /// defence is no longer known.
+    fn left_ring(&self, cx: &Context<'_>) -> bool {
+        let Some(ring) = self.leaving else {
+            return true;
+        };
+        threat::jet_rings(cx.picture, cx.side)
+            .iter()
+            .find(|r| r.id == ring)
+            .is_none_or(|r| horizontal(r.centre, cx.own.position) >= r.radius_ft)
+    }
+
+    /// A ring found to deny a target to the stand-off store in hand
+    /// ([`Self::abandon`]) covers the object `id` while its defence is still
+    /// known.
+    fn denied(&self, cx: &Context<'_>, id: u32) -> bool {
+        if self.defended.is_empty() {
+            return false;
+        }
+        let Some(at) = known_position(cx.picture, id) else {
+            return false;
+        };
+        let rings: Vec<_> = threat::jet_rings(cx.picture, cx.side)
+            .into_iter()
+            .filter(|r| self.defended.binary_search(&r.id).is_ok())
+            .collect();
+        standoff::covering(&rings, at).is_some()
     }
 
     /// The striker's target fell before its pass released (T.O.R.E, John,
@@ -2165,12 +2273,30 @@ impl Strike {
         // A stand-off release outside known rings (John, 2026-10-29): planned
         // again each step before the release; a pass at its plan while its
         // last stand-off round flies ends there.
-        if self.update_release_plan(cx, target, solution) {
-            self.exit(cx);
-            return Order {
-                steer: Some(self.exit_steer(cx, Some(target))),
-                ..order
-            };
+        match self.update_release_plan(cx, target, solution) {
+            PlanStep::EndHere => {
+                self.exit(cx);
+                return Order {
+                    steer: Some(self.exit_steer(cx, Some(target))),
+                    ..order
+                };
+            }
+            // A defence outreaches the store: the striker does not press into
+            // its ring (since 0.2.3, John, 2026-12-19). Inside the committed
+            // window the release goes first, as for any new threat.
+            PlanStep::Blocked { ring } if !self.holds_run(cx.tick) => {
+                self.abandon(cx, ring);
+                // Out of the ring, or toward the next target, from this step.
+                let steer = match (self.phase, self.focus_position(cx)) {
+                    (Phase::TurnBack, Some(next)) => {
+                        Some(self.cruise_steer(cx, next, level_speed(cx)))
+                    }
+                    (Phase::Exit, _) => Some(self.exit_steer(cx, None)),
+                    _ => None,
+                };
+                return Order { steer, ..order };
+            }
+            PlanStep::Blocked { .. } | PlanStep::Fly => {}
         }
         let pull_out = dive_pull_out_ft(own);
         // A heavy's stick in progress is not ended by the cue passing the aim

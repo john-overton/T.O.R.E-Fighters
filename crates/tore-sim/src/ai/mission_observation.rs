@@ -690,9 +690,11 @@ impl super::AiMission {
                     }
                 }
             }
-            // A helicopter learns where the radars painting it stand (slice
-            // H4); fixed-wing strikers keep to their sensors.
-            if actor.is_rotorcraft() {
+            // A striker learns where the radars painting it stand: the RWR
+            // shows them bright (slice H4 for helicopters; since 0.2.3 for
+            // fixed-wing strikers too, docs/spec/ai-strike.md, "Update
+            // SA6-ABORT").
+            {
                 let id = actor.id();
                 let painted: Vec<u32> = scene
                     .painted
