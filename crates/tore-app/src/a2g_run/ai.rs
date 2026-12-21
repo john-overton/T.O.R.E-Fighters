@@ -1001,7 +1001,7 @@ fn report_steer(scene: &Scene, w: &Watch, t: f64) {
         format!("{:.2}", i.heading_deg.rem_euclid(360.))
     });
     let roll = fly.adapter.as_ref().map_or(0., |a| a.input.roll);
-    // The pedal: a level bomb run's flat rudder turns (2026-12-21).
+    // The pedal: an attack run's fine rudder corrections (2026-12-21).
     let yaw = fly.adapter.as_ref().map_or(0., |a| a.input.yaw);
     // The cue's offset from the aim along and across the track, feet.
     let cue = actor.strike().and_then(|s| s.cue_offset_ft()).map_or(
