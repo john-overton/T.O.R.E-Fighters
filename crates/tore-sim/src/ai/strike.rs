@@ -367,6 +367,10 @@ pub struct Handling {
     /// run's own clearance, [`STRAFE_CLEARANCE_FT`], so it can press the
     /// attack down to the break-off height.
     pub strafe: bool,
+    /// A committed level bomb run's fine corrections are flat rudder turns
+    /// with the wings held level ([`super::steering_adapter::flat_turn`];
+    /// opinionated, T.O.R.E, John, 2026-12-21).
+    pub rudder: bool,
 }
 
 impl Handling {
@@ -376,12 +380,14 @@ impl Handling {
         pull: false,
         planned_dive: false,
         strafe: false,
+        rudder: false,
     };
     pub const PULL: Self = Self {
         track_heading: false,
         pull: true,
         planned_dive: false,
         strafe: false,
+        rudder: false,
     };
     /// A gun run's tracking (slice ST-G).
     pub const STRAFE: Self = Self {
@@ -389,6 +395,7 @@ impl Handling {
         pull: true,
         planned_dive: true,
         strafe: true,
+        rudder: false,
     };
 }
 
@@ -2441,7 +2448,11 @@ impl Strike {
                         hold.max(own.position[1] - own.agl_ft + floor),
                     )
                 };
-                Steer::plain(heading, pitch, speed, afterburner)
+                let mut steer = Steer::plain(heading, pitch, speed, afterburner);
+                // A level bomb run makes its fine corrections on the rudder,
+                // wings level (T.O.R.E, John, 2026-12-21).
+                steer.handling.rudder = impact.is_some() && kind == StoreKind::Bomb;
+                steer
             }
             Segment::Final => {
                 let (heading, pitch, rolling_in) = match solution.and_then(|s| s.impact) {
@@ -2489,6 +2500,7 @@ impl Strike {
                     pull: rolling_in || matches!(pass, Pass::Dive | Pass::PopUp),
                     planned_dive: pass == Pass::Dive,
                     strafe: false,
+                    rudder: false,
                 };
                 let heading = if !handling.pull && pushes(own, pitch) {
                     own.heading_deg

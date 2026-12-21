@@ -2087,3 +2087,50 @@ class ManeuverTests(unittest.TestCase):
                      "ai-strike-rockets-dive", "ai-strike-snakeye", "ai-strike-heavy-level",
                      "ai-strike-offset", "ai-strike-lead-dive", "ai-strike-lead-level"):
             self.assertIn(name, names)
+
+
+class FlatTurnTests(unittest.TestCase):
+    """Flat rudder turns (2026-12-21): the last 20 s before a level run's release."""
+
+    @staticmethod
+    def output(bank, yaw, passes="1"):
+        steers = [
+            f"ai-strike: STEER t={t:.3f} heading=0.00 track=0.00 asked=0.10 bank={bank:.2f} roll=0.000 "
+            f"yaw={yaw:.3f} kt=400.0 activity=Attacking cue=-100,-50"
+            for t in (5.0, 30.0, 45.0)
+        ]
+        lines = run(2, "level", named="level", releases=[50.0], extra=steers).split("\n")
+        return "\n".join(line.replace("pass=1", f"pass={passes}") for line in lines)
+
+    def test_a_flat_correction_passes(self):
+        self.assertEqual(s.flat_turn_problems(self.output(0.3, 0.2)), [])
+
+    def test_a_banked_correction_or_no_pedal_fails(self):
+        self.assertTrue(any("banked" in p for p in s.flat_turn_problems(self.output(12.0, 0.2))))
+        self.assertTrue(any("pedal" in p for p in s.flat_turn_problems(self.output(0.3, 0.0))))
+        self.assertTrue(any("first pass" in p for p in s.flat_turn_problems(self.output(0.3, 0.2, "2"))))
+
+    def test_the_scenario_exists(self):
+        self.assertIn("ai-strike-flat-rudder", {sc.name for sc in s.scenarios()})
+
+
+class StickMissTests(unittest.TestCase):
+    """A stick's later bombs may land as much farther on as the aircraft flew between releases (2026-12-21)."""
+
+    @staticmethod
+    def output():
+        lines = run(2, "level", named="level", releases=[10.0, 10.25], impacts=[(30.0, 100.0), (30.3, 600.0)],
+                    egress=40.0).split("\n")
+        out, n = [], 0
+        for line in lines:
+            if "RELEASE" in line:
+                n += 1
+                line = line.replace("range_ft=13000", f"range_ft={13000 - 300 * (n - 1)}")
+            out.append(line)
+        return "\n".join(out)
+
+    def test_the_stick_allowance_covers_a_later_bomb(self):
+        want = [dict(label="r", profile="level", skill=2, miss=s.MISS_FT_MAX[2])]
+        self.assertTrue(any("600.0" in p for p in s.strike_problems(self.output(), want)))
+        stick = [dict(want[0], stick=True)]
+        self.assertFalse(any("from the target" in p for p in s.strike_problems(self.output(), stick)))

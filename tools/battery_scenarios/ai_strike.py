@@ -78,6 +78,12 @@ EVENT_KINDS = ("RELEASE", "IMPACT", "KILL", "EGRESS", "LOST")
 # capture from 30,000 ft off the line (6 before, 1 after).
 LINEUP_CLIMB_SWINGS = 4
 LINEUP_LEVEL_SWINGS = 2
+# Flat rudder turns (2026-12-21): the most bank a level bomb run may hold in the last
+# 20 s before its release (a B-52's late correction banked 25 degrees before, a quarter
+# of a degree with the rudder), and the least pedal it must have used there.
+FLAT_TURN_LAST_S = 20.0
+FLAT_TURN_MAX_BANK_DEG = 3.0
+FLAT_TURN_MIN_PEDAL = 0.05
 
 
 @dataclasses.dataclass
@@ -616,10 +622,18 @@ def strike_problems(output: str, runs_wanted: list[dict]) -> list[str]:
                 limit = min(limit, MISS_FT_INSIDE[want["skill"]])
             # A rocket's or gun's own spread in place of the bomb's scatter.
             limit += want.get("spread", SCATTER_FT) - SCATTER_FT
+        # A stick (`stick=True`, 2026-12-21): each later bomb may land as much farther on as the
+        # aircraft flew between the first release and its own. The C-130's eight-bomb stick is about
+        # 450 ft long, so its last bomb passed or failed on its scatter draw alone.
+        flown = {}
+        if want.get("stick") and run.of("RELEASE"):
+            first_range = number(run.of("RELEASE")[0].get("range_ft"))
+            flown = {r.get("n"): max(first_range - number(r.get("range_ft")), 0.0) for r in run.of("RELEASE")}
         for impact in run.of("IMPACT") if limit is not None else []:
             miss = number(impact.get("miss_ft"))
-            if not miss <= limit:
-                problems.append(f"{label}: impact {impact.get('miss_ft')} ft from the target, want at most {limit:.0f}")
+            allowed = limit + flown.get(impact.get("n"), 0.0)
+            if not miss <= allowed:
+                problems.append(f"{label}: impact {impact.get('miss_ft')} ft from the target, want at most {allowed:.0f}")
         problems += maneuver_problems(run, label, want)
         lost_allowed = run.of("LOST") and want.get("may_lose")
         # A helicopter leaves too slowly for the driver's one-mile EGRESS inside its settle time.
@@ -2646,6 +2660,34 @@ def lineup_check(max_swings: int, release: bool) -> Callable[[str], list[str]]:
     return check
 
 
+def flat_turn_problems(output: str) -> list[str]:
+    """Flat rudder turns (T.O.R.E, John, 2026-12-21): a level bomb run's last
+    FLAT_TURN_LAST_S seconds before its first release, released on the first pass, hold the bank
+    within FLAT_TURN_MAX_BANK_DEG and steer on the pedal (at least FLAT_TURN_MIN_PEDAL)."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run = runs[0]
+    first = run.first("RELEASE")
+    if first is None or first.get("pass") != "1":
+        return [f"no release on the first pass ({first.get('pass') if first else 'none'})"]
+    until = number(first.get("t"))
+    steers = [s for s in run.of("STEER")
+              if s.get("activity") == "Attacking" and until - FLAT_TURN_LAST_S <= number(s.get("t")) < until]
+    if not steers:
+        return ["no steering trace before the release"]
+    problems = []
+    bank = max(abs(number(s.get("bank"))) for s in steers)
+    if bank > FLAT_TURN_MAX_BANK_DEG:
+        problems.append(f"banked {bank:.1f} degrees in the last {FLAT_TURN_LAST_S:.0f} s, want at most "
+                        f"{FLAT_TURN_MAX_BANK_DEG}")
+    pedal = max(abs(number(s.get("yaw", "0"))) for s in steers)
+    if pedal < FLAT_TURN_MIN_PEDAL:
+        problems.append(f"the most pedal in the last {FLAT_TURN_LAST_S:.0f} s was {pedal:.3f}, want at least "
+                        f"{FLAT_TURN_MIN_PEDAL}")
+    return problems
+
+
 def pilot_run(theater: str, stem: str, *rest: str) -> list[str]:
     return ["--a2g-run", theater, stem, "--pilot", "ai", *rest]
 
@@ -2876,7 +2918,8 @@ def scenarios() -> list[Scenario]:
     heavy = [(pilot_run("UKR", "QUFACT", "--aircraft", "c130", "--load", "MK82", "--station", "0", "--count", "8",
                         "--mission-altitude", "10000", "--altitude", "7000", "--speed", "250", "--from", "8",
                         "--seconds", "360", "--skill", "2", "--profile", "level"),
-              want(2, "level", min_alt=9500, moving=False, label="heavy level from the 10,000 ft mission height"))]
+              want(2, "level", min_alt=9500, moving=False, stick=True,
+                   label="heavy level from the 10,000 ft mission height"))]
     offsets = [(forced(2, p, *a4e_bombs, "--offset", str(off), "--seconds", "150"),
                 want(2, p, first_pass=True, label=f"{p} {off} ft off the line"))
                for p in ("level", "dive") for off in (1000, 3000)]
@@ -2950,6 +2993,19 @@ def scenarios() -> list[Scenario]:
         timeout=600, expect=[r"STEER", r"RELEASE"], check=lineup_check(max_swings=LINEUP_LEVEL_SWINGS, release=True),
         notes="An AI B-52 level run at 20,000 ft starting 30,000 ft off the attack line: one smooth capture onto "
               "the line with no S-turns, and the release on the first pass.",
+    ))
+    # Flat rudder turns (T.O.R.E, John, 2026-12-21): a committed level bomb run makes its fine
+    # corrections on the rudder with the wings level.
+    extra.append(Scenario(
+        name="ai-strike-flat-rudder", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b52", "--load", "MK82", "--station", "2", "--count", "9",
+                       "--altitude", "20000", "--from", "12", "--seconds", "100", "--offset", "5000",
+                       "--steer-trace"),
+        timeout=600, expect=[r"STEER", r"RELEASE"], check=flat_turn_problems,
+        notes="An AI B-52 level Mk 82 run at 20,000 ft, 12 nm out and 5,000 ft off the line. About 8 s before "
+              "the release the moving column's aim jumps about 300 ft across: before the flat turns the B-52 "
+              "banked 25 degrees for it, now it yaws onto the line on the rudder with the wings within a "
+              "quarter of a degree of level, and releases on the first pass.",
     ))
     # T26-6: the Tu-26's belly bay (T26-5) with its own grid; the AI's cells are the human's.
     extra.append(Scenario(

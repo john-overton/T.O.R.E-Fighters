@@ -3289,6 +3289,7 @@ impl AiMission {
         actor
             .adapter
             .set_strike_handling(super::strike::Handling::PLAIN);
+        actor.adapter.set_wind([0.0; 3]);
         actor.trace.clearance = clearance;
         actor.route_random.clear_log();
         // Every controller shares the tick's one traffic list.
@@ -5682,6 +5683,8 @@ impl AiActor {
                         &mut fly,
                     )
                 } else {
+                    let [x, _, z] = self.flight.position;
+                    self.adapter.set_wind(surface(x, z).wind);
                     let output = self.adapter.controls(
                         &self.flight,
                         intent,
