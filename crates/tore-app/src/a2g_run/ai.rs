@@ -356,7 +356,7 @@ pub(crate) struct Config {
     pub follow_egress: bool,
     /// `--steer-trace`: ten times a second, a `STEER` line with the
     /// striker's heading, ground track, the heading the AI asked for, its
-    /// bank and roll stick and the bomb cue's offset from the aim, so a
+    /// bank, roll stick and pedal and the bomb cue's offset from the aim, so a
     /// line-up's heading capture can be measured (overshoot, stick
     /// reversals, bank swings; slice LINEUP, 2026-12-21). Reporting only:
     /// the flight is the same with or without it.
@@ -1001,6 +1001,8 @@ fn report_steer(scene: &Scene, w: &Watch, t: f64) {
         format!("{:.2}", i.heading_deg.rem_euclid(360.))
     });
     let roll = fly.adapter.as_ref().map_or(0., |a| a.input.roll);
+    // The pedal: a level bomb run's flat rudder turns (2026-12-21).
+    let yaw = fly.adapter.as_ref().map_or(0., |a| a.input.yaw);
     // The cue's offset from the aim along and across the track, feet.
     let cue = actor.strike().and_then(|s| s.cue_offset_ft()).map_or(
         "none".to_owned(),
@@ -1010,7 +1012,7 @@ fn report_steer(scene: &Scene, w: &Watch, t: f64) {
         },
     );
     println!(
-        "ai-strike: STEER t={t:.3} heading={:.2} track={track:.2} asked={asked} bank={:.2} roll={roll:.3} kt={:.1} activity={} cue={cue}",
+        "ai-strike: STEER t={t:.3} heading={:.2} track={track:.2} asked={asked} bank={:.2} roll={roll:.3} yaw={yaw:.3} kt={:.1} activity={} cue={cue}",
         fly.achieved.heading_deg.rem_euclid(360.),
         fly.achieved.bank_deg,
         f.speed / 1.687_81,

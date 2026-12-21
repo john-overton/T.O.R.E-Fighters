@@ -1588,7 +1588,13 @@ the AI's G limit plus 1 s of sink, bottoming out 1,000 ft over the highest
 ground ahead) instead of the floor above. Other motions use the plain handling
 above except for the [missile defensive turn policy](#missile-defense-flown-by-ai).
 Invert the model's loaded stick-to-G mapping, with low-speed authority floored
-at 0.01 only for division, and clamp pitch input to [-1, 1]. Rudder stays zero.
+at 0.01 only for division, and clamp pitch input to [-1, 1]. Rudder stays zero,
+with one exception: since 2026-12-21 a committed level, laydown or fast-high
+bomb run makes its fine corrections as flat rudder turns with the wings held
+level (opinionated, T.O.R.E, John, 2026-12-21: real bombers made the final
+bomb-run corrections that way; the law and its numbers are fitted, agent;
+[flat rudder turns](ai-strike.md#how-the-ai-flies-a-pass)). Every other motion,
+air-to-air included, leaves the pedal centred.
 For the researched model, this includes its flap-adjusted minimum speed,
 continuous low-speed positive-G ceiling, current flap lift and carried mass.
 Using the clean-aircraft mapping with flaps extended caused repeated floating
