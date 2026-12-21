@@ -354,6 +354,13 @@ pub(crate) struct Config {
     /// `--seconds`) until the striker egresses, and settles from there, so
     /// what happens on the way out is seen (slice HF1).
     pub follow_egress: bool,
+    /// `--steer-trace`: ten times a second, a `STEER` line with the
+    /// striker's heading, ground track, the heading the AI asked for, its
+    /// bank and roll stick and the bomb cue's offset from the aim, so a
+    /// line-up's heading capture can be measured (overshoot, stick
+    /// reversals, bank swings; slice LINEUP, 2026-12-21). Reporting only:
+    /// the flight is the same with or without it.
+    pub steer_trace: bool,
     /// `--site-pass`: reports how near the striker flew to each hostile SAM
     /// site (`SITEPASS` lines) and, on a `BAY` line, how far it was from
     /// the nearest one when the doors moved (SAM-3, 2026-11-16).
@@ -810,6 +817,8 @@ struct Watch {
     /// `--site-pass` is on: the `SITEPASS` lines and the `BAY` line's
     /// `sam_ft`.
     site_pass: bool,
+    /// `--steer-trace` (slice LINEUP).
+    steer_trace: bool,
     /// The nearest the striker came to each hostile SAM site, by id, feet
     /// (horizontal, a quarter-second sample): `SITEPASS` lines.
     site_closest: BTreeMap<u32, f64>,
@@ -902,6 +911,7 @@ impl Watch {
             min_agl_ft: f64::INFINITY,
             reach_margin_ft: f64::INFINITY,
             site_pass: false,
+            steer_trace: false,
             site_closest: BTreeMap::new(),
             plan_reported: None,
             rings_reported: BTreeMap::new(),
@@ -971,6 +981,41 @@ impl Scene {
             .flight;
         Some((f.position, f.speed))
     }
+}
+
+/// `--steer-trace`: the striker's heading, track, asked heading, bank, roll
+/// stick and the bomb cue's offset from the aim (slice LINEUP).
+fn report_steer(scene: &Scene, w: &Watch, t: f64) {
+    let Some(actor) = scene.actor(w.plane) else {
+        return;
+    };
+    let Some(fly) = actor.trace().fly.as_ref() else {
+        return;
+    };
+    let f = actor.flight();
+    let track = f.velocity[0]
+        .atan2(f.velocity[2])
+        .to_degrees()
+        .rem_euclid(360.);
+    let asked = fly.intent.map_or("none".to_owned(), |i| {
+        format!("{:.2}", i.heading_deg.rem_euclid(360.))
+    });
+    let roll = fly.adapter.as_ref().map_or(0., |a| a.input.roll);
+    // The cue's offset from the aim along and across the track, feet.
+    let cue = actor.strike().and_then(|s| s.cue_offset_ft()).map_or(
+        "none".to_owned(),
+        |[east, north]| {
+            let (s, c) = track.to_radians().sin_cos();
+            format!("{:.0},{:.0}", east * s + north * c, east * c - north * s)
+        },
+    );
+    println!(
+        "ai-strike: STEER t={t:.3} heading={:.2} track={track:.2} asked={asked} bank={:.2} roll={roll:.3} kt={:.1} activity={} cue={cue}",
+        fly.achieved.heading_deg.rem_euclid(360.),
+        fly.achieved.bank_deg,
+        f.speed / 1.687_81,
+        actor.activity().label().replace(' ', "_"),
+    );
 }
 
 /// The strike target whenever it changes (an early retarget picks the next
@@ -1337,6 +1382,9 @@ fn observe(scene: &mut Scene, w: &mut Watch) {
         }
     }
     report_strike_flow(scene, w, t);
+    if w.steer_trace && tick.is_multiple_of(12) {
+        report_steer(scene, w, t);
+    }
     let no_laze = scene
         .actor(w.plane)
         .and_then(|a| a.strike())
@@ -2536,6 +2584,7 @@ pub(super) fn run(o: &Options, resources: &BTreeMap<String, Vec<u8>>) -> AppResu
     }
     let mut watch = Watch::new(striker, target);
     watch.site_pass = cfg.site_pass;
+    watch.steer_trace = cfg.steer_trace;
     if cfg.ecm_failed
         && let Some(row) = scene
             .world

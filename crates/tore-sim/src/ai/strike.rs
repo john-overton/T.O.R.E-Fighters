@@ -165,6 +165,10 @@ pub const BOMB_CUE_TRACK_GAIN: f64 = 4.;
 pub const BOMB_ROLLIN_LEAD_DEG: f64 = 5.;
 /// The cue's range the pointing divides by is never taken under this.
 pub const CUE_POINT_MIN_RANGE_FT: f64 = 1_500.;
+/// How far beyond the cue the aim may lie before the cue's pointing divides
+/// by the aim's distance instead of the cue's, feet (fitted, agent,
+/// 2026-12-21: [`cue_point_range_ft`]).
+pub const CUE_POINT_NEAR_FT: f64 = 5_000.;
 /// The input-only adapter closes a pitch error over 3 s (docs/spec/ai.md,
 /// "Input-only aircraft control"); a request that would ask for less than
 /// [`PUSH_G`] holds the wings level (fitted, agent).
@@ -1093,6 +1097,13 @@ impl Strike {
 
     pub fn release_in_s(&self) -> Option<f64> {
         self.release_in_s
+    }
+
+    /// The bomb cue's last offset from the aim point, feet (east, north):
+    /// what the release gate reads ([`Self::cue_passing`]). For the
+    /// headless driver's steering trace.
+    pub fn cue_offset_ft(&self) -> Option<[f64; 2]> {
+        self.cue_last.map(|(at, _)| at)
     }
     /// Forces the pass and the store (the headless driver's coverage
     /// runs); the real choice is [`choose_pass`].
@@ -2754,7 +2765,17 @@ impl Strike {
         // and can swing it past the unchanged skill gate before release.
         let velocity_bomb = self.kind == Some(StoreKind::Bomb);
         if velocity_bomb || self.pass.is_some_and(Pass::points_cue) {
-            let range = horizontal(own.position, impact).max(CUE_POINT_MIN_RANGE_FT);
+            // The angle the miss subtends from the aircraft. The miss is
+            // the aim's offset across the track, which grows with the aim's
+            // distance, not the cue's: divided by the cue's range alone, a
+            // cue far short of its aim turned the track several times too
+            // far and the run swung from side to side (LINEUP, 2026-12-21).
+            // Near the aim the two ranges meet and the pointing is the
+            // fitted one the release gate was tuned on.
+            let range = cue_point_range_ft(
+                horizontal(own.position, impact),
+                horizontal(own.position, aim),
+            );
             let gain = if velocity_bomb && on_track {
                 BOMB_CUE_TRACK_GAIN / own.flight_path_pitch_deg.to_radians().cos().max(0.25)
             } else {
@@ -3538,6 +3559,19 @@ pub fn steering_frame(own: Vector, point: Vector) -> (f64, f64) {
         pitch = 0.;
     }
     (heading, pitch.clamp(-MAX_DIVE_DEG, MAX_DIVE_DEG))
+}
+
+/// The range a pointed cue's miss across the track is divided by, feet
+/// (LINEUP, 2026-12-21; the near distance fitted, agent). The miss is the
+/// aim's offset across the track, so the angle it subtends from the aircraft
+/// is over the aim's distance; while the aim lies more than
+/// [`CUE_POINT_NEAR_FT`] beyond the cue the range is the aim's distance less
+/// that, and nearer it is the cue's own range, the pointing the release gate
+/// was fitted on, never under [`CUE_POINT_MIN_RANGE_FT`].
+pub fn cue_point_range_ft(cue_ft: f64, aim_ft: f64) -> f64 {
+    (aim_ft - CUE_POINT_NEAR_FT)
+        .max(cue_ft)
+        .max(CUE_POINT_MIN_RANGE_FT)
 }
 
 /// The heading that moves the cue onto the aim across the track (fitted,

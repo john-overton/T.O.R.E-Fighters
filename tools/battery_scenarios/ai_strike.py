@@ -73,6 +73,11 @@ AIM_SLACK_FT = 1.0
 # A rocket or a guided weapon is judged by the target, not a miss distance.
 SKILLS = (0, 1, 2, 3)
 EVENT_KINDS = ("RELEASE", "IMPACT", "KILL", "EGRESS", "LOST")
+# LINEUP (2026-12-21): the most bank swings across 10 degrees each way a line-up may make before its
+# release: John's climbing B-2 (20 before LINEUP, none after) and a B-52's level
+# capture from 30,000 ft off the line (6 before, 1 after).
+LINEUP_CLIMB_SWINGS = 4
+LINEUP_LEVEL_SWINGS = 2
 
 
 @dataclasses.dataclass
@@ -2601,6 +2606,46 @@ def b52_jammer_problems(output: str) -> list[str]:
     return problems
 
 
+def bank_swings(steers: list[dict[str, str]], beyond: float = 10.0) -> int:
+    """How often the bank swung from beyond `beyond` degrees one way to beyond it the other: one
+    S-turn leg each."""
+    swings, side = 0, 0
+    for steer in steers:
+        bank = number(steer.get("bank"))
+        now = 1 if bank > beyond else -1 if bank < -beyond else 0
+        if now and side and now != side:
+            swings += 1
+        if now:
+            side = now
+    return swings
+
+
+def lineup_check(max_swings: int, release: bool) -> Callable[[str], list[str]]:
+    """LINEUP (2026-12-21): the run's `--steer-trace` before its first release (all of it when it
+    has none) swings its bank across from beyond 10 degrees one way to beyond 10 the other at most
+    `max_swings` times; with `release`, it releases on its first pass."""
+
+    def check(output: str) -> list[str]:
+        runs = parse_runs(output)
+        if len(runs) != 1:
+            return [f"expected one strike run, got {len(runs)}"]
+        run = runs[0]
+        first = run.first("RELEASE")
+        until = number(first.get("t")) if first else math.inf
+        steers = [s for s in run.of("STEER") if s.get("activity") == "Attacking" and number(s.get("t")) < until]
+        problems = []
+        if not steers:
+            problems.append("no steering trace before the release")
+        swings = bank_swings(steers)
+        if swings > max_swings:
+            problems.append(f"the line-up swung its bank across {swings} times, want at most {max_swings}")
+        if release and (first is None or first.get("pass") != "1"):
+            problems.append(f"no release on the first pass ({first.get('pass') if first else 'none'})")
+        return problems
+
+    return check
+
+
 def pilot_run(theater: str, stem: str, *rest: str) -> list[str]:
     return ["--a2g-run", theater, stem, "--pilot", "ai", *rest]
 
@@ -2885,6 +2930,27 @@ def scenarios() -> list[Scenario]:
               "bay's grid, 0.25 s apart, from the grid's own first eight places (front row, bottom tier, "
               "outermost first), then egress. Doors stay shut for the AI's release (coordinator decision).",
     ))
+    # LINEUP (2026-12-21): John's wavy line-up. A pointed cue's miss was divided by the cue's range, so
+    # far short of the aim the track turned several times too far and swung from side to side.
+    extra.append(Scenario(
+        name="ai-strike-lineup-climb", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b2", "--load", "MK82", "--altitude", "4000", "--speed", "260",
+                       "--from", "14", "--seconds", "180", "--steer-trace"),
+        timeout=600, expect=[r"STEER", r"RELEASE"], check=lineup_check(max_swings=LINEUP_CLIMB_SWINGS, release=True),
+        notes="John's replay of 2026-12-19: an AI B-2 climbing from 4,000 ft at 260 kt toward the column 14 nm "
+              "out. The far-thrown cue's pointing no longer S-turns it: before LINEUP the bank swung across "
+              "20 times before the release at 45 to 55 degrees on full aileron, and now not at all. It releases "
+              "on its first pass at about 157 s at 10,000 ft, before and after LINEUP.",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-lineup-level", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b52", "--load", "MK82", "--station", "2", "--count", "9",
+                       "--altitude", "20000", "--from", "12", "--seconds", "120", "--offset", "30000",
+                       "--steer-trace"),
+        timeout=600, expect=[r"STEER", r"RELEASE"], check=lineup_check(max_swings=LINEUP_LEVEL_SWINGS, release=True),
+        notes="An AI B-52 level run at 20,000 ft starting 30,000 ft off the attack line: one smooth capture onto "
+              "the line with no S-turns, and the release on the first pass.",
+    ))
     # T26-6: the Tu-26's belly bay (T26-5) with its own grid; the AI's cells are the human's.
     extra.append(Scenario(
         name="ai-strike-tu26-stick", lane="flight",
@@ -2999,14 +3065,16 @@ def scenarios() -> list[Scenario]:
               "the doors open 0.5 s before the first release and the six Mk 82 leave (T160-9)."))
     extra.append(Scenario(
         name="ai-strike-tu160-quick-wing", lane="flight",
-        args=pilot_run("UKR", "QUFACT", "--aircraft", "tu160", "--load", "MK82", "--quick-wing", "--seconds", "400",
+        args=pilot_run("UKR", "QUFACT", "--aircraft", "tu160", "--load", "MK82", "--quick-wing", "--seconds", "600",
                        "--follow-egress"),
         timeout=900, expect=[r"ROLE", r"RELEASE", r"IMPACT", r"EGRESS"], check=tu160_quick_wing_problems,
         notes="A Quick Mission with the Ukraine factory as the ground target: a Tu-160 wing gets the Strike role from the "
               "mission's bomber-class default, starts 7.5 nm out at 5,000 ft at about 570 kt (too fast to line up in "
-              "that distance), flies two passes that leave without bombing (a threat to defend against, then the "
-              "cue's line), and drops the six Mk 82 of its forward bay on the third (324 s) at the 5,000 ft heavy "
-              "floor, then egresses (T160-9)."))
+              "that distance), leaves its first pass to defend, and drops the six Mk 82 of its forward bay at the "
+              "5,000 ft heavy floor, then egresses (T160-9). Re-baselined in LINEUP (2026-12-21): the wing's other "
+              "Tu-160, no longer S-turning, destroys the factory at 305 s just before this one's stick was due "
+              "(324 s before LINEUP), so this one turns to the template's next target and drops the stick there "
+              "(515 s); the run is 600 s, not 400."))
     extra.append(Scenario(
         name="ai-strike-tu160-aft", lane="flight",
         args=pilot_run("UKR", "QUCOL", "--aircraft", "tu160", "--load", "MK82", "--station", "1", "--count", "6",
