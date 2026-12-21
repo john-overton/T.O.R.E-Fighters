@@ -45,6 +45,7 @@ use super::awareness::ground::{BriefedKind, GroundPicture, RecentWarnings, Threa
 use super::controller::{Activity, OwnState};
 use super::helicopter_threat::{self as threat, Decision};
 use super::motion::SpeedRequest;
+use super::steering_adapter::FineRudder;
 use super::targeting::{self, ObjectId, Side, StrikeSource};
 use super::weapon_service::StationId;
 use crate::attitude::Vector;
@@ -367,10 +368,11 @@ pub struct Handling {
     /// run's own clearance, [`STRAFE_CLEARANCE_FT`], so it can press the
     /// attack down to the break-off height.
     pub strafe: bool,
-    /// A committed level bomb run's fine corrections are flat rudder turns
-    /// with the wings held level ([`super::steering_adapter::flat_turn`];
-    /// opinionated, T.O.R.E, John, 2026-12-21).
-    pub rudder: bool,
+    /// The run's fine corrections on the rudder
+    /// ([`super::steering_adapter::fine_turn`]; opinionated, T.O.R.E, John,
+    /// 2026-12-21): flat turns with the wings level on a level bomb run, a
+    /// lighter share on the other attack runs.
+    pub rudder: FineRudder,
 }
 
 impl Handling {
@@ -380,14 +382,14 @@ impl Handling {
         pull: false,
         planned_dive: false,
         strafe: false,
-        rudder: false,
+        rudder: FineRudder::Off,
     };
     pub const PULL: Self = Self {
         track_heading: false,
         pull: true,
         planned_dive: false,
         strafe: false,
-        rudder: false,
+        rudder: FineRudder::Off,
     };
     /// A gun run's tracking (slice ST-G).
     pub const STRAFE: Self = Self {
@@ -395,7 +397,7 @@ impl Handling {
         pull: true,
         planned_dive: true,
         strafe: true,
-        rudder: false,
+        rudder: FineRudder::Off,
     };
 }
 
@@ -2426,7 +2428,16 @@ impl Strike {
                     pitch_deg: pitch.clamp(-2. * STRAFE_DIVE_DEG, STRAFE_DIVE_DEG),
                     speed: SpeedRequest::Corner,
                     afterburner: false,
-                    handling: Handling::STRAFE,
+                    // Its tracking's fine corrections on the rudder, lightly
+                    // (T.O.R.E, John, 2026-12-21).
+                    handling: Handling {
+                        rudder: if rolling_in {
+                            FineRudder::Off
+                        } else {
+                            FineRudder::Gun
+                        },
+                        ..Handling::STRAFE
+                    },
                     bank_deg: None,
                 }
             }
@@ -2450,8 +2461,15 @@ impl Strike {
                 };
                 let mut steer = Steer::plain(heading, pitch, speed, afterburner);
                 // A level bomb run makes its fine corrections on the rudder,
-                // wings level (T.O.R.E, John, 2026-12-21).
-                steer.handling.rudder = impact.is_some() && kind == StoreKind::Bomb;
+                // wings level; a guided or seeker store's run a lighter share
+                // (T.O.R.E, John, 2026-12-21).
+                steer.handling.rudder = if impact.is_some() && kind == StoreKind::Bomb {
+                    FineRudder::LevelBomb
+                } else if kind.unguided() {
+                    FineRudder::Off
+                } else {
+                    FineRudder::Guided
+                };
                 steer
             }
             Segment::Final => {
@@ -2500,9 +2518,25 @@ impl Strike {
                     pull: rolling_in || matches!(pass, Pass::Dive | Pass::PopUp),
                     planned_dive: pass == Pass::Dive,
                     strafe: false,
-                    rudder: false,
+                    // The cue's fine corrections on the rudder, lightly, once
+                    // rolled in (T.O.R.E, John, 2026-12-21). Not a bomb's
+                    // dive or pop-up: its cue's pointing already turns the
+                    // track four times the miss's angle over the dive's
+                    // cosine, and the rudder's added turn overshot it (16
+                    // of 21 changed dive runs missed farther; fitted, agent).
+                    rudder: match pass {
+                        _ if rolling_in || solution.and_then(|s| s.impact).is_none() => {
+                            FineRudder::Off
+                        }
+                        Pass::Dive | Pass::PopUp if kind == StoreKind::Bomb => FineRudder::Off,
+                        Pass::Dive | Pass::PopUp => FineRudder::Dive,
+                        _ => FineRudder::Straight,
+                    },
                 };
+                let mut handling = handling;
                 let heading = if !handling.pull && pushes(own, pitch) {
+                    // A push holds the nose where it is: the rudder too.
+                    handling.rudder = FineRudder::Off;
                     own.heading_deg
                 } else {
                     heading

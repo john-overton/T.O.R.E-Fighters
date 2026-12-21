@@ -2114,6 +2114,41 @@ class FlatTurnTests(unittest.TestCase):
         self.assertIn("ai-strike-flat-rudder", {sc.name for sc in s.scenarios()})
 
 
+class LightRudderTests(unittest.TestCase):
+    """Light rudder (2026-12-21): a gun run's tracking and a straight rocket run's last seconds."""
+
+    @staticmethod
+    def output(bank, yaw, passes="1", hp="120/150"):
+        steers = [
+            f"ai-strike: STEER t={t:.3f} heading=0.00 track=0.00 asked=0.10 bank={b:.2f} roll=0.000 "
+            f"yaw={yaw:.3f} kt=300.0 activity=Attacking cue=none"
+            for t, b in ((30.0, bank), (40.0, -bank), (45.0, bank))
+        ]
+        lines = run(2, "strafe", named="strafe", releases=[41.0, 46.0], extra=steers, hp=hp).split("\n")
+        return "\n".join(line.replace("pass=1", f"pass={passes}") for line in lines)
+
+    def test_a_steady_tracking_on_the_pedal_passes(self):
+        self.assertEqual(s.light_rudder_problems(gun=True)(self.output(1.0, 0.1)), [])
+        self.assertEqual(s.light_rudder_problems(gun=False)(self.output(1.0, 0.1)), [])
+
+    def test_a_weave_no_pedal_no_first_pass_or_an_unhurt_target_fails(self):
+        gun = s.light_rudder_problems(gun=True)
+        self.assertTrue(any("banked" in p for p in gun(self.output(8.0, 0.1))))
+        self.assertTrue(any("swung" in p for p in gun(self.output(8.0, 0.1))))
+        self.assertTrue(any("pedal" in p for p in gun(self.output(1.0, 0.0))))
+        self.assertTrue(any("first pass" in p for p in gun(self.output(1.0, 0.1, "2"))))
+        self.assertTrue(any("unhurt" in p for p in gun(self.output(1.0, 0.1, hp="150/150"))))
+        # A rocket run is held to its own bank in its last seconds.
+        rockets = s.light_rudder_problems(gun=False)
+        self.assertTrue(any("banked" in p for p in rockets(self.output(4.0, 0.1))))
+        self.assertTrue(any("pedal" in p for p in rockets(self.output(1.0, 0.0))))
+
+    def test_the_scenarios_exist(self):
+        names = {sc.name for sc in s.scenarios()}
+        self.assertIn("ai-strike-rudder-strafe", names)
+        self.assertIn("ai-strike-rudder-rockets", names)
+
+
 class StickMissTests(unittest.TestCase):
     """A stick's later bombs may land as much farther on as the aircraft flew between releases (2026-12-21)."""
 

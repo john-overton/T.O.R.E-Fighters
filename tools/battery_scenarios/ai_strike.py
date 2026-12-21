@@ -84,6 +84,16 @@ LINEUP_LEVEL_SWINGS = 2
 FLAT_TURN_LAST_S = 20.0
 FLAT_TURN_MAX_BANK_DEG = 3.0
 FLAT_TURN_MIN_PEDAL = 0.05
+# Light rudder (2026-12-21): the other attack runs' fine corrections use half the pedal. A gun run's
+# bank from three seconds before its first burst to its last (an A-10's weaved across 5 degrees each
+# way three times, up to 15 degrees, before; within 1 with the rudder), a straight rocket run's bank
+# in the last six seconds before its release (within half a degree with the rudder), and the least
+# pedal each must have used.
+LIGHT_RUDDER_GUN_MAX_BANK_DEG = 5.0
+LIGHT_RUDDER_ROCKET_MAX_BANK_DEG = 3.0
+LIGHT_RUDDER_LEAD_S = 3.0
+LIGHT_RUDDER_LAST_S = 6.0
+LIGHT_RUDDER_MIN_PEDAL = 0.02
 
 
 @dataclasses.dataclass
@@ -2688,6 +2698,52 @@ def flat_turn_problems(output: str) -> list[str]:
     return problems
 
 
+def light_rudder_problems(gun: bool) -> Callable[[str], list[str]]:
+    """Light rudder (T.O.R.E, John, 2026-12-21): the run releases on its first pass and steers on the
+    pedal (at least LIGHT_RUDDER_MIN_PEDAL). A gun run (`gun`) from LIGHT_RUDDER_LEAD_S seconds before
+    its first burst to its last: its bank stays within LIGHT_RUDDER_GUN_MAX_BANK_DEG, never swinging
+    across 5 degrees each way, and the target is hurt. Otherwise the pedal is read on the attack
+    before the first release and the bank in the last LIGHT_RUDDER_LAST_S seconds before it stays
+    within LIGHT_RUDDER_ROCKET_MAX_BANK_DEG."""
+
+    def check(output: str) -> list[str]:
+        runs = parse_runs(output)
+        if len(runs) != 1:
+            return [f"expected one strike run, got {len(runs)}"]
+        run = runs[0]
+        releases = run.times("RELEASE")
+        first = run.first("RELEASE")
+        if first is None or first.get("pass") != "1":
+            return [f"no release on the first pass ({first.get('pass') if first else 'none'})"]
+        attack = [st for st in run.of("STEER") if st.get("activity") == "Attacking"]
+        if gun:
+            pedalled = held = [st for st in attack
+                               if releases[0] - LIGHT_RUDDER_LEAD_S <= number(st.get("t")) < releases[-1]]
+            most_bank = LIGHT_RUDDER_GUN_MAX_BANK_DEG
+        else:
+            pedalled = [st for st in attack if number(st.get("t")) < releases[0]]
+            held = [st for st in pedalled if number(st.get("t")) >= releases[0] - LIGHT_RUDDER_LAST_S]
+            most_bank = LIGHT_RUDDER_ROCKET_MAX_BANK_DEG
+        if not held:
+            return ["no steering trace before the release"]
+        problems = []
+        pedal = max(abs(number(st.get("yaw", "0"))) for st in pedalled)
+        if pedal < LIGHT_RUDDER_MIN_PEDAL:
+            problems.append(f"the most pedal was {pedal:.3f}, want at least {LIGHT_RUDDER_MIN_PEDAL}")
+        bank = max(abs(number(st.get("bank"))) for st in held)
+        if bank > most_bank:
+            problems.append(f"banked {bank:.1f} degrees, want at most {most_bank}")
+        if gun:
+            swings = bank_swings(held, 5.0)
+            if swings:
+                problems.append(f"the bank swung across 5 degrees each way {swings} times while tracking")
+            if not _target_hurt(run):
+                problems.append(f"the target is unhurt ({run.summary.get('target_hp')})")
+        return problems
+
+    return check
+
+
 def pilot_run(theater: str, stem: str, *rest: str) -> list[str]:
     return ["--a2g-run", theater, stem, "--pilot", "ai", *rest]
 
@@ -3006,6 +3062,28 @@ def scenarios() -> list[Scenario]:
               "the release the moving column's aim jumps about 300 ft across: before the flat turns the B-52 "
               "banked 25 degrees for it, now it yaws onto the line on the rudder with the wings within a "
               "quarter of a degree of level, and releases on the first pass.",
+    ))
+    # Light rudder (T.O.R.E, John, 2026-12-21: "yes lightly, and within reason"): the other attack runs'
+    # fine corrections use half the pedal.
+    extra.append(Scenario(
+        name="ai-strike-rudder-strafe", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--unit", STRAFE_UNIT, "--aircraft", "a10", "--load", "GAU8",
+                       "--seconds", "90", "--skill", "2", "--profile", "strafe", "--steer-trace"),
+        timeout=600, expect=[r"STEER", r"RELEASE", r"IMPACT"], check=light_rudder_problems(gun=True),
+        notes="An AI A-10's GAU-8 gun run on the column's lighter vehicle at skill 2. Its tracking trims the "
+              "last degree on the rudder: before, the roll and pull weaved the bank across 5 degrees each "
+              "way three times, up to 15 degrees, while the bursts walked on; now the bank stays within "
+              "1 degree with no swing, and the vehicle is hurt as before (killed since the rudder).",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-rudder-rockets", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "a4e", "--load", "LAU61", "--seconds", "120", "--skill", "2",
+                       "--profile", "straight", "--offset", "1500", "--steer-trace"),
+        timeout=600, expect=[r"STEER", r"RELEASE"], check=light_rudder_problems(gun=False),
+        notes="An AI A-4E's straight LAU-61 run at skill 2, starting 1,500 ft off the attack line. Before the "
+              "light rudder its cue never settled into the circle and it fired nothing; now the rudder "
+              "damps its capture of the line, its wings are within half a degree of level in the last 6 s "
+              "and it fires on its first pass.",
     ))
     # T26-6: the Tu-26's belly bay (T26-5) with its own grid; the AI's cells are the human's.
     extra.append(Scenario(

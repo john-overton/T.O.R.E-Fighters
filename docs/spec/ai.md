@@ -1593,8 +1593,16 @@ with one exception: since 2026-12-21 a committed level, laydown or fast-high
 bomb run makes its fine corrections as flat rudder turns with the wings held
 level (opinionated, T.O.R.E, John, 2026-12-21: real bombers made the final
 bomb-run corrections that way; the law and its numbers are fitted, agent;
-[flat rudder turns](ai-strike.md#how-the-ai-flies-a-pass)). Every other motion,
-air-to-air included, leaves the pedal centred.
+[flat rudder turns](ai-strike.md#how-the-ai-flies-a-pass)). Since the same
+day the other attack runs (straight bomb and rocket runs, rocket dives and
+pop-ups, gun runs on the ground, guided and seeker store runs) make theirs on
+the rudder lightly: half the pedal, wings level on the bank law or only
+trimming what the roll and pull leaves, never beyond 5 degrees of error
+(opinionated, T.O.R.E, John, 2026-12-21: "yes lightly, and within reason";
+fitted, agent; [light rudder](ai-strike.md#how-the-ai-flies-a-pass)). One law
+flies every use, each a parameter set (`steering_adapter::fine_turn`,
+`RudderLaw`, `FineRudder`). Every other motion, air-to-air gun tracking
+included, leaves the pedal centred.
 For the researched model, this includes its flap-adjusted minimum speed,
 continuous low-speed positive-G ceiling, current flap lift and carried mass.
 Using the clean-aircraft mapping with flaps extended caused repeated floating
