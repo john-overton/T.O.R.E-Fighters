@@ -2656,3 +2656,31 @@ fn a_committed_run_round_trips_through_a_checkpoint() {
     assert_eq!(twin, strike);
     assert!(twin.holds_run(tick));
 }
+
+/// LINEUP (2026-12-21): a pointed cue far short of its aim divides its miss
+/// by the aim's distance, so the track turns by the angle the aim really
+/// lies off it, not several times that; near the aim the cue's own range,
+/// the pointing the release gate was fitted on, is kept.
+#[test]
+fn a_far_short_cue_points_by_the_aims_distance() {
+    // A level run 12 nm out: the cue 23,000 ft ahead, the aim 73,000 ft.
+    let far = cue_point_range_ft(23_000., 73_000.);
+    assert_eq!(far, 73_000. - CUE_POINT_NEAR_FT);
+    // A 2,000 ft miss across: under 2 degrees, where the cue's range alone
+    // made it nearly 5.
+    let turn = 2_000f64.atan2(far).to_degrees();
+    assert!(turn < 1.8, "{turn}");
+    // The last stretch before the gate is unchanged.
+    for aim in [23_000., 25_000., 23_000. + CUE_POINT_NEAR_FT] {
+        assert_eq!(cue_point_range_ft(23_000., aim), 23_000.);
+    }
+    // The range rises without a step as the aim draws away from the cue.
+    let mut last = cue_point_range_ft(23_000., 23_000.);
+    for step in 0..1_000 {
+        let range = cue_point_range_ft(23_000., 23_000. + step as f64 * 100.);
+        assert!(range >= last && range - last <= 100. + 1e-9);
+        last = range;
+    }
+    // Never under the floor.
+    assert_eq!(cue_point_range_ft(200., 300.), CUE_POINT_MIN_RANGE_FT);
+}
