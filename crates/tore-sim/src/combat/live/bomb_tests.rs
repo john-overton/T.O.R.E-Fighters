@@ -446,6 +446,22 @@ fn the_mean_path_lands_on_the_predicted_point_within_a_foot() {
 }
 
 #[test]
+fn a_crosswind_carries_the_live_store_to_the_sights_prediction() {
+    let mut s = carrying(mk82(), 2, [0.; 3]);
+    s.devices.wind = [20., 0., 0.];
+    let launcher = pass(5_000., 450., 0.);
+    step(&mut s, false, launcher);
+    let sight = s.own().delivery.as_ref().unwrap().ccip.unwrap();
+    assert!(sight.impact[0] > sight.release.position[0] + 10.);
+    step(&mut s, true, launcher);
+    // Compare the live fall to the mean path without release scatter.
+    s.bombs
+        .insert(s.projectiles[0].id, BombMotion::new(sight.release));
+    fall(&mut s, 30.);
+    assert!(horizontal(ground_bursts(&s)[0], sight.impact) < 1.);
+}
+
+#[test]
 fn every_bomb_scatters_within_one_and_a_half_degrees_and_lands_inside_the_predicted_spread() {
     let mut s = carrying(mk82(), 200, [0.; 3]);
     let launcher = pass(5_000., 450., -20.);
@@ -644,6 +660,7 @@ fn a_bomb_pack_survives_a_checkpoint_mid_fall_and_lands_identically() {
     let mut w = mk82();
     w.burst.game_rounds_in_burst = 6;
     let mut s = carrying(w, 3, [0.; 3]);
+    s.devices.wind = [20., 0., -8.];
     step(&mut s, true, pass(4_000., 420., -15.));
     for _ in 0..90 {
         step(&mut s, false, away());

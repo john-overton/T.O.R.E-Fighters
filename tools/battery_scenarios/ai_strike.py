@@ -40,8 +40,9 @@ import dataclasses
 import math
 import re
 from collections.abc import Callable
+from statistics import median
 
-from battery import Scenario, Step
+from battery import Drive, Scenario, Step
 from battery_scenarios.a2g_guided import IMPACT as A2G_IMPACT, KILL as A2G_KILL, RELEASE as A2G_RELEASE, SIGHT as A2G_SIGHT, TARGET as A2G_TARGET
 from battery_scenarios.a2g_missiles import STRAIGHT_FLUSH
 
@@ -2744,6 +2745,39 @@ def light_rudder_problems(gun: bool) -> Callable[[str], list[str]]:
     return check
 
 
+def level_wind_problems(calm: str, windy: str) -> list[str]:
+    """Compare the same eight-store level pass with and without a crosswind."""
+    medians = []
+    for label, output, east in (("calm", calm, 0), ("wind", windy, 20)):
+        runs = parse_runs(output)
+        if len(runs) != 1:
+            return [f"{label}: want one level run, got {len(runs)}"]
+        run = runs[0]
+        wind = run.first("WIND") or {}
+        if number(wind.get("east_fps")) != east:
+            return [f"{label}: expected {east} ft/s eastward wind, got {wind}"]
+        if (run.first("PROFILE") is None or run.of("PROFILE")[-1].get("name") != "level"
+                or len(run.of("RELEASE")) != 8 or run.of("LOST")):
+            return [f"{label}: expected a surviving level pass with eight releases"]
+        misses = [number(i.get("miss_ft")) for i in run.of("IMPACT")]
+        if len(misses) != 8 or not all(math.isfinite(m) and m >= 0 for m in misses):
+            return [f"{label}: expected eight measured impacts, got {misses}"]
+        medians.append(median(misses))
+    # Allow one Experienced aim radius for the different release ticks and scatter draws.
+    if abs(medians[1] - medians[0]) > CIRCLE_FT[2]:
+        return [f"median miss changed from {medians[0]:.1f} ft in calm to {medians[1]:.1f} ft in wind"]
+    return []
+
+
+def drive_level_wind(d: Drive) -> None:
+    def fly(label: str, speed: int) -> str:
+        d.env["TORE_WIND"] = f"90,{speed}"
+        return d.run(label, [d.app, *d.scenario.args], timeout=450).text()
+
+    for problem in level_wind_problems(fly("calm", 0), fly("wind", 20)):
+        d.problem(problem)
+
+
 def pilot_run(theater: str, stem: str, *rest: str) -> list[str]:
     return ["--a2g-run", theater, stem, "--pilot", "ai", *rest]
 
@@ -3018,6 +3052,11 @@ def scenarios() -> list[Scenario]:
         first, steps, wants = run_list(entries)
         extra.append(Scenario(name=name, lane="flight", args=first, timeout=timeout, then=steps,
                               check=lambda out, wants=wants: strike_problems(out, wants), notes=notes))
+    extra.append(Scenario(
+        name="ai-strike-level-wind", lane="flight", args=heavy[0][0], timeout=900, driver=drive_level_wind,
+        notes="The same C-130 level stick in calm and a 20 ft/s crosswind. Median misses must stay "
+              "within one Experienced aim radius of each other.",
+    ))
     # B2-9: the first heavy bomber with its own bays (docs/formats/aircraft-variety.md, "B-2 ordnance,
     # missions, multiplayer and replay").
     extra.append(Scenario(

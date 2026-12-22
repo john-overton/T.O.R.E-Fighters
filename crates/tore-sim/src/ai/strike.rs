@@ -3539,13 +3539,15 @@ pub fn laydown_height_ft(store: &Store, speed_fps: f64) -> f64 {
 }
 
 fn laydown_height_at(store: &Store, speed_fps: f64, ground: f64) -> f64 {
+    // This nominal height table has only a speed and no flight direction.
+    // The live LOW and FRAG release checks use the actual wind.
     let safe = |height: f64| {
         let release = crate::combat::ballistics::ReleaseState {
             position: [0., ground + height, 0.],
             velocity: [0., 0., speed_fps],
             body: store.bomb_body,
         };
-        let Some(impact) = crate::combat::ballistics::impact_at(release, ground) else {
+        let Some(impact) = crate::combat::ballistics::impact_at(release, ground, [0.; 3]) else {
             return false;
         };
         let fall = impact.seconds;

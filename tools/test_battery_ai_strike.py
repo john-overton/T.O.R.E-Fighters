@@ -646,6 +646,18 @@ class ScenarioTests(unittest.TestCase):
         for name, sc in self.scenarios.items():
             self.assertEqual(sc.known_failure, "", name)
 
+    def test_level_wind_compares_complete_sticks_in_the_requested_wind(self):
+        def stick(east, misses):
+            return run(profile="level", named="level", releases=range(8),
+                       impacts=list(enumerate(misses, 30)), egress=40,
+                       extra=[f"ai-strike: WIND east_fps={east} north_fps=0.00"])
+
+        calm = stick(0, [100] * 8)
+        self.assertEqual(s.level_wind_problems(calm, stick(20, [120] * 7 + [1200])), [])
+        self.assertTrue(s.level_wind_problems(calm, stick(20, [300] * 8)))
+        self.assertTrue(s.level_wind_problems(calm, stick(20, [100] * 7)))
+        self.assertTrue(s.level_wind_problems(calm, calm))
+
     def test_the_plan_s_scenarios_exist(self):
         want = {"ai-strike-bombs", "ai-strike-rockets", "ai-strike-maverick", "ai-strike-jdam", "ai-sead-harm",
                 "ai-strike-defended", "ai-strike-heli", "ai-strike-ac130", "ai-strike-laser-self",

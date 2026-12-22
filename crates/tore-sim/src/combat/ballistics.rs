@@ -199,9 +199,20 @@ impl ReleaseState {
         height: f64,
         body: Body,
     ) -> Self {
+        Self::onto_body_in_wind(target, direction, speed, height, body, [0.; 3])
+    }
+
+    pub fn onto_body_in_wind(
+        target: Vector,
+        direction: Vector,
+        speed: f64,
+        height: f64,
+        body: Body,
+        wind: Vector,
+    ) -> Self {
         let mut aimed = Self::new([0., target[1] + height, 0.], direction, speed);
         aimed.body = body;
-        let impact = impact_at(aimed, target[1]);
+        let impact = impact_at(aimed, target[1], wind);
         let point = impact.map_or([0.; 3], |i| i.position);
         Self {
             body,
@@ -241,6 +252,16 @@ impl BombMotion {
         }
     }
     pub fn advance(&mut self, tick: u64) {
+        self.advance_in_wind(tick, [0.; 3]);
+    }
+    /// The steady mission wind is already shared by all machines. Keep it
+    /// out of the stored motion. A blind guided store keeps its own model.
+    pub fn advance_in_wind(&mut self, tick: u64, wind: Vector) {
+        let wind = if self.body.steering != 0 || wind == [0.; 3] {
+            [0.; 3]
+        } else {
+            wind
+        };
         if tick < self.tick {
             self.tick = 0;
             self.flight = Flight {
@@ -249,7 +270,7 @@ impl BombMotion {
             };
         }
         while self.tick < tick {
-            self.flight.step(self.body, self.tick, None);
+            self.flight.step_in_wind(self.body, self.tick, None, wind);
             self.tick += 1;
         }
     }
@@ -287,18 +308,25 @@ impl BombMotion {
         self.impact(&|_, _| ground).map(|i| i.seconds)
     }
     pub fn impact(&self, ground: &impl Fn(f64, f64) -> f64) -> Option<Impact> {
+        self.impact_in_wind([0.; 3], ground)
+    }
+    pub fn impact_in_wind(
+        &self,
+        wind: Vector,
+        ground: &impl Fn(f64, f64) -> f64,
+    ) -> Option<Impact> {
         let m = *self;
         let above = m.flight.position[1] - ground(m.flight.position[0], m.flight.position[2]);
         if above <= 0. {
             return None;
         }
-        Self::crossing(m, ground)
+        Self::crossing(m, wind, ground)
     }
     /// The first terrain crossing after `m`'s tick, stepping on from it.
-    fn crossing(mut m: Self, ground: &impl Fn(f64, f64) -> f64) -> Option<Impact> {
+    fn crossing(mut m: Self, wind: Vector, ground: &impl Fn(f64, f64) -> f64) -> Option<Impact> {
         while (m.tick as f64) < MAX_SECONDS / DT {
             let before = m.flight.position;
-            m.advance(m.tick + 1);
+            m.advance_in_wind(m.tick + 1, wind);
             let p = m.flight.position;
             let next = p[1] - ground(p[0], p[2]);
             if next <= 0. {
@@ -414,7 +442,7 @@ impl FallCursor {
         if stored.flight.position[1] - ground <= 0. {
             return None;
         }
-        BombMotion::crossing(self.motion, &|_, _| ground).map(|i| i.seconds)
+        BombMotion::crossing(self.motion, [0.; 3], &|_, _| ground).map(|i| i.seconds)
     }
 }
 
@@ -454,10 +482,19 @@ pub struct Impact {
     pub seconds: f64,
 }
 
-/// Mean impact without scatter, at the first terrain crossing of the shared
-/// flight model. The release includes the selected store's body parameters.
+/// Still-air reference, also used by guided and jettisoned stores.
 pub fn predict_impact(release: ReleaseState, ground: impl Fn(f64, f64) -> f64) -> Option<Impact> {
-    terrain_impact(release, &ground)
+    predict_impact_in_wind(release, [0.; 3], ground)
+}
+
+/// Mean impact without scatter. The computer holds the true wind at the
+/// aircraft through the fall (opinionated, T.O.R.E, John, 2026-12-22).
+pub fn predict_impact_in_wind(
+    release: ReleaseState,
+    wind: Vector,
+    ground: impl Fn(f64, f64) -> f64,
+) -> Option<Impact> {
+    BombMotion::new(release).impact_in_wind(wind, &ground)
 }
 
 /// Flat-ground reference using the shared flight model and the height under
@@ -465,22 +502,22 @@ pub fn predict_impact(release: ReleaseState, ground: impl Fn(f64, f64) -> f64) -
 /// terrain assumption, not its former vacuum equation, for diagnostics.
 pub fn predict_impact_flat(
     release: ReleaseState,
+    wind: Vector,
     ground: impl Fn(f64, f64) -> f64,
 ) -> Option<Impact> {
-    impact_at(release, ground(release.position[0], release.position[2]))
-}
-
-/// First terrain crossing on the shared integration grid.
-pub fn terrain_impact(release: ReleaseState, ground: &impl Fn(f64, f64) -> f64) -> Option<Impact> {
-    BombMotion::new(release).impact(ground)
+    impact_at(
+        release,
+        ground(release.position[0], release.position[2]),
+        wind,
+    )
 }
 
 /// Where the mean path of `release` comes down to the height `height`: the
 /// level T and the AI's release judge a bomb against its target's ground
 /// this way, so a target higher or lower than the ground under the release
 /// point is still hit (slice ST-LV). `None` when the path never gets there.
-pub fn impact_at(release: ReleaseState, height: f64) -> Option<Impact> {
-    BombMotion::new(release).impact(&|_, _| height)
+pub fn impact_at(release: ReleaseState, height: f64, wind: Vector) -> Option<Impact> {
+    predict_impact_in_wind(release, wind, |_, _| height)
 }
 
 #[cfg(test)]
