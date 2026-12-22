@@ -479,6 +479,11 @@ pub const FLARE_SETTLE_S: f64 = 4.0;
 pub const FINAL_TERRAIN_CLEARANCE_FT: f64 = 40.0;
 /// Fitted: wings held level below this wheel height.
 pub const WINGS_LEVEL_HEIGHT_FT: f64 = 50.0;
+/// Fitted (agent, 2026-12-21): the landing's decrab begins this many seconds
+/// before the touchdown at the present sink ([`decrab_share`]).
+pub const DECRAB_START_S: f64 = 2.0;
+/// Fitted (agent, 2026-12-21): and is whole this many seconds before it.
+pub const DECRAB_FULL_S: f64 = 0.5;
 /// Fitted: final lateral look-ahead bounds (a quarter of the remaining
 /// distance) and the largest intercept angle.
 pub const FINAL_LOOKAHEAD_MIN_FT: f64 = 1500.0;
@@ -752,6 +757,10 @@ pub struct AirGuidance {
     pub terrain_floor: bool,
     /// Full military power regardless of the speed error.
     pub full_power: bool,
+    /// The approach and final, gear down: the landing's rudder
+    /// ([`super::steering_adapter::FineRudder::Landing`]) and its decrab;
+    /// `None` is general flight.
+    pub landing: Option<super::steering_adapter::LandingRudder>,
 }
 
 /// One tick's airfield output.
@@ -1138,6 +1147,18 @@ impl Sequence {
         self.runway
             .anchors
             .map_or(self.runway.heading_from(self.end), |a| a.takeoff_heading)
+    }
+
+    /// The course of the runway this sequence departs or lands on,
+    /// degrees.
+    pub fn course_deg(&self) -> f64 {
+        self.course().to_degrees()
+    }
+
+    /// Where `position` lies from the landing point: feet along the course
+    /// and feet right of the centre line.
+    pub fn landing_frame(&self, position: [f64; 3]) -> (f64, f64) {
+        self.frame(position, self.landing_point())
     }
 
     fn course(&self) -> f64 {
@@ -1818,6 +1839,7 @@ impl Sequence {
                     wings_level: height < WINGS_LEVEL_HEIGHT_FT,
                     terrain_floor: false,
                     full_power: true,
+                    landing: None,
                 });
                 command.brakes = false;
                 command.gear_down = !(complete || slow && height >= SLOW_CLIMB_GEAR_UP_FT);
@@ -1857,6 +1879,7 @@ impl Sequence {
                     wings_level: false,
                     terrain_floor: true,
                     full_power: true,
+                    landing: None,
                 });
                 command.gear_down = height < GO_AROUND_GEAR_UP_FT;
                 command.flaps_down = s.speed_fps < flaps_speed(s);
@@ -1880,7 +1903,12 @@ impl Sequence {
                     _ if self.leg == 0 => self.marshal_speed(s),
                     _ => self.marshal_speed(s).min(GATE_SPEED_LIMIT_FPS),
                 };
-                command.control = Control::Air(fly_to(s, self.gate(self.leg), speed));
+                // Gear down on the gates: the landing's rudder lines up the
+                // last few degrees (T.O.R.E, John, 2026-12-21).
+                command.control = Control::Air(AirGuidance {
+                    landing: Some(super::steering_adapter::LandingRudder::default()),
+                    ..fly_to(s, self.gate(self.leg), speed)
+                });
                 self.flaps_up = self.flaps_up && s.speed_fps >= flaps_speed(s);
                 command.flaps_down = !self.flaps_up;
             }
@@ -1944,6 +1972,10 @@ impl Sequence {
                     wings_level: height < WINGS_LEVEL_HEIGHT_FT,
                     terrain_floor: false,
                     full_power: false,
+                    landing: Some(super::steering_adapter::LandingRudder {
+                        crab_deg: correction.to_degrees(),
+                        decrab: decrab_share(height, s.velocity[1]),
+                    }),
                 });
                 command.flaps_down = !self.flaps_up;
             }
@@ -2191,7 +2223,24 @@ fn fly_to(s: &Situation, target: [f64; 3], speed: f64) -> AirGuidance {
         wings_level: false,
         terrain_floor: true,
         full_power: false,
+        landing: None,
     }
+}
+
+/// The landing's decrab (opinionated, T.O.R.E, John, 2026-12-21: crab on
+/// the approach, then take the crab out with rudder before the touchdown;
+/// the timing is fitted, agent): none until the wheels are
+/// [`DECRAB_START_S`] from the runway at the present sink, all of it from
+/// [`DECRAB_FULL_S`], and only with the wings held level (below
+/// [`WINGS_LEVEL_HEIGHT_FT`]). The side force turns the path toward the nose
+/// within about a second, so a decrab begun earlier lets the aircraft drift
+/// downwind before it touches.
+pub fn decrab_share(height_ft: f64, vertical_fps: f64) -> f64 {
+    if height_ft >= WINGS_LEVEL_HEIGHT_FT {
+        return 0.0;
+    }
+    let to_touchdown = height_ft.max(0.0) / (-vertical_fps).max(1.0);
+    ((DECRAB_START_S - to_touchdown) / (DECRAB_START_S - DECRAB_FULL_S)).clamp(0.0, 1.0)
 }
 
 /// Spec-derived taxi speed by heading error: 50 ft/s under 5 degrees,

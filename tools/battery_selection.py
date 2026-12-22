@@ -136,7 +136,7 @@ FAMILIES: dict[str, tuple[str, tuple[str, ...]]] = {
         (
             "ai-takeoff-*", "ai-theater-*", "ai-ground-*", "ai-rtb-*", "ai-ils-*",
             "ai-long-ground-land", "ai-lost-lead-*", "ai-airfield-taxi-*", "ai-merged-airfield-*", "ai-heavy-*", "ai-enemy-ground-start-*",
-            "ai-heli-*", "ai-stovl-*", "ai-v22-*", "ai-records-*",
+            "ai-heli-*", "ai-stovl-*", "ai-v22-*", "ai-records-*", "ai-land-crosswind-*",
         ),
     ),
     "ai-lead": (

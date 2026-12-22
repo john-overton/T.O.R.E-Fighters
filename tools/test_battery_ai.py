@@ -98,6 +98,27 @@ class ProbeCheckTests(unittest.TestCase):
         self.assertTrue(all(n.startswith("ai-") for n in names))
         self.assertGreater(len(names), 300)
 
+class CrosswindLandingTests(unittest.TestCase):
+    """The landing's rudder (2026-12-21): `WHEELS ON` is judged for heading and side speed."""
+
+    WHEELS = ("t=27978 (233.2s) WHEELS ON Friendly 1-2 heading_deg={h} track_deg=-2.08 drift_deg=-2.98 "
+              "side_fps={s} cross_ft=-7.0 sink_fps=6.0 kt=109 bank_deg=-0.4 phase=Final\n")
+
+    def check(self, heading: str, side: str, extra: str = "") -> list[str]:
+        return ai.crosswind_landing(2.0, 12.0)(CLEAN + self.WHEELS.format(h=heading, s=side) + extra)
+
+    def test_an_aligned_touchdown_passes(self):
+        self.assertEqual(self.check("0.90", "-9.6"), [])
+
+    def test_a_crabbed_or_sliding_touchdown_fails(self):
+        self.assertTrue(any("degrees off the runway" in p for p in self.check("-5.68", "9.6")))
+        self.assertTrue(any("sideways" in p for p in self.check("0.5", "20.0")))
+
+    def test_a_go_around_or_no_touchdown_fails(self):
+        self.assertIn("went around", self.check("0.1", "1.0", "t=1 (0.0s) GO-AROUND Friendly 1-2 #1: agl=384\n"))
+        self.assertIn("no WHEELS ON line for Friendly 1-2", ai.crosswind_landing(2.0, 12.0)(CLEAN))
+
+
 class ShortStripTests(unittest.TestCase):
     """John, 2026-09-30: no ground start on a short strip, and since slice AL1 none at a Redfor
     field, so no AI scenario or fuzz seed uses one."""

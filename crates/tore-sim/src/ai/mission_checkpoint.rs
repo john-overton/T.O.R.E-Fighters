@@ -197,8 +197,9 @@ impl Checkpoint for AiActor {
         // `adapter`: per-tick scratch and a report. Its `last_requested` is
         // written by `ControlAdapter::controls` for tests and reporting and
         // read by nothing in the simulation. Its `gun_aim`, `strike_handling`,
-        // defensive handling and wind are cleared by `step_actor` before
-        // anything else and set again before `controls`, in the same step.
+        // defensive handling, wind, `rudder_use` and `landing` (2026-12-21)
+        // are cleared by `step_actor` before anything else and set again
+        // before `controls`, in the same step.
         //
         // `trace` and `journal_memory`: why-records.
         let AiActor {
