@@ -1440,7 +1440,9 @@ and is open to change.
 
 15. **Wind knowledge (opinionated, T.O.R.E, John, 2026-12-22).** Should
     older aircraft estimate wind less accurately? All currently use the
-    [same wind information](#skill-and-release-precision).
+    [same wind information](#skill-and-release-precision). Answered (John,
+    2026-12-22): older aircraft's bombing computers know the wind too, for
+    now; every release computer uses the true wind at the aircraft.
 
 ## Source notes
 
