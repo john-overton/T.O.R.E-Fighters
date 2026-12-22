@@ -8468,6 +8468,9 @@ struct ProbeWatch {
     /// A vertical type's wheels last tick (slice H2): on the ground, sink
     /// ft/s and ground speed kt, for its `TOUCHDOWN` line.
     wheels: std::collections::BTreeMap<u32, (bool, f64, f64)>,
+    /// A conventional landing's last airborne tick on its final (2026-12-21,
+    /// the landing's rudder), for its `WHEELS ON` line.
+    final_wheels: std::collections::BTreeMap<u32, (bool, String)>,
     /// `--probe-redfor`: the player's wing is Enemy Wing 1 and the player
     /// flies this plane, not plane 0.
     redfor: Option<u32>,
@@ -8671,6 +8674,51 @@ impl ProbeWatch {
                 self.wheels.insert(slot.id, now);
             } else {
                 self.wheels.remove(&slot.id);
+            }
+            // A conventional landing's touchdown (2026-12-21): how well the
+            // wheels met the runway, from the last tick before they touched
+            // (the tyres straighten the path at once). Heading and track
+            // are degrees right of the runway's course, drift the track
+            // less the heading, side speed the ground velocity across the
+            // body (the touchdown rule's), cross feet right of the centre
+            // line.
+            if let Some(sequence) = actor.airfield().filter(|s| {
+                s.lift() == tore_sim::ai::airfield::Lift::Conventional
+                    && !s.is_departure()
+                    && matches!(s.phase(), Phase::Final | Phase::Rollout)
+            }) {
+                let wheels = f.research.as_ref().is_some_and(|r| r.on_ground);
+                if let Some((false, before)) = self.final_wheels.get(&slot.id)
+                    && wheels
+                {
+                    println!(
+                        "t={tick} ({seconds:.1}s) WHEELS ON {} {before} phase={:?}",
+                        slot.label(),
+                        sequence.phase()
+                    );
+                }
+                let course = sequence.course_deg();
+                let off = |deg: f64| (deg - course + 540.).rem_euclid(360.) - 180.;
+                let heading = off(f.yaw.to_degrees());
+                let track = off(f.velocity[0].atan2(f.velocity[2]).to_degrees());
+                let basis = tore_sim::attitude::Basis::new(f.yaw, f.pitch, f.bank);
+                let side = tore_sim::attitude::dot(f.velocity, basis.right);
+                let (_, cross) = sequence.landing_frame(f.position);
+                self.final_wheels.insert(
+                    slot.id,
+                    (
+                        wheels,
+                        format!(
+                            "heading_deg={heading:.2} track_deg={track:.2} drift_deg={:.2} side_fps={side:.1} cross_ft={cross:.1} sink_fps={:.1} kt={:.0} bank_deg={:.1}",
+                            track - heading,
+                            -f.velocity[1],
+                            f.speed / 1.68781,
+                            f.bank.to_degrees()
+                        ),
+                    ),
+                );
+            } else {
+                self.final_wheels.remove(&slot.id);
             }
             if !actor.alive() || f.crashed {
                 continue;

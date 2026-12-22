@@ -52,6 +52,12 @@ HIT_REACTION_CODES = frozenset(
 EVENT = re.compile(r"^t=(\d+) \(([\d.]+)s\) (?:destroyed: (\S+ \d-\d)|(\S+ \d-\d) pilot ejected)", re.M)
 HAZARDS = re.compile(r"^AI probe liftoff gaps: \[(.*?)\] hazards_open=(\d+)", re.M)
 PHASES = re.compile(r"^AI probe phases: (\S+ \d-\d): (.*)$", re.M)
+# A conventional landing's touchdown (2026-12-21): the last airborne tick of Friendly 1-2's final.
+WHEELS_ON = re.compile(
+    r"^t=\d+ \([\d.]+s\) WHEELS ON Friendly 1-2 heading_deg=(-?[\d.]+) track_deg=-?[\d.]+ "
+    r"drift_deg=-?[\d.]+ side_fps=(-?[\d.]+) ",
+    re.M,
+)
 # The AI probe's line for a wing whose human leader was lost (John's decision
 # of 2026-09-30, docs/spec/ai.md "Mission of opportunity after a lost human leader").
 OPPORTUNITY_HOME = re.compile(r"^t=\d+ \([\d.]+s\) mission of opportunity: (\S+ \d-\d) leads, returning to base \((.*)\)$", re.M)
@@ -1196,7 +1202,30 @@ def heavy_landing(max_touchdown_kt: int, *, pavement: bool = True) -> Callable[[
     return check
 
 
-def probe(name: str, args: list[str], *, ticks: int = 7200, timeout: float = 900, check=None, expect=None, outputs=None, notes: str = "") -> Scenario:
+def crosswind_landing(max_heading_deg: float, max_side_fps: float) -> Callable[[str], list[str]]:
+    """A crosswind landing (the landing's rudder, 2026-12-21): the probe's own checks, no go-around,
+    and Friendly 1-2's wheels touching within `max_heading_deg` of the runway's course and
+    `max_side_fps` of sideways speed (its `WHEELS ON` line, the last airborne tick)."""
+
+    def check(output: str) -> list[str]:
+        problems = checker()(output)
+        if "GO-AROUND" in output:
+            problems.append("went around")
+        m = WHEELS_ON.search(output)
+        if not m:
+            return problems + ["no WHEELS ON line for Friendly 1-2"]
+        heading, side = float(m.group(1)), float(m.group(2))
+        if abs(heading) > max_heading_deg:
+            problems.append(f"the wheels touched {heading} degrees off the runway, want {max_heading_deg} or less")
+        if abs(side) > max_side_fps:
+            problems.append(f"the wheels touched at {side} ft/s sideways, want {max_side_fps} or less")
+        return problems
+
+    return check
+
+
+def probe(name: str, args: list[str], *, ticks: int = 7200, timeout: float = 900, check=None, expect=None, outputs=None, notes: str = "",
+          env: Optional[dict[str, str]] = None) -> Scenario:
     return Scenario(
         name=f"ai-{name}",
         lane="ai",
@@ -1206,6 +1235,7 @@ def probe(name: str, args: list[str], *, ticks: int = 7200, timeout: float = 900
         check=check or checker(),
         outputs=outputs or [],
         notes=notes,
+        env=env or {},
     )
 
 
@@ -1984,6 +2014,21 @@ def scenarios() -> list[Scenario]:
             notes=f"BMB-AI: an airborne {aircraft.upper()} sent home lands at Simferopol (5,532 ft) at {kt} kt or slower "
                   f"with {fuel} lb of fuel, rolls out, clears and parks, on the pavement all the way (the B-52's "
                   "touchdown used to be 140 ft left of the runway's edge: B52-9)."))
+    # The landing's rudder in a crosswind (opinionated, T.O.R.E, John, 2026-12-21; the law and the limits
+    # are fitted, agent): wind from 090 at 20 ft/s straight across Simferopol's runway (course about 360).
+    # The final crabs into the wind and, over the last 2 s before the wheels, the rudder turns the nose
+    # onto the runway (the decrab), so the wheels meet it within 2 degrees and well under the crosswind's
+    # side speed. Before it the F/A-18 touched down 5.7 degrees crabbed at 20 ft/s sideways and the
+    # B-52 went around 460 ft off the centre line, still banked in its line-up. See [`crosswind_landing`].
+    for aircraft, fuel, ticks in (("f18", 4000, 36000), ("b52", 80000, 42000)):
+        out.append(probe(f"land-crosswind-{aircraft}-ukr-a2", [
+            "--theater", "UKR", "--aircraft", aircraft, "--probe-friendly-aircraft", aircraft,
+            "--probe-wing-size", "2", "--probe-wing-order", "600:bug-out", "--probe-fuel", str(fuel),
+            "--separation", "200", "--probe-wing-only", "--probe-pavement"],
+            ticks=ticks, timeout=1800, check=crosswind_landing(2.0, 12.0), expect=[r"WHEELS ON Friendly 1-2 "],
+            env={"TORE_WIND": "90,20"},
+            notes=f"The landing's rudder (2026-12-21): an {aircraft.upper()} sent home lands at Simferopol across a "
+                  "20 ft/s crosswind and decrabs before the wheels touch."))
     # An enemy ground start in single player (slice CL-R): Enemy Wing 1 parks
     # at Kharkiv (UKR 6, a Redfor field) while the player's wing leaves Odesa;
     # the AI pair must start on the ground and be flying at the end.

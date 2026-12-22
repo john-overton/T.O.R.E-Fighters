@@ -491,6 +491,46 @@ struct JournalMemory {
     escort_selection: Option<Option<engagement::Selection>>,
 }
 
+/// The landing's rudder ([`super::steering_adapter::FineRudder::Landing`])
+/// flies only with the gear this far down (fitted, agent, 2026-12-21: the
+/// touchdown rule's own "gear down").
+const GEAR_DOWN_FOR_LANDING_RUDDER: f64 = 0.99;
+
+/// The rudder's use for a step the controller flew (opinionated, T.O.R.E,
+/// John, 2026-12-21; the split is an agent decision): a striker's attack
+/// steer keeps the use its handling names, so a bomb's dive stays centred
+/// as John chose; air-to-air gun tracking trims the pipper; the rest of a
+/// fight (acquiring, pursuing, attacking, defending, evading, breaking)
+/// keeps the pedal centred, as B44 does (keeping the ball centred there too
+/// cut the fight sample's kills by 5% and its gun kills by a third, for a
+/// slip the airframe already holds near zero); any other flight (cruise,
+/// formation, a route, a search, a rejoin, the way home) makes its small
+/// heading corrections on the rudder and keeps the ball centred.
+pub fn rudder_use(
+    strike_steer: bool,
+    gun_tracking: bool,
+    activity: Activity,
+) -> super::steering_adapter::FineRudder {
+    use super::steering_adapter::FineRudder;
+    if strike_steer {
+        FineRudder::Off
+    } else if gun_tracking {
+        FineRudder::AirGun
+    } else if matches!(
+        activity,
+        Activity::Acquiring
+            | Activity::Pursuing
+            | Activity::Attacking
+            | Activity::Defending
+            | Activity::Evading
+            | Activity::Breaking
+    ) {
+        FineRudder::Off
+    } else {
+        FineRudder::Cruise
+    }
+}
+
 impl AiActor {
     pub fn new(setup: ActorSetup) -> Result<Self> {
         let controller =
@@ -1588,6 +1628,19 @@ impl AiActor {
                         &mut fly,
                     )
                 } else {
+                    // The landing's rudder on the approach and final with
+                    // the gear down; any other airfield flight is general
+                    // flight (opinionated, T.O.R.E, John, 2026-12-21).
+                    let [x, _, z] = self.flight.position;
+                    self.adapter.set_wind(surface(x, z).wind);
+                    self.adapter.set_rudder_use(match guidance.landing {
+                        Some(_) if self.flight.gear >= GEAR_DOWN_FOR_LANDING_RUDDER => {
+                            super::steering_adapter::FineRudder::Landing
+                        }
+                        _ => super::steering_adapter::FineRudder::Cruise,
+                    });
+                    self.adapter
+                        .set_landing_rudder(guidance.landing.unwrap_or_default());
                     let adapter = self.adapter.controls(
                         &self.flight,
                         &intent,
@@ -3290,6 +3343,12 @@ impl AiMission {
             .adapter
             .set_strike_handling(super::strike::Handling::PLAIN);
         actor.adapter.set_wind([0.0; 3]);
+        actor
+            .adapter
+            .set_rudder_use(super::steering_adapter::FineRudder::Off);
+        actor
+            .adapter
+            .set_landing_rudder(super::steering_adapter::LandingRudder::default());
         actor.trace.clearance = clearance;
         actor.route_random.clear_log();
         // Every controller shares the tick's one traffic list.
@@ -4114,7 +4173,19 @@ impl AiMission {
             || actor.strike.as_ref().is_some_and(|s| s.bay_demand());
         // 6. Motion through the adapter and this actor's own flight model.
         actor.adapter.set_gun_aim(batch.gun_aim);
-        actor.adapter.set_strike_handling(handling);
+        actor
+            .adapter
+            .set_strike_handling(handling.unwrap_or(super::strike::Handling::PLAIN));
+        // The rudder's use (opinionated, T.O.R.E, John, 2026-12-21): a
+        // striker's attack steer brings its own (or none); gun tracking
+        // trims the pipper; the rest of a fight keeps the pedal centred; any
+        // other flight keeps the ball centred and makes its small heading
+        // corrections on the rudder.
+        actor.adapter.set_rudder_use(rudder_use(
+            handling.is_some(),
+            batch.gun_aim.is_some(),
+            actor.activity,
+        ));
         let defensive =
             actor.controller.defending() && !actor.fire_defending && !actor.is_rotorcraft();
         let reduce_heat = !actor.fire_defending

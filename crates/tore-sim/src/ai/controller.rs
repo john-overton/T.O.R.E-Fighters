@@ -894,7 +894,7 @@ pub struct Controller {
     strike: Option<super::strike::Order>,
     /// How the adapter is to fly the strike steer this step flew (slice
     /// ST-T2); the mission takes it right after the step.
-    strike_handling: super::strike::Handling,
+    strike_handling: Option<super::strike::Handling>,
     /// The bomber pilot's move and the fighter it evades (bomber family
     /// only; always empty for every other family).
     bomber: super::bomber::Pilot,
@@ -1141,7 +1141,7 @@ impl Controller {
             mission_rejoin: None,
             mission_search_bearing: None,
             strike: None,
-            strike_handling: super::strike::Handling::PLAIN,
+            strike_handling: None,
             bomber: super::bomber::Pilot::default(),
             trace: thought::Record::default(),
         })
@@ -1160,10 +1160,10 @@ impl Controller {
     }
 
     /// How the adapter is to fly this step's motion: a striker's attack
-    /// handling when the step flew its steer, else plain. Taken, so it never
-    /// outlives the step (slice ST-T2).
-    pub fn take_strike_handling(&mut self) -> super::strike::Handling {
-        std::mem::take(&mut self.strike_handling)
+    /// handling when the step flew its steer, else `None` (plain). Taken, so
+    /// it never outlives the step (slice ST-T2).
+    pub fn take_strike_handling(&mut self) -> Option<super::strike::Handling> {
+        self.strike_handling.take()
     }
 
     /// The controller flies a B47 defence (a missile or gunfire) now.
@@ -1293,7 +1293,7 @@ impl Controller {
     /// reroll a tactic. A tick that goes backwards is invalid input.
     pub fn step(&mut self, frame: &DecisionFrame<'_>) -> Result<IntentBatch> {
         let strike = self.strike.take();
-        self.strike_handling = super::strike::Handling::PLAIN;
+        self.strike_handling = None;
         match self.last_tick {
             Some(last) if frame.tick < last => {
                 return Err(AiError::InvalidInput("controller tick went backwards"));
@@ -1504,7 +1504,7 @@ impl Controller {
                     Bank::Unconstrained,
                     |deg| Bank::Explicit(deg.round() as i32),
                 );
-            self.strike_handling = steer.handling;
+            self.strike_handling = Some(steer.handling);
             let request = MotionRequest::new(
                 steer.heading_deg.round() as i32,
                 PitchRequest::Explicit(steer.pitch_deg.round() as i32),

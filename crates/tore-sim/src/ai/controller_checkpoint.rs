@@ -253,7 +253,7 @@ crate::checkpoint_struct!(Controller {
     bay_demand = false,
     formation_traffic = std::sync::Arc::default(),
     strike = None,
-    strike_handling = crate::ai::strike::Handling::PLAIN,
+    strike_handling = None,
     trace = crate::ai::thought::Record::default(),
 });
 
