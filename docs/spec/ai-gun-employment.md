@@ -94,6 +94,16 @@ and hit events remain the evidence of physical fire, not the activity label.
 Original alignment tolerance, skill-dependent gun accuracy and tracking policy
 remain unknown. Next research would recover bounded contracts for those behaviors.
 
+Update (2026-12-21): tracking also trims the pipper on the rudder
+(opinionated, T.O.R.E, John, 2026-12-21: "make use of rudder when gunning";
+a departure from retail, whose AI never moves the pedal in flight; fitted,
+agent). The bank and pull still fly the turn; the rudder adds half the pedal
+at most, within 5 degrees of the lead point, reading its error in the bank
+law's own frame (the 0.6 s lead and the aim's heading rate), whole with the
+wings within 30 degrees of level and gone by 60. Across 320 probe fights gun
+hits rose from 1,219 to 1,784 and the pipper's error while firing fell from
+0.32 to 0.24 degrees RMS ([the rudder in flight](ai.md#the-rudder-in-flight-2026-12-21)).
+
 ## Strafing
 
 An AI striker's gun run against a ground target (AI strike round, slice

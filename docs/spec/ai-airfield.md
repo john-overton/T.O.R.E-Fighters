@@ -475,6 +475,9 @@ landing to parking, on the powered-lift physics) and the battery's
 `ai-stovl-ground-start-wing` on the imported data
 ([lane AI](../testing/lane-ai.md)). Retail comparison, broad crosswind
 coverage and multi-wing airport contention remain unmeasured.
+Update (2026-12-21): crosswind landings are now measured for 30 aircraft in
+20 and 30 ft/s crosswinds and checked by `ai-land-crosswind-f18-ukr-a2` and
+`ai-land-crosswind-b52-ukr-a2` ([the landing's rudder](#the-landings-rudder-2026-12-21)).
 
 ## Heavy bombers and aircraft that cannot fly slow clean (BMB-AI, 2026-11-16)
 
@@ -618,3 +621,67 @@ taxi to the parking stand on the pavement (all 114,254 ground samples; takeoff r
 132 kt, parked 812 s), `ai-merged-airfield-su34-wing2`; SU34-8's `ai-heavy-takeoff-su34-gre-a1` and
 `ai-heavy-land-su34-ukr-a2` are the Athens takeoff and the Simferopol landing
 ([evidence](../formats/aircraft-variety.md#su-34-ai-missions-multiplayer-and-replay-su34-9-2026-11-16)).
+
+## The landing's rudder (2026-12-21)
+
+A departure from retail, which never moves the AI's pedal in flight
+(opinionated, T.O.R.E, John, 2026-12-21: "Aircraft should also make use of
+rudder when gunning (in air or ground strafe), landing, and in general flight
+maneuvers"; the law, its gate and its numbers are fitted, agent; the law is
+the AI spec's [rudder in flight](ai.md#the-rudder-in-flight-2026-12-21)).
+
+- **Gate.** The approach and the final (`AirGuidance::landing` is set for
+  them only, never for the climb-out, a go-around or the flight to the
+  marshal) with the gear at least 0.99 down. It replaces the 1.2 times stall
+  gate of the other uses (the bomb runs keep theirs), since the final flies
+  at about 1.1 times its minimum speed, and it allows the explicit wings-level
+  bank held below 50 ft. Not on the ground, below the terrain floor or while
+  defending. Any other airfield flight is general flight (small heading
+  corrections and the ball centred, within the 1.2 times stall gate).
+- **Line-up.** The last few degrees of the line-up are flown flat on the
+  rudder (the whole pedal, wings level, within 5 degrees of error); beyond
+  them the bank law turns as before and the pedal keeps the ball centred.
+- **Crab, then decrab.** The final keeps its crab into the wind (`correction
+  = -asin(crosswind / speed)` in the heading it asks for). The decrab
+  (`airfield::decrab_share`) begins 2 s before the wheels at the present sink
+  (`DECRAB_START_S`) and is whole from 0.5 s (`DECRAB_FULL_S`), and only below
+  the 50 ft wings-level height: the pedal moves from the line-up's turn to
+  holding the nose on the track wanted, whatever slip that takes, so the
+  wheels touch with the nose down the runway. The whole pedal holds about 5
+  degrees of slip, so a bigger crab (a 30 ft/s crosswind at a fighter's final
+  speed is 8 to 10 degrees) is only partly taken out. The side force turns
+  the path toward the nose within about a second, so a decrab begun 3 s out
+  let the aircraft drift 4 to 5 degrees downwind before the wheels, and one
+  begun 1 to 1.5 s out left half the crab. No wing-low bank: the flight
+  model's side force would need about 26 degrees of bank to hold 5 degrees
+  of slip.
+- **Touchdown.** On the ground the airfield's ground rudder (`Control::Ground`,
+  the rollout's centre-line steer and crosswind trim) takes over as before.
+- **Wind.** The airfield's flight now gives the adapter the wind at the
+  aircraft, so its slip is read through the air, as the strike's is.
+
+**Measured** (180 probe landings at Simferopol, UKR, runway course about 360,
+`--probe-wing-order 600:bug-out`: 20 fighters and attack jets with 4,000 lb of
+fuel and the B-52, B-1B, Tu-95, Tu-160, F-111, Su-34, Tu-26, F-117, B-2 and
+C-130 at a landing weight, each in the default weather (about 8 ft/s across),
+calm, and 20 and 30 ft/s straight across from the east and the west, with
+`TORE_WIND`; against 4090aaa5; read at the last airborne tick, from the
+probe's `WHEELS ON` line, and for the base from a measurement-only trace of
+the same tick):
+
+| Wind | Touched down | Heading off the runway, mean (worst) | Drift, track less heading | Side speed, ft/s (worst) | Centre-line offset, ft | Sink, ft/s |
+| --- | --- | --- | --- | --- | --- | --- |
+| All | 165 to 180 of 180 | 4.67 (11.9) to 1.10 (6.3) degrees | 5.06 to 2.54 degrees | 17.8 (30) to 8.9 (22) | 5.6 to 6.1 | 7.0 to 7.0 |
+| Default weather | 30 to 30 | 1.98 to 0.13 | 2.15 to 0.92 | 7.7 to 3.4 | 2.1 to 3.5 | 7.2 to 7.2 |
+| Calm | 28 to 30 | 0.00 to 0.01 | 0 to 0 | 0 to 0 | 0.1 to 0.7 | 7.1 to 7.0 |
+| 20 ft/s | 51 to 60 | 5.2 to 0.65 | 5.6 to 2.35 | 20 to 8.3 | 6.0 to 7.3 | 7.0 to 7.0 |
+| 30 ft/s | 56 to 60 | 8.0 to 2.6 | 8.6 to 4.8 | 30 to 16.8 | 10.0 to 9.2 | 6.8 to 6.9 |
+
+No run went around (15 did before: heavies, calm included, 300 ft or more off
+the centre line within 6,000 ft of the landing point, still banked 33 to 58
+degrees in their line-up, did not land in the run). The track drifts about
+2 degrees downwind in the decrab (0.4 before), so the centre-line offset at the
+wheels is about as before. Every landing aircraft was alive at the end (178
+before: two of the Tu-26's go-arounds, in the 20 and 30 ft/s crosswinds, began
+180 ft up sinking 67 ft/s and hit the ground beside the runway). There are no AI
+carrier landings to compare: the airfield code and the battery have none.
