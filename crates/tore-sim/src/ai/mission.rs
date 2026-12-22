@@ -501,11 +501,12 @@ const GEAR_DOWN_FOR_LANDING_RUDDER: f64 = 0.99;
 /// steer keeps the use its handling names, so a bomb's dive stays centred
 /// as John chose; air-to-air gun tracking trims the pipper; the rest of a
 /// fight (acquiring, pursuing, attacking, defending, evading, breaking)
-/// keeps the ball centred and makes no heading corrections on the rudder
-/// (opinionated, T.O.R.E, John, 2026-12-22; the law is fitted, agent: see
-/// [`super::steering_adapter::RudderLaw::FIGHT`]); any other flight
-/// (cruise, formation, a route, a search, a rejoin, the way home) makes its
-/// small heading corrections on the rudder and keeps the ball centred.
+/// keeps the pedal centred, as B44 does, missile defence included
+/// (opinionated, T.O.R.E, John, 2026-12-22: pilots do not fly to the ball in
+/// a manoeuvring fight, so the ball-centring tried on 2026-12-22 was taken
+/// out); any other flight (cruise, formation, a route, a search, a rejoin,
+/// the way home) makes its small heading corrections on the rudder and keeps
+/// the ball centred.
 pub fn rudder_use(
     strike_steer: bool,
     gun_tracking: bool,
@@ -525,7 +526,7 @@ pub fn rudder_use(
             | Activity::Evading
             | Activity::Breaking
     ) {
-        FineRudder::Fight
+        FineRudder::Off
     } else {
         FineRudder::Cruise
     }
@@ -4178,7 +4179,7 @@ impl AiMission {
             .set_strike_handling(handling.unwrap_or(super::strike::Handling::PLAIN));
         // The rudder's use (opinionated, T.O.R.E, John, 2026-12-21 and
         // 2026-12-22): a striker's attack steer brings its own (or none);
-        // gun tracking trims the pipper; the rest of a fight keeps the ball
+        // gun tracking trims the pipper; the rest of a fight keeps the pedal
         // centred; any other flight keeps the ball centred and makes its
         // small heading corrections on the rudder.
         actor.adapter.set_rudder_use(rudder_use(

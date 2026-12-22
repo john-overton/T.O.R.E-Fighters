@@ -104,6 +104,32 @@ wings within 30 degrees of level and gone by 60. Across 320 probe fights gun
 hits rose from 1,219 to 1,784 and the pipper's error while firing fell from
 0.32 to 0.24 degrees RMS ([the rudder in flight](ai.md#the-rudder-in-flight-2026-12-21)).
 
+Update (2026-12-22): how a round leaves with slip, and the firing moment.
+A gun round, the AI's or a human's, leaves along the barrel (the nose, or a
+slewed mount's rest direction, plus its quarter degree of spread) at its
+launch speed: the larger of the record's initial speed and its share of the
+aircraft's speed, a number, never the aircraft's velocity as a vector
+(`gun_round::Round::release`, `cockpit::release_round`, `combat::launch_speed`).
+The pipper and the AI's lead are worked out the same way
+(`gunsight::solve_observed`: the round's path runs along the launcher's
+forward; `gunnery::solve_mounted`: "Rounds do not carry the aircraft's
+velocity"). So in T.O.R.E slip makes no difference to where the rounds go
+relative to the AI's aim: a slipping aircraft's rounds still leave where the
+pipper says. That is a simplification against a real gun, whose rounds carry
+the aircraft's sideways velocity, and it is why a real pilot centres the ball
+to fire. John asked on 2026-12-22 for the ball to be centred at the moment of
+firing (opinionated, T.O.R.E, John, 2026-12-22). It was tried and measured
+and is **not shipped**, as an agent recommendation pending John's decision:
+with the trigger down (the burst's cycle in `Phase::Fire`) the pedal stopped
+trimming the pipper and drove the slip toward zero at 2 a second inside the
+tracking's 5 degree band (fitted, agent). The slip while firing was already
+small (0.34 degrees RMS) and fell only to 0.31; the bursts grew shorter, as
+the nose drifted off the lead point without the trim, so firing time fell by
+about 15% and rounds by 10% while hits stayed within the noise. The numbers
+are in [the AI lane's record](../testing/lane-ai.md#the-rudder-in-fights-taken-out-and-the-firing-moment-2026-12-22).
+For the rule to matter, rounds would have to carry the aircraft's velocity,
+a change to every gun, the player's included.
+
 ## Strafing
 
 An AI striker's gun run against a ground target (AI strike round, slice
