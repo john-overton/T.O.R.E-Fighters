@@ -1105,6 +1105,11 @@ the flight to the target differs; all 75 pass on both
 
 ## The AI's rudder in fights (2026-12-22)
 
+Update (2026-12-22, later): superseded. John took the ball-centring in
+fights out again the same day, because pilots do not fly to the ball in a
+manoeuvring fight ([below](#the-rudder-in-fights-taken-out-and-the-firing-moment-2026-12-22)).
+The section is kept as the record of the try and of the noise method.
+
 The AI now keeps the ball centred in a fight as well, missile defence
 included, but not while its nose is within a few degrees of the heading it
 wants (opinionated, T.O.R.E, John, 2026-12-22: "Should the AI keep the ball
@@ -1189,3 +1194,126 @@ impacts, kills, egress, losses, target damage) are the same on both.
 `ai/controllers`, `ai/decision-functions`, `combat/*` and `flight/*`, is
 unchanged. The macOS constants were not edited; they are compared on macOS
 only and need refreshing there.
+
+## The rudder in fights taken out, and the firing moment (2026-12-22)
+
+John decided later on 2026-12-22 to take the ball-centring out of fights,
+missile defence included, because pilots do not fly to the ball in a
+manoeuvring fight (opinionated, T.O.R.E, John, 2026-12-22; [the spec's
+row](../spec/ai.md#the-rudder-in-flight-2026-12-21)). A fight away from gun
+tracking keeps the pedal centred again. He also asked for the ball to be
+centred at the moment of firing the gun; that was tried and is not shipped,
+because a round in T.O.R.E does not carry the aircraft's velocity, so slip
+does not move it off the pipper ([how a round
+leaves](../spec/ai-gun-employment.md#physical-bursts-and-aiming)). No
+scenario was added: the change is measured on the samples below and held by
+the lane.
+
+**How it was measured.** The same local probe tally as the section above,
+not committed (kills by shooter and by the last hit's weapon, missile and gun
+shots and hits, losses by side, and per AI aircraft each tick: slip through
+the air, pedal, speed and load by activity, and while the gun's trigger is
+down the slip and the pipper's error from the lead point, the solution's
+miss over its range). Every binary ran each sample with the same settings
+(`--jobs 10`, the same imported profile in RAM, `--keep-failed-data`). The
+noise runs put a constant 0.001 or -0.001 pedal on every step the rudder is
+otherwise centred.
+
+- **The fight sample**: every `ai-fight-*`, `ai-pair-*`, `ai-skill-*`,
+  `ai-mission-*`, `ai-objective-*`, `ai-separation-*` and `ai-fuzz-*`
+  scenario, 446 runs, 395 of them distinct fights on the base.
+- **The gun-tracking sample** (320 runs, a local scenario file, not
+  committed; the 2026-12-21 sample's exact settings were not recorded, so
+  this rebuilds it from its description): ten pairs (F/A-18 v MiG-21, A-4E v
+  Su-25, F-14 v MiG-23, X-31 v Rafale, Su-35 v F-22N, F-16C v MiG-29, MiG-29 v
+  F-15, F-22 v Su-27, MiG-21 v F-4E, Rafale v F/A-18), the enemy at each of
+  the four skills, guns only (`--probe-guns --probe-ai-guns-only
+  --probe-attack 600:10`); per pair and skill a 1v1 (`--probe-fight 1:1`) from
+  head-on, astern and the side at 1 nm for 100 s on the default and on the
+  researched flight model, and a 2v2 and a 4v4 at 2 nm for 120 s on the
+  default model with the wing ordered to attack on contact at 1 s. Most gun
+  kills come from the 4v4s (22 of the 35 without the rule); the 1v1s fire
+  most head-on (3,198 rounds, against 1,117 astern and 888 from the side).
+
+**Fights (base ff40df85 against the change).** Full sample, distinct fights
+in brackets, the two noise runs after them:
+
+| | Base | Change | Noise |
+| --- | --- | --- | --- |
+| Kills | 1,145 (718) | 1,124 (715) | 1,092, 1,109 (714, 711) |
+| Friendly losses, player included | 696 (450) | 707 (451) | 718, 684 (451, 430) |
+| Enemy losses | 756 (489) | 751 (488) | 740, 767 (494, 495) |
+| Missiles fired, hit | 3,254, 2,544 | 3,207, 2,494 | 3,199, 2,497; 3,201, 2,506 |
+| Missile kills | 821 (524) | 788 (514) | 796, 777 (523, 519) |
+| Gun rounds, hits | 3,784, 896 (603) | 4,153, 1,018 (687) | 5,006, 833 (520); 3,500, 782 (561) |
+| Gun kills | 26 (17) | 64 (33) | 33, 74 (24, 30) |
+| Pipper error while firing, RMS | 0.47 degrees | 0.68 | 0.42, 0.70 |
+| Slip while firing, RMS | 0.65 degrees | 0.65 | 0.54, 0.59 |
+| Slip in a fight, RMS, over 2 degrees | 0.87, 3.4% | 0.90, 4.4% | 0.90, 4.6%; 0.91, 4.6% |
+| Slip in the missile defence, RMS, over 2 degrees | 1.28, 7.5% | 1.36, 11.5% | 1.34, 11.4%; 1.37, 11.8% |
+
+The gun numbers swing with the noise (gun kills 33 and 74 in the two noise
+runs), so the change's 64 is not a gain. Distinct fights against the base:
+347 ended with the same losses, 25 better for the friendly side, 17 worse, 6
+mixed; the noise runs 341, 29, 20 and 5, and 341, 32, 19 and 3. By family
+(better, worse, mixed): `ai-fight-*` 6, 6, 1; `ai-fuzz-*` 1, 3, 2;
+`ai-mission-*` 3, 2, 0; `ai-objective-*` 6, 3, 3; `ai-pair-*` 4, 2, 0;
+`ai-separation-*` 1, 0, 0; `ai-skill-*` 4, 1, 0. These are the numbers the
+2026-12-22 try's base gave, and the reverse of its change. All 446 pass on
+every binary.
+
+**The firing moment (the change against the change plus the rule, each with
+its two noise runs).**
+
+| | Without the rule | With it |
+| --- | --- | --- |
+| Slip while firing, RMS | 0.34 (0.35, 0.35) | 0.32 (0.32, 0.31) |
+| Time firing, ticks | 50,506 (53,859, 48,855) | 39,766 (46,964, 41,132) |
+| Rounds | 10,444 (10,518, 10,052) | 9,418 (9,600, 8,952) |
+| Hits | 2,813 (2,983, 2,714) | 2,839 (2,828, 2,729) |
+| Gun kills | 35 (35, 27) | 46 (35, 37) |
+| Pipper error while firing, RMS | 0.35 (0.30, 0.20) | 0.34 (0.26, 0.28) |
+| Runs better, worse, mixed for the friendly side | noise 10, 10, 8 and 10, 10, 4 | 9, 11, 2 (noise 8, 11, 6 and 13, 16, 6) |
+
+The base (ff40df85) gave 11,081 rounds, 3,008 hits, 37 gun kills, a pipper
+error of 0.18 degrees and a slip of 0.33 degrees while firing on this sample.
+The 1v1 runs, which the noise hardly moves, show the rule's effect on its
+own: rounds 5,203 to 4,629, hits 1,464 to 1,429, gun kills 4 and 4. On the
+fight sample 385 of 446 runs were identical with the rule and the rest within
+the noise (gun rounds 4,153 to 3,841, hits 1,018 to 897, gun kills 64 to 59).
+The slip while firing is already a third of a degree; the rule takes off a
+tenth of that, and only shortens the bursts. Not shipped; the trial patch is
+kept outside the repository for John's decision.
+
+**Lane comparison.** The whole AI lane and the 76 `ai-strike-*` scenarios
+ran on ff40df85 and on the change with the same settings (`--jobs 10` and
+`--jobs 8`, the same imported profile in RAM, `--keep-failed-data`). AI lane:
+896 of 903 passed on both, and no scenario changed its outcome; 313 logs are
+identical, 261 runs print the same checksums, 590 differ. The seven failures
+are the 2026-12-21 seven, none of them the rudder's: the four
+`ai-missile-*` drivers that need the release `missile_energy_cost` example and
+the imported menu pack (0 s, not run), `ai-ils-terrain-fra-a9` ("Separation
+200 nm does not fit this setup"), and `ai-regress-envelope-edge-flap` (eight
+activity-flapping anomalies on both, the same aircraft, within 25 ticks of
+each other except Enemy 1-4, at 16.0 s on the base and 36.0 s with the
+change, the reverse of the try's move) and `ai-regress-visual-incoming-flap`
+(one on both, 2 ticks apart). Not loosened, not added to a known list.
+`ai-probe-matrix`, `ai-probe-bombers` and `ai-probe-support` pass on both:
+in the matrix all 3,744 debriefs are identical and the invariant peaks moved
+in 1,092 cases; in the bomber set 42 of 252 debriefs and in the support set 8
+of 252 differ in detail, none in outcome.
+
+**Strike scenarios.** All 76 `ai-strike-*` pass on both; 66 logs are
+identical and 10 differ, the same ten the try changed (`ai-strike-b52-jammer`,
+`-b52-quick-wing`, `-commit-aaa`, `-defended`, `-jammer-rings`,
+`-stealth-control-2s6`, `-stealth-sa6`, `-tu160-antiship`,
+`-tu160-quick-wing`, `-tu26-quick-wing`), from the striker's first
+defending. Their summaries keep their releases, impacts, kills, egress,
+losses and target damage; only the closest approach, lowest height and reach
+margin move by a few feet.
+
+**Golden fingerprints (Linux).** Only `ai/mission-engagement` moved:
+0xd9dccdb5023a9c70 to 0x04f3626ccd256ab1, its value before the try. Every
+other total is unchanged. The trial rule left every total as it is. The macOS
+constants were not edited; they are compared on macOS only and need
+refreshing there.

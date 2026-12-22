@@ -111,15 +111,6 @@ impl RudderLaw {
         wings_level: true,
         coordinate: true,
     };
-    /// A fight (acquiring to breaking, away from gun tracking): the ball
-    /// kept centred and nothing else, no heading corrections on the rudder
-    /// (no reach), the pedal faded by [`fight_coordination_share`].
-    pub const FIGHT: Self = Self {
-        pedal: FIGHT_COORDINATE_PEDAL,
-        reach_deg: 0.0,
-        wings_level: false,
-        coordinate: true,
-    };
     /// The landing approach and final: the last few degrees of the line-up
     /// flat on the rudder, wings level, with the whole pedal for the
     /// decrab ([`LandingRudder`]).
@@ -163,32 +154,6 @@ pub const COORDINATE_DEADBAND_DEG: f64 = 0.5;
 /// weathercock and side force take out about 1.5 a second).
 pub const COORDINATE_GAIN_PER_S: f64 = 1.0;
 
-/// A fight's coordination (opinionated, T.O.R.E, John, 2026-12-22: "Should
-/// the AI keep the ball centred in fights anyway? Yes."; the law and its
-/// numbers are fitted, agent): half the pedal, as in general flight, with
-/// the same deadband and gain.
-pub const FIGHT_COORDINATE_PEDAL: f64 = 0.5;
-/// A fight's coordination is left out while the nose is within this many
-/// degrees of the heading wanted. The bank law steers on the nose's heading
-/// and banks about 20 degrees for each degree of it at 400 kt, so a pedal
-/// that yaws the nose while it is pointing (at a target, a lead point, a
-/// launch) moves the bank and the aim: coordinating there cut the fight
-/// sample's enemy losses by 8%.
-pub const FIGHT_COORDINATE_FROM_DEG: f64 = 3.0;
-/// A fight's coordination is whole once the nose is this many degrees off
-/// the heading wanted, growing in step from [`FIGHT_COORDINATE_FROM_DEG`].
-pub const FIGHT_COORDINATE_FULL_DEG: f64 = 6.0;
-
-/// The share of a fight's coordination pedal used with the nose
-/// `error_deg` off the heading wanted: none within
-/// [`FIGHT_COORDINATE_FROM_DEG`], all of it from
-/// [`FIGHT_COORDINATE_FULL_DEG`], in step between.
-pub fn fight_coordination_share(error_deg: f64) -> f64 {
-    ((error_deg.abs() - FIGHT_COORDINATE_FROM_DEG)
-        / (FIGHT_COORDINATE_FULL_DEG - FIGHT_COORDINATE_FROM_DEG))
-        .clamp(0.0, 1.0)
-}
-
 /// Which fine rudder correction a motion flies (opinionated, T.O.R.E,
 /// John, 2026-12-21). Each use is a [`RudderLaw`] for the one law,
 /// [`fine_turn`]; `Off` keeps the pedal centred, as B44 does. A new use
@@ -217,9 +182,6 @@ pub enum FineRudder {
     AirGun,
     /// General flight away from a fight: [`RudderLaw::CRUISE`].
     Cruise,
-    /// A fight away from gun tracking: [`RudderLaw::FIGHT`], the ball kept
-    /// centred while the nose is off the heading wanted.
-    Fight,
     /// The landing approach and final, gear down: [`RudderLaw::LANDING`],
     /// with the decrab of [`LandingRudder`].
     Landing,
@@ -235,7 +197,6 @@ impl FineRudder {
             Self::Dive | Self::Gun => Some(RudderLaw::LIGHT_TRIM),
             Self::AirGun => Some(RudderLaw::AIR_GUN),
             Self::Cruise => Some(RudderLaw::CRUISE),
-            Self::Fight => Some(RudderLaw::FIGHT),
             Self::Landing => Some(RudderLaw::LANDING),
         }
     }
@@ -563,8 +524,8 @@ impl ControlAdapter {
     }
 
     /// The rudder's use this step when no striker's attack handling asks for
-    /// one ([`FineRudder::AirGun`], [`FineRudder::Cruise`],
-    /// [`FineRudder::Fight`] or [`FineRudder::Landing`]).
+    /// one ([`FineRudder::AirGun`], [`FineRudder::Cruise`] or
+    /// [`FineRudder::Landing`]).
     pub fn set_rudder_use(&mut self, rudder: FineRudder) {
         self.rudder_use = rudder;
     }
@@ -695,14 +656,12 @@ impl ControlAdapter {
         };
         let landing = rudder_use == FineRudder::Landing;
         // The gates every use keeps (not on the ground, below the terrain
-        // floor or defending; a fight's coordination keeps the ball centred
-        // in the missile defence too). The landing keeps its own: it is
-        // flown only on the approach and final with the gear down, wings
-        // level below 50 ft, at the final's speed rather than above 1.2
-        // times stall.
+        // floor or defending). The landing keeps its own: it is flown only
+        // on the approach and final with the gear down, wings level below
+        // 50 ft, at the final's speed rather than above 1.2 times stall.
         let allowed = !on_ground
             && !below_terrain_floor
-            && (self.defense.is_none() || rudder_use == FineRudder::Fight)
+            && self.defense.is_none()
             && if landing {
                 matches!(intent.bank, Bank::Unconstrained | Bank::Explicit(0))
             } else {
@@ -756,14 +715,6 @@ impl ControlAdapter {
                 })
             })
             .and_then(|f| {
-                // A fight's coordination is left out while the nose points.
-                if rudder_use == FineRudder::Fight {
-                    let share = fight_coordination_share(fine_error_deg);
-                    return (share > 0.0).then_some(FlatTurn {
-                        pedal: share * f.pedal,
-                        ..f
-                    });
-                }
                 // Under the roll and pull, and in air-to-air gun tracking,
                 // the rudder fades out as the wings bank.
                 let fade_from = if pulling {
@@ -2798,108 +2749,62 @@ mod tests {
         assert!(pedal <= RudderLaw::CRUISE.pedal, "{pedal}");
     }
 
-    #[test]
-    fn a_fights_coordination_is_left_out_while_the_nose_points() {
-        assert_eq!(FineRudder::Fight.law(), Some(RudderLaw::FIGHT));
-        assert_eq!(fight_coordination_share(0.0), 0.0);
-        assert_eq!(fight_coordination_share(-FIGHT_COORDINATE_FROM_DEG), 0.0);
-        let half = 0.5 * (FIGHT_COORDINATE_FROM_DEG + FIGHT_COORDINATE_FULL_DEG);
-        assert!((fight_coordination_share(half) - 0.5).abs() < 1e-12);
-        assert!((fight_coordination_share(-half) - 0.5).abs() < 1e-12);
-        assert_eq!(fight_coordination_share(FIGHT_COORDINATE_FULL_DEG), 1.0);
-        assert_eq!(fight_coordination_share(-90.0), 1.0);
-        // Pointing, a fight flies exactly as with the pedal centred.
-        for wanted in [-2.0, 1.0] {
-            let (s, _, pedal) = fly_use(
-                wanted,
-                FineRudder::Fight,
-                Bank::Unconstrained,
-                [0.0; 3],
-                10.0,
-                |_| {},
-            );
-            let (plain, _, _) = fly_use(
-                wanted,
-                FineRudder::Off,
-                Bank::Unconstrained,
-                [0.0; 3],
-                10.0,
-                |_| {},
-            );
-            assert_eq!(pedal, 0.0, "{wanted}");
-            assert_eq!(s.position, plain.position, "{wanted}");
-        }
-        // A big turn is the bank law's; the pedal only keeps the ball
-        // centred, within its share, and makes no heading correction.
-        let (s, bank, pedal) = fly_use(
-            60.0,
-            FineRudder::Fight,
-            Bank::Unconstrained,
-            [0.0; 3],
-            20.0,
-            |_| {},
-        );
-        let (_, plain_bank, _) = fly_use(
-            60.0,
-            FineRudder::Off,
-            Bank::Unconstrained,
-            [0.0; 3],
-            20.0,
-            |_| {},
-        );
-        assert!((track_deg(&s) - 60.0).abs() < 0.5, "{}", track_deg(&s));
-        assert!((bank - plain_bank).abs() < 2.0, "{bank} {plain_bank}");
-        assert!(pedal <= RudderLaw::FIGHT.pedal, "{pedal}");
-        // A slip of 3 degrees, nose right of the path, in a turn: the pedal
-        // takes it out faster than the airframe alone, within its share;
-        // with the nose on the heading wanted it is left alone.
-        let slipped = |wanted: f64, use_: FineRudder, defend: bool| {
-            let mut s = state();
-            s.enable_research(1).unwrap();
-            s.yaw += 3_f64.to_radians();
-            let command = intent(wanted, 0.0, s.speed);
-            let mut adapter = ControlAdapter::new();
-            let mut pedal = 0.0_f64;
-            for _ in 0..30 {
-                adapter.set_rudder_use(use_);
-                adapter.set_defense(defend.then_some((Experience::Ace, false)));
-                let out = adapter
-                    .controls(
-                        &s,
-                        &command,
-                        &limits(),
-                        G_LIMIT,
-                        ROLL_LIMIT,
-                        MAXIMUM_BANK,
-                        None,
-                        crate::flight::DT,
-                    )
-                    .unwrap();
-                pedal = pedal.min(out.input.yaw);
-                s.step_surface(&out.input, |_, _| crate::research::Surface::terrain(0.0));
+    /// A slip of 3 degrees, nose right of the path, flown for a quarter
+    /// second in a 40 degree turn with `use_`, defending or not: the slip at
+    /// the end and the pedal used most.
+    fn slipped(use_: FineRudder, defend: bool) -> (f64, f64) {
+        let mut s = state();
+        s.enable_research(1).unwrap();
+        s.yaw += 3_f64.to_radians();
+        let command = intent(40.0, 0.0, s.speed);
+        let mut adapter = ControlAdapter::new();
+        let mut pedal = 0.0_f64;
+        for _ in 0..30 {
+            adapter.set_rudder_use(use_);
+            adapter.set_defense(defend.then_some((Experience::Ace, false)));
+            let out = adapter
+                .controls(
+                    &s,
+                    &command,
+                    &limits(),
+                    G_LIMIT,
+                    ROLL_LIMIT,
+                    MAXIMUM_BANK,
+                    None,
+                    crate::flight::DT,
+                )
+                .unwrap();
+            if out.input.yaw.abs() > pedal.abs() {
+                pedal = out.input.yaw;
             }
-            let basis = crate::attitude::Basis::new(s.yaw, s.pitch, s.bank);
-            let speed = s.velocity.iter().map(|v| v * v).sum::<f64>().sqrt();
-            let slip = -(0..3).map(|i| basis.right[i] * s.velocity[i]).sum::<f64>() / speed;
-            (slip.asin().to_degrees(), pedal)
-        };
-        let (fight, fight_pedal) = slipped(40.0, FineRudder::Fight, false);
-        let (plain, _) = slipped(40.0, FineRudder::Off, false);
-        assert!(fight_pedal < 0.0, "{fight_pedal}");
-        assert!(fight_pedal >= -RudderLaw::FIGHT.pedal, "{fight_pedal}");
-        assert!(fight.abs() < plain.abs(), "{fight} {plain}");
-        // In the missile defence too; general flight's use stays centred
-        // there.
-        let (_, defending) = slipped(40.0, FineRudder::Fight, true);
-        assert!(defending < 0.0, "{defending}");
-        assert_eq!(slipped(40.0, FineRudder::Cruise, true).1, 0.0);
-        let nose = {
-            let mut s = state();
-            s.yaw += 3_f64.to_radians();
-            attitude(&s).unwrap().heading_deg
-        };
-        let (_, pointing_pedal) = slipped(nose, FineRudder::Fight, false);
-        assert_eq!(pointing_pedal, 0.0);
+            s.step_surface(&out.input, |_, _| crate::research::Surface::terrain(0.0));
+        }
+        let basis = crate::attitude::Basis::new(s.yaw, s.pitch, s.bank);
+        let speed = s.velocity.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let slip = -(0..3).map(|i| basis.right[i] * s.velocity[i]).sum::<f64>() / speed;
+        (slip.asin().to_degrees(), pedal)
+    }
+
+    #[test]
+    fn a_fight_keeps_the_pedal_centred() {
+        use crate::ai::controller::Activity;
+        use crate::ai::mission::rudder_use;
+        // Pilots do not fly to the ball in a manoeuvring fight (opinionated,
+        // T.O.R.E, John, 2026-12-22): away from gun tracking a fight, the
+        // missile defence included, leaves the slip to the airframe.
+        for fighting in [Activity::Attacking, Activity::Defending] {
+            let use_ = rudder_use(false, false, fighting);
+            for defend in [false, true] {
+                assert_eq!(slipped(use_, defend).1, 0.0, "{fighting:?} {defend}");
+            }
+        }
+        // General flight's coordination takes the same slip out, but stays
+        // centred in the defence.
+        let (cruise, cruise_pedal) = slipped(FineRudder::Cruise, false);
+        let (plain, _) = slipped(FineRudder::Off, false);
+        assert!(cruise_pedal < 0.0, "{cruise_pedal}");
+        assert!(cruise.abs() < plain.abs(), "{cruise} {plain}");
+        assert_eq!(slipped(FineRudder::Cruise, true).1, 0.0);
     }
 
     #[test]
@@ -2922,7 +2827,7 @@ mod tests {
         ] {
             assert_eq!(
                 rudder_use(false, false, fighting),
-                FineRudder::Fight,
+                FineRudder::Off,
                 "{fighting:?}"
             );
         }
