@@ -65,9 +65,16 @@ pub struct Flight {
     pub velocity: Vector,
 }
 impl Flight {
-    fn acceleration(self, body: Body, seconds: f64, target: Option<Vector>) -> Vector {
-        let speed = dot(self.velocity, self.velocity).sqrt();
-        let forward = unit(self.velocity);
+    fn acceleration(
+        self,
+        body: Body,
+        seconds: f64,
+        target: Option<Vector>,
+        wind: Vector,
+    ) -> Vector {
+        let air_velocity = std::array::from_fn(|i| self.velocity[i] - wind[i]);
+        let speed = dot(air_velocity, air_velocity).sqrt();
+        let forward = unit(air_velocity);
         let density = 0.002377 * (-self.position[1].max(0.) / 30_000.).exp();
         let q = 0.5 * density * speed * speed;
         let open = ((seconds - 0.25) / 0.5).clamp(0., 1.);
@@ -108,13 +115,25 @@ impl Flight {
 
     /// Explicit midpoint integration on the common 120 Hz grid.
     pub fn step(&mut self, body: Body, tick: u64, target: Option<Vector>) {
+        self.step_in_wind(body, tick, target, [0.; 3]);
+    }
+
+    /// Only free-fall stores use wind. Both drag samples see air velocity,
+    /// while the midpoint and final positions advance over the ground.
+    pub(super) fn step_in_wind(
+        &mut self,
+        body: Body,
+        tick: u64,
+        target: Option<Vector>,
+        wind: Vector,
+    ) {
         let t = tick as f64 * DT;
-        let a = self.acceleration(body, t, target);
+        let a = self.acceleration(body, t, target, wind);
         let mid = Self {
             position: std::array::from_fn(|i| self.position[i] + self.velocity[i] * DT * 0.5),
             velocity: std::array::from_fn(|i| self.velocity[i] + a[i] * DT * 0.5),
         };
-        let a = mid.acceleration(body, t + DT * 0.5, target);
+        let a = mid.acceleration(body, t + DT * 0.5, target, wind);
         for (i, acceleration) in a.into_iter().enumerate() {
             self.position[i] += mid.velocity[i] * DT;
             self.velocity[i] += acceleration * DT;

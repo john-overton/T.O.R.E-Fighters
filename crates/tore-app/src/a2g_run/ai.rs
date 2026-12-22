@@ -2324,6 +2324,7 @@ pub(super) fn run(o: &Options, resources: &BTreeMap<String, Vec<u8>>) -> AppResu
     let skill = Skill::ALL[o.skill.unwrap_or(1) as usize];
     let ordering = cfg.order.is_some();
     let mut spec = MissionSpec::new(&o.theater, o.aircraft);
+    spec.weather.wind = crate::scenery::launch_overrides()?.wind;
     spec.ground_target = Some(o.stem.clone());
     spec.aaa = Defense::from_level(o.defenses.0).ok_or("defense levels are 0 to 3")?;
     spec.sam = Defense::from_level(o.defenses.1).ok_or("defense levels are 0 to 3")?;
@@ -2385,6 +2386,10 @@ pub(super) fn run(o: &Options, resources: &BTreeMap<String, Vec<u8>>) -> AppResu
     }
     spec.validate()?;
     let mut world = World::new(&spec, resources, Seating::Open)?;
+    if spec.weather.wind.is_some() {
+        let [east, _, north] = world.terrain.wind();
+        println!("ai-strike: WIND east_fps={east:.2} north_fps={north:.2}");
+    }
     if let Some(why) = &world.terrain.surface.unresolved {
         return Err(format!("the ground target stands nowhere: {why}").into());
     }

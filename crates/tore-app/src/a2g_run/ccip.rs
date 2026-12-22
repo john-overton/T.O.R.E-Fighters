@@ -56,16 +56,21 @@ impl Pass {
             let ground = scene.ground(aim[0], aim[2]);
             let point = [aim[0], ground, aim[2]];
             let fall = if ballistics::is_bomb(weapon) {
-                let release = ReleaseState::onto_body(
+                let release = ReleaseState::onto_body_in_wind(
                     point,
                     forward,
                     speed,
                     o.altitude,
                     tore_sim::combat::bomb_flight::Body::of(weapon),
+                    scene.world.terrain.wind(),
                 );
                 through = release.position;
-                tore_sim::combat::ballistics::predict_impact(release, |_, _| ground)
-                    .map_or(0., |impact| impact.seconds)
+                tore_sim::combat::ballistics::predict_impact_in_wind(
+                    release,
+                    scene.world.terrain.wind(),
+                    |_, _| ground,
+                )
+                .map_or(0., |impact| impact.seconds)
             } else {
                 // Rockets: from `altitude` up, where the rocket's own fly-out
                 // meets the target (the bore line, moved by the rocket's sink).
@@ -210,7 +215,11 @@ fn retail_gap(scene: &Scene, d: &Delivery) -> String {
     }
     d.ccip
         .and_then(|c| {
-            tore_sim::combat::ballistics::predict_impact_flat(c.release, |x, z| scene.ground(x, z))
+            tore_sim::combat::ballistics::predict_impact_flat(
+                c.release,
+                scene.world.terrain.wind(),
+                |x, z| scene.ground(x, z),
+            )
         })
         .map_or_else(
             || "-".into(),

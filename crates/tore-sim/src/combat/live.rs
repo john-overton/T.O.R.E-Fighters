@@ -6346,7 +6346,7 @@ impl State {
                         body: super::bomb_flight::Body::of(w),
                     })
                 });
-                motion.advance(p.age + 1);
+                motion.advance_in_wind(p.age + 1, self.devices.wind);
                 p.position = motion.flight.position;
                 p.direction = unit(motion.flight.velocity);
                 p.speed_f8 = (missiles::length(motion.flight.velocity) * 256.) as i32;

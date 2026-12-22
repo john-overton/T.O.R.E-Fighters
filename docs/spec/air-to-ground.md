@@ -1229,8 +1229,11 @@ facts in [weapons](../formats/weapons.md#bomb-motion).
 
 All bomb motion and prediction use `combat::bomb_flight`: explicit midpoint
 integration at **120 Hz**, gravity **32 ft/s squared**, density
-`0.002377 exp(-max(altitude, 0) / 30000)` slugs per cubic foot. There is no wind
-term. Record weight divided by the release count gives pounds per bomb, with a
+`0.002377 exp(-max(altitude, 0) / 30000)` slugs per cubic foot. For free-fall
+bombs and dispensers, drag acts against ground velocity minus the wind at the
+store. Position still advances at ground velocity. Guided stores keep their
+previous model without wind (2026-12-22, [wind and the release computer](ai-strike.md#skill-and-release-precision)).
+Record weight divided by the release count gives pounds per bomb, with a
 50 lb floor for malformed or synthetic records. Mass is weight / 32 slugs.
 Effective drag area is `0.1323 (weight / 500)^(2/3)` square feet, multiplied
 by 1.3 for guided kits. Drag acceleration is dynamic pressure times effective

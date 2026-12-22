@@ -547,8 +547,13 @@ impl State {
             .filter_map(|p| self.bombs.get(&p.id).map(|motion| (p, motion)))
             .max_by_key(|(p, _)| p.id)
             .and_then(|(p, motion)| {
+                let wind = if self.jettisoned.contains_key(&p.id) {
+                    [0.; 3]
+                } else {
+                    self.devices.wind
+                };
                 motion
-                    .impact(&ground)
+                    .impact_in_wind(wind, &ground)
                     .map(|impact| (impact.seconds - p.age as f64 / 120.).max(0.))
             });
         delivery::solve(
@@ -560,6 +565,7 @@ impl State {
                 mode: cockpit.delivery_mode,
                 target,
                 target_velocity,
+                wind: self.devices.wind,
                 clock,
                 falling,
                 ballistic,
@@ -684,7 +690,7 @@ impl State {
         // The cue the sight shows: the pipper where the path meets the
         // terrain, or in LVL the path brought down to the aim point's ground
         // (slices ST-LV and ST-G).
-        let Some(impact) = solution.cue(ground(point[0], point[2])) else {
+        let Some(impact) = solution.cue(ground(point[0], point[2]), self.devices.wind) else {
             return false;
         };
         let miss = [

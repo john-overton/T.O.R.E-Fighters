@@ -375,7 +375,12 @@ m for each band".
   are judged by their lock. Skill does not move a guided weapon's aim point.
   The reach window and lock rules for release are unchanged ([guided
   reach](air-to-ground.md#guided-bomb-release-range-indicator)).
-- **No retail re-aim.** Nothing moves a bomb after it leaves; the circle is
+- **Wind (opinionated, T.O.R.E, John, 2026-12-22).** The player's CCIP and
+  level sights and the AI's release calculation use the true wind at the
+  aircraft at the instant of prediction. They hold it constant through the
+  predicted [fall](air-to-ground.md#bomb-motion) of a free-fall bomb or
+  dispenser. Skill and scatter still apply.
+- **No retail re-aim.** Nothing steers a free-fall bomb after it leaves. The circle is
   where the pilot aims.
 
 **Worked numbers** (arithmetic of this spec, not a measurement; the draws shown
@@ -1432,6 +1437,10 @@ and is open to change.
     and pop-up keep the pedal centred, since at half pedal they missed farther
     and at less they gained nothing measurable. Say if they should use it
     anyway.
+
+15. **Wind knowledge (opinionated, T.O.R.E, John, 2026-12-22).** Should
+    older aircraft estimate wind less accurately? All currently use the
+    [same wind information](#skill-and-release-precision).
 
 ## Source notes
 

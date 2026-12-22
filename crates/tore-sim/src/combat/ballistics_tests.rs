@@ -35,6 +35,57 @@ fn the_scatter_is_273_units_either_way_from_the_sim_stream() {
 }
 
 #[test]
+fn calm_matches_the_pre_wind_fall_bit_for_bit() {
+    // Measured on 79b94718. Fall to a lower datum so density is constant
+    // throughout and the result does not depend on platform exp rounding.
+    let release = ReleaseState::new([0.; 3], [0., 0., 1.], 760.);
+    let impact = predict_impact_in_wind(release, [0.; 3], |_, _| -5_000.).unwrap();
+    assert_eq!(impact.seconds.to_bits(), 0x4032_176a_bbca_accd);
+    assert_eq!(
+        impact.position.map(f64::to_bits),
+        [0, (-5_000_f64).to_bits(), 0x40c9_13e3_df85_3d0d]
+    );
+}
+
+#[test]
+fn crosswind_drifts_the_impact_downwind() {
+    let release = ReleaseState::new([0., 5_000., 0.], [0., 0., 1.], 760.);
+    let wind = [20., 0., 0.];
+    let hit = impact_at(release, 0., wind).unwrap();
+    // The wind carries the store only as drag takes away its air speed.
+    // The cross-track drift is the same share of the lost forward travel.
+    let drift = wind[0] * (hit.seconds - hit.position[2] / release.velocity[2]);
+    assert!(hit.position[0] > 0.);
+    assert!((hit.position[0] - drift).abs() < 1e-8);
+    assert_eq!(Some(hit), predict_impact_flat(release, wind, |_, _| 0.));
+}
+
+#[test]
+fn predicted_windy_impact_matches_the_tick_by_tick_fall() {
+    let wind = [-20., 0., 12.];
+    let mut release = ReleaseState::new([0., 5_000., 0.], [0., 0., 1.], 760.);
+    release.body.retarder = 2.4;
+    let ground = |x: f64, z: f64| 0.02 * z - 0.1 * x;
+    let hit = predict_impact_in_wind(release, wind, ground).unwrap();
+    let mut motion = BombMotion::new(release);
+    let height = |p: Vector| p[1] - ground(p[0], p[2]);
+    for tick in 1..=120 * 60 {
+        let a = motion.flight.position;
+        motion.advance_in_wind(tick, wind);
+        let b = motion.flight.position;
+        if height(b) <= 0. {
+            let fraction = height(a) / (height(a) - height(b));
+            for i in 0..3 {
+                assert!((a[i] + fraction * (b[i] - a[i]) - hit.position[i]).abs() < 1e-6);
+            }
+            assert!(((tick as f64 - 1. + fraction) * DT - hit.seconds).abs() < 1e-9);
+            return;
+        }
+    }
+    panic!("store did not land");
+}
+
+#[test]
 fn drag_delays_the_fall_and_reduces_horizontal_speed() {
     let release = ReleaseState::new([10., 5_000., -20.], [0., 0., 1.], 759.);
     let motion = BombMotion::new(release);
@@ -91,14 +142,14 @@ fn retails_predictor_reads_the_ground_under_the_release_point() {
     let release = ReleaseState::new([0., 3_000., 0.], [0., 0., 1.], 500.);
     // Ground 1,000 ft high under the release, 0 everywhere else.
     let ground = |x: f64, z: f64| if x.hypot(z) < 1. { 1_000. } else { 0. };
-    let impact = predict_impact_flat(release, ground).unwrap();
+    let impact = predict_impact_flat(release, [0.; 3], ground).unwrap();
     let t = BombMotion::new(release).fall_time(1_000.).unwrap();
     assert!((impact.seconds - t).abs() < 1e-12);
     assert_eq!(impact.position[1], 1_000.);
     assert!((impact.position[2] - BombMotion::new(release).position(t)[2]).abs() < 1e-9);
     // Under the ground with nowhere to fall to: no impact.
     let low = ReleaseState::new([0., 10., 0.], [0., 0., 1.], 500.);
-    assert!(predict_impact_flat(low, |_, _| 20.).is_none());
+    assert!(predict_impact_flat(low, [0.; 3], |_, _| 20.).is_none());
     assert!(predict_impact(low, |_, _| 20.).is_none());
 }
 
@@ -113,13 +164,13 @@ fn the_pipper_finds_where_the_path_meets_the_terrain_not_the_ground_under_the_ai
     // John, 2026-10-11: realistic CCIP. Level at 5,000 ft and 600 ft/s, the
     // fall to sea level is 17.7 s and 10,600 ft downrange.
     let release = ReleaseState::new([0., 5_000., 0.], [0., 0., 1.], 600.);
-    let flat = predict_impact_flat(release, |_, _| 0.).unwrap();
+    let flat = predict_impact_flat(release, [0.; 3], |_, _| 0.).unwrap();
     // Over flat ground nothing changes, to the bit.
     assert_eq!(predict_impact(release, |_, _| 0.), Some(flat));
     // Target ground 400 ft high: the path reaches it sooner and shorter
     // than retail's flat fall to 0 ft says.
     let ground = plateau(400.);
-    let retail = predict_impact_flat(release, &ground).unwrap();
+    let retail = predict_impact_flat(release, [0.; 3], &ground).unwrap();
     assert_eq!(retail, flat, "retail reads 0 ft under the release");
     let real = predict_impact(release, ground).unwrap();
     assert_eq!(real.position[1], 400.);
@@ -142,7 +193,7 @@ fn the_pipper_falls_on_into_a_hollow_beyond_the_release_ground() {
     // Ground 600 ft under the sea-level plain beyond z = 2,000 ft...
     let release = ReleaseState::new([0., 5_000., 0.], [0., 0., 1.], 600.);
     let hollow = |_: f64, z: f64| if z >= 2_000. { -600. } else { 0. };
-    let flat = predict_impact_flat(release, hollow).unwrap();
+    let flat = predict_impact_flat(release, [0.; 3], hollow).unwrap();
     let real = predict_impact(release, hollow).unwrap();
     assert_eq!(real.position[1], -600.);
     assert!(real.seconds > flat.seconds);
@@ -164,7 +215,7 @@ fn a_ridge_between_the_aircraft_and_the_target_stops_the_bomb_on_its_face() {
             0.
         }
     };
-    let flat = predict_impact_flat(release, ridge).unwrap();
+    let flat = predict_impact_flat(release, [0.; 3], ridge).unwrap();
     let real = predict_impact(release, ridge).unwrap();
     // Retail's fall carries it past the ridge to the plain; the bomb in fact
     // reaches the ridge first.

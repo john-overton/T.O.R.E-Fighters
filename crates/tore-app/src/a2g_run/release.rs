@@ -15,7 +15,9 @@ use std::collections::BTreeMap;
 use tore_sim::{
     attitude::{Basis, Vector, dot},
     combat::{
-        ballistics::{self, BOMB_SCATTER_DEGREES, BombMotion, ReleaseState, predict_impact},
+        ballistics::{
+            self, BOMB_SCATTER_DEGREES, BombMotion, ReleaseState, predict_impact_in_wind,
+        },
         blast::MarkKind,
         live::{EffectKind, Launcher},
     },
@@ -42,16 +44,18 @@ pub(super) fn run(scene: &mut Scene, o: &Options) -> AppResult<()> {
         heading.cos() * pitch.cos(),
     ];
     let weapon = scene.station().weapon.clone();
+    let wind = scene.world.terrain.wind();
     let bomb = ballistics::is_bomb(&weapon);
     // The pass runs through the point the release should happen at: for a
     // bomb, where its mean path meets the target; otherwise above it.
     let through = if bomb {
-        ReleaseState::onto_body(
+        ReleaseState::onto_body_in_wind(
             aim,
             forward,
             speed,
             o.altitude,
             tore_sim::combat::bomb_flight::Body::of(&weapon),
+            wind,
         )
         .position
     } else {
@@ -101,10 +105,12 @@ pub(super) fn run(scene: &mut Scene, o: &Options) -> AppResult<()> {
                     scene.station(),
                     0,
                 );
-                predict_impact(release, |x, z| scene.ground(x, z)).is_some_and(|impact| {
-                    let gap: Vector = std::array::from_fn(|i| impact.position[i] - aim[i]);
-                    gap[0] * forward[0] + gap[2] * forward[2] >= 0.
-                })
+                predict_impact_in_wind(release, wind, |x, z| scene.ground(x, z)).is_some_and(
+                    |impact| {
+                        let gap: Vector = std::array::from_fn(|i| impact.position[i] - aim[i]);
+                        gap[0] * forward[0] + gap[2] * forward[2] >= 0.
+                    },
+                )
             } else {
                 selected_at.is_some_and(|at| t >= at + 1.)
             };
@@ -208,7 +214,7 @@ pub(super) fn run(scene: &mut Scene, o: &Options) -> AppResult<()> {
                 (actual.pitch() - mean.pitch()).to_degrees(),
             );
             let ground = |x: f64, z: f64| scene.ground(x, z);
-            let Some(predicted) = predict_impact(mean, ground) else {
+            let Some(predicted) = predict_impact_in_wind(mean, wind, ground) else {
                 continue;
             };
             if n == 0 {
@@ -231,7 +237,8 @@ pub(super) fn run(scene: &mut Scene, o: &Options) -> AppResult<()> {
             let mut bound: f64 = 0.;
             for h in [-1., -0.5, 0., 0.5, 1.] {
                 for p in [-1., -0.5, 0., 0.5, 1.] {
-                    if let Some(corner) = predict_impact(mean.turned(h * limit, p * limit), ground)
+                    if let Some(corner) =
+                        predict_impact_in_wind(mean.turned(h * limit, p * limit), wind, ground)
                     {
                         bound = bound.max(horizontal(corner.position, predicted.position));
                     }
@@ -242,7 +249,7 @@ pub(super) fn run(scene: &mut Scene, o: &Options) -> AppResult<()> {
                 Falling {
                     index: n,
                     last: position,
-                    path: path_impact(&motion, &ground),
+                    path: path_impact(&motion, wind, &ground),
                     mean: predicted.position,
                     bound,
                 },
@@ -332,9 +339,9 @@ fn bound_with_slack(bound: f64) -> f64 {
 
 /// Where a bomb's own path meets the terrain: its closed-form path stepped at
 /// the mission rate, the crossing bisected.
-fn path_impact(motion: &BombMotion, ground: &impl Fn(f64, f64) -> f64) -> Vector {
+fn path_impact(motion: &BombMotion, wind: Vector, ground: &impl Fn(f64, f64) -> f64) -> Vector {
     motion
-        .impact(ground)
+        .impact_in_wind(wind, ground)
         .map_or(motion.origin, |impact| impact.position)
 }
 

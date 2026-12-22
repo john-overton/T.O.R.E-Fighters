@@ -644,6 +644,7 @@ impl Viewer {
                 tick,
                 falling,
                 laser,
+                self.world.wind(),
                 &terrain,
             );
         } else {

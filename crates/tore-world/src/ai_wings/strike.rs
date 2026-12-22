@@ -230,7 +230,7 @@ pub(super) fn step(
                 // target's ground (slices ST-LV and ST-G).
                 let cue = delivery
                     .as_ref()
-                    .and_then(|d| d.cue(ground(position[0], position[2])));
+                    .and_then(|d| d.cue(ground(position[0], position[2]), state.devices.wind));
                 let warning = delivery.as_ref().is_some_and(|d| {
                     d.warnings
                         .iter()
