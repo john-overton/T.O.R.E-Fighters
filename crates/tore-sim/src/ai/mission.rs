@@ -501,11 +501,11 @@ const GEAR_DOWN_FOR_LANDING_RUDDER: f64 = 0.99;
 /// steer keeps the use its handling names, so a bomb's dive stays centred
 /// as John chose; air-to-air gun tracking trims the pipper; the rest of a
 /// fight (acquiring, pursuing, attacking, defending, evading, breaking)
-/// keeps the pedal centred, as B44 does (keeping the ball centred there too
-/// cut the fight sample's kills by 5% and its gun kills by a third, for a
-/// slip the airframe already holds near zero); any other flight (cruise,
-/// formation, a route, a search, a rejoin, the way home) makes its small
-/// heading corrections on the rudder and keeps the ball centred.
+/// keeps the ball centred and makes no heading corrections on the rudder
+/// (opinionated, T.O.R.E, John, 2026-12-22; the law is fitted, agent: see
+/// [`super::steering_adapter::RudderLaw::FIGHT`]); any other flight
+/// (cruise, formation, a route, a search, a rejoin, the way home) makes its
+/// small heading corrections on the rudder and keeps the ball centred.
 pub fn rudder_use(
     strike_steer: bool,
     gun_tracking: bool,
@@ -525,7 +525,7 @@ pub fn rudder_use(
             | Activity::Evading
             | Activity::Breaking
     ) {
-        FineRudder::Off
+        FineRudder::Fight
     } else {
         FineRudder::Cruise
     }
@@ -4176,11 +4176,11 @@ impl AiMission {
         actor
             .adapter
             .set_strike_handling(handling.unwrap_or(super::strike::Handling::PLAIN));
-        // The rudder's use (opinionated, T.O.R.E, John, 2026-12-21): a
-        // striker's attack steer brings its own (or none); gun tracking
-        // trims the pipper; the rest of a fight keeps the pedal centred; any
-        // other flight keeps the ball centred and makes its small heading
-        // corrections on the rudder.
+        // The rudder's use (opinionated, T.O.R.E, John, 2026-12-21 and
+        // 2026-12-22): a striker's attack steer brings its own (or none);
+        // gun tracking trims the pipper; the rest of a fight keeps the ball
+        // centred; any other flight keeps the ball centred and makes its
+        // small heading corrections on the rudder.
         actor.adapter.set_rudder_use(rudder_use(
             handling.is_some(),
             batch.gun_aim.is_some(),

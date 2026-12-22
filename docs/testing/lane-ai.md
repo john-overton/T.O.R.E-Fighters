@@ -1102,3 +1102,90 @@ log; they were not edited here.
 byte-identical (attack steers keep their own rudder uses) and 9 changed where
 the flight to the target differs; all 75 pass on both
 ([the strike spec's update](../spec/ai-strike.md#how-the-ai-flies-a-pass)).
+
+## The AI's rudder in fights (2026-12-22)
+
+The AI now keeps the ball centred in a fight as well, missile defence
+included, but not while its nose is within a few degrees of the heading it
+wants (opinionated, T.O.R.E, John, 2026-12-22: "Should the AI keep the ball
+centred in fights anyway? Yes."; the law and its numbers fitted, agent;
+[the fights row](../spec/ai.md#the-rudder-in-flight-2026-12-21)). No
+scenario was added: the change is measured on the fight sample below and
+held by the lane.
+
+**How it was measured.** The fight sample is every `ai-fight-*`, `ai-pair-*`,
+`ai-skill-*`, `ai-mission-*`, `ai-objective-*`, `ai-separation-*` and
+`ai-fuzz-*` scenario: 446 runs today (455 on 2026-12-21), 394 of them distinct
+fights (52 repeat another exactly, most of them `ai-objective-*` variants
+that fly the same fight). A local probe tally, not committed, read the
+ledger and every AI aircraft's flight each tick (kills by shooter and by the
+last hit's weapon, shots and hits, losses by side, slip, speed, load, turn
+rate and pedal by activity); with it off the binaries are the committed
+ones, and all 446 runs of each binary gave the same checksums with and
+without it. Both binaries ran the sample with the same settings (`--jobs 8`,
+the same imported profile in RAM, `--keep-failed-data`). Two further runs put
+a constant 0.001 pedal on every fight: a pedal too small to fly anything, so
+their spread is the noise of a fight that merely diverges. On the distinct
+fights the noise moves kills by up to 9 from the base's, friendly losses by
+up to 18 and enemy losses by up to 4, and gun hits and kills by a fifth or
+more; the full sample's
+totals move more, since a repeated fight counts each time.
+
+**What was found.** Coordinating everywhere in a fight, as tried on
+2026-12-21, cuts enemy losses by about 8% (480 to 445 on the distinct fights),
+in 22 fights against 3, whatever its pedal does at high G and whether or not
+it flies in the attack only. Leaving it out within 3 degrees of the heading
+wanted removes the cost entirely (485); a stronger gain brings it back. The
+cause and the numbers are in [the spec's row](../spec/ai.md#the-rudder-in-flight-2026-12-21).
+
+**Lane comparison.** The whole AI lane and the 75 `ai-strike-*` scenarios ran
+on 79b94718 and on the change with the same settings. AI lane: 896 of 903
+passed on both, and no scenario changed its outcome; 261 runs were
+byte-identical (by their checksums), 569 differ, 73 print none. The seven
+failures are the 2026-12-21 seven, none of them the rudder's:
+
+- `ai-missile-envelope-gaps`, `ai-missile-launch-regression`,
+  `ai-missile-turning-cue` and `ai-missile-player-cue` need the release
+  `missile_energy_cost` example and the imported menu pack (0 s, not run).
+- `ai-ils-terrain-fra-a9` exits at once: "Separation 200 nm does not fit
+  this setup".
+- `ai-regress-envelope-edge-flap` (eight activity-flapping anomalies on both,
+  the same aircraft, seven of them within 25 ticks of the base's and one,
+  Enemy 1-4, at 16.0 s instead of 36.0 s) and `ai-regress-visual-incoming-flap`
+  (one on both, 2 ticks apart). Not loosened, not added to a known list.
+
+`ai-probe-matrix`, `ai-probe-bombers` and `ai-probe-support` pass on both, with
+every case run and no anomaly.
+
+The probes changed only in their flying: in `ai-probe-matrix` all 3,744 cases
+end as before (debriefs identical; the peaks of heading and bank rate moved
+in 1,092 of them, the largest heading rate 20.8 to 21.1 degrees a second and
+bank rate 45.3 to 45.6); in `ai-probe-bombers` the 252 debriefs keep their
+outcomes, 42 of them with other damage (the player's summed damage 555% to
+528%); in `ai-probe-support` 27 of 252 still succeed and the debriefs keep
+their outcomes (8 differ in detail, the summed damage 1,200% on both).
+
+**The fight sample's own outcomes.** Counting the full sample, the change
+left 369 fights with the same losses, 25 better for the friendly side, 45
+worse and 7 mixed; the two noise runs gave 24 better and 35 worse, and 31
+better and 24 worse. On the 394 distinct fights it is 17 better, 25 worse, 5
+mixed and 347 the same (noise: 15, 16, 3; 20, 11, 5). No single scenario
+family carries the change (distinct fights better, worse, mixed):
+`ai-fight-*` 5, 6, 1; `ai-fuzz-*` 4, 2, 0; `ai-mission-*` 1, 3, 0;
+`ai-objective-*` 3, 6, 2; `ai-pair-*` 2, 3, 0; `ai-separation-*` 0, 1, 0;
+`ai-skill-*` 1, 3, 0. These are `ai-*` fight scenarios that pass on both binaries;
+none changed its pass or fail.
+
+**Strike scenarios.** All 75 `ai-strike-*` pass on both; 65 logs are
+identical and 10 differ (`ai-strike-b52-jammer`, `-b52-quick-wing`,
+`-commit-aaa`, `-defended`, `-jammer-rings`, `-stealth-control-2s6`,
+`-stealth-sa6`, `-tu160-antiship`, `-tu160-quick-wing`, `-tu26-quick-wing`),
+in each from the striker's first defending (against a SAM, a fighter or AAA),
+which is a fight activity and now centres the ball. Their summaries (releases,
+impacts, kills, egress, losses, target damage) are the same on both.
+
+**Golden fingerprints (Linux).** Only `ai/mission-engagement` moved:
+0x04f3626ccd256ab1 to 0xd9dccdb5023a9c70. Every other total, `ai/airfield`,
+`ai/controllers`, `ai/decision-functions`, `combat/*` and `flight/*`, is
+unchanged. The macOS constants were not edited; they are compared on macOS
+only and need refreshing there.
