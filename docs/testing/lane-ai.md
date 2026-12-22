@@ -1284,3 +1284,36 @@ the noise (gun rounds 4,153 to 3,841, hits 1,018 to 897, gun kills 64 to 59).
 The slip while firing is already a third of a degree; the rule takes off a
 tenth of that, and only shortens the bursts. Not shipped; the trial patch is
 kept outside the repository for John's decision.
+
+**Lane comparison.** The whole AI lane and the 76 `ai-strike-*` scenarios
+ran on ff40df85 and on the change with the same settings (`--jobs 10` and
+`--jobs 8`, the same imported profile in RAM, `--keep-failed-data`). AI lane:
+896 of 903 passed on both, and no scenario changed its outcome; 313 logs are
+identical, 261 runs print the same checksums, 590 differ. The seven failures
+are the 2026-12-21 seven, none of them the rudder's: the four
+`ai-missile-*` drivers that need the release `missile_energy_cost` example and
+the imported menu pack (0 s, not run), `ai-ils-terrain-fra-a9` ("Separation
+200 nm does not fit this setup"), and `ai-regress-envelope-edge-flap` (eight
+activity-flapping anomalies on both, the same aircraft, within 25 ticks of
+each other except Enemy 1-4, at 16.0 s on the base and 36.0 s with the
+change, the reverse of the try's move) and `ai-regress-visual-incoming-flap`
+(one on both, 2 ticks apart). Not loosened, not added to a known list.
+`ai-probe-matrix`, `ai-probe-bombers` and `ai-probe-support` pass on both:
+in the matrix all 3,744 debriefs are identical and the invariant peaks moved
+in 1,092 cases; in the bomber set 42 of 252 debriefs and in the support set 8
+of 252 differ in detail, none in outcome.
+
+**Strike scenarios.** All 76 `ai-strike-*` pass on both; 66 logs are
+identical and 10 differ, the same ten the try changed (`ai-strike-b52-jammer`,
+`-b52-quick-wing`, `-commit-aaa`, `-defended`, `-jammer-rings`,
+`-stealth-control-2s6`, `-stealth-sa6`, `-tu160-antiship`,
+`-tu160-quick-wing`, `-tu26-quick-wing`), from the striker's first
+defending. Their summaries keep their releases, impacts, kills, egress,
+losses and target damage; only the closest approach, lowest height and reach
+margin move by a few feet.
+
+**Golden fingerprints (Linux).** Only `ai/mission-engagement` moved:
+0xd9dccdb5023a9c70 to 0x04f3626ccd256ab1, its value before the try. Every
+other total is unchanged. The trial rule left every total as it is. The macOS
+constants were not edited; they are compared on macOS only and need
+refreshing there.
