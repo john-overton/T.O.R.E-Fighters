@@ -350,3 +350,15 @@ Tests: `ai::gunner::tests` (barrel rate and arcs, a fighter entering the arcs, r
 target rule, two gunners on two targets, determinism and a checkpoint taken mid-burst) and
 `ai_wings::tail_gun_tests` (the reference shares through the whole path, a tail gunner firing with no pilot target,
 the pilot's label through bursts, a damaged bomber's gunner still firing on the way home).
+
+Update (2026-12-22): since rounds carry the aircraft's velocity
+([above](#rounds-carry-the-aircrafts-velocity-2026-12-22)), a tail gun's rounds
+close on a fighter astern at the muzzle speed instead of the muzzle speed plus
+the bomber's, and fly 0.43 s instead of 0.34 s at the reference geometry. The
+calibration probe now gives Ace to Novice 62%, 47%, 33% and 22% of rounds
+hitting (74%, 60%, 45% and 30% before), so John's numbers are no longer met and
+the calibration test fails for Novice with a retail install. The mean miss is
+unchanged; the scatter grows. Scaling the aim error by 0.8 (0.80, 0.58, 0.42,
+0.30 degrees) restores 72%, 58%, 44% and 29%. **Pending John's decision** (agent
+recommendation: refit); the constants above are unchanged. The numbers are in
+[the AI lane's record](../testing/lane-ai.md#gun-rounds-carry-the-aircrafts-velocity-2026-12-22).
