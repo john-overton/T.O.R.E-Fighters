@@ -6144,7 +6144,15 @@ mod tests {
         assert_eq!(rows.len(), 20);
         assert_eq!(flushes, [119], "flushed on the whole-second tick");
         for row in &rows {
-            assert_eq!(row.yaw_input, 0., "formation commands no rudder");
+            // Formation is general flight, where the AI keeps the ball
+            // centred with the light pedal (John, 2026-12-21: the AI uses
+            // the rudder in general flight); before that it used none.
+            assert!(
+                row.yaw_input.is_finite()
+                    && row.yaw_input.abs() <= tore_sim::ai::steering_adapter::LIGHT_RUDDER_PEDAL,
+                "formation uses only the light cruise pedal: {}",
+                row.yaw_input
+            );
             assert_eq!(row.tick % 12, 0);
         }
         // With the trace off nothing is kept, and nothing changes.
