@@ -359,6 +359,8 @@ calibration probe now gives Ace to Novice 62%, 47%, 33% and 22% of rounds
 hitting (74%, 60%, 45% and 30% before), so John's numbers are no longer met and
 the calibration test fails for Novice with a retail install. The mean miss is
 unchanged; the scatter grows. Scaling the aim error by 0.8 (0.80, 0.58, 0.42,
-0.30 degrees) restores 72%, 58%, 44% and 29%. **Pending John's decision** (agent
-recommendation: refit); the constants above are unchanged. The numbers are in
+0.30 degrees) restores 72%, 58%, 44% and 29%. **Answered (John, 2026-12-22):**
+"Keep it as is". The aim error is not refitted; the lower shares are the more
+realistic result, and the calibration test now expects 62%, 47%, 33% and 22%
+(`gunner::REFERENCE_HIT_SHARE`, each within 5 points). The numbers are in
 [the AI lane's record](../testing/lane-ai.md#gun-rounds-carry-the-aircrafts-velocity-2026-12-22).

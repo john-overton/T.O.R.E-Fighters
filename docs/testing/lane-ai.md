@@ -1410,7 +1410,8 @@ muzzle speed plus the bomber's, so they fly 0.43 s instead of 0.34 s; the
 mean miss is unchanged (1 to 3 ft) and the scatter grows by about 13% (RMS
 miss 38 to 44 ft at Ace). Scaling `AIM_ERROR_DEG` by 0.8, to 0.80, 0.58,
 0.42 and 0.30 degrees, restores 72%, 58%, 44% and 29%, inside the test's 5
-points. **Pending John's decision**: the constants are unchanged. In the six
+points. **Answered (John, 2026-12-22): keep it as is**: no refit; the test
+now expects 62%, 47%, 33% and 22% (`gunner::REFERENCE_HIT_SHARE`). In the six
 bomber fights (`ai-*-vs-su27-2v2`, `ai-*-quick-mission-2v2`) the turrets
 fired 711 rounds for 16 hits on the base and 846 for 15 on the change, too
 few to tell apart.

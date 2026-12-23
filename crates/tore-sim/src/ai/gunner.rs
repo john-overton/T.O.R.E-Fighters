@@ -24,7 +24,9 @@
 //!   both by skill, and no faster than [`BARREL_SLEW_DEG_PER_S`]. A fighter
 //!   that sweeps the mount faster than that cannot be followed.
 //! - **Reaction and aim by skill** (opinionated, John 2026-12-19: 75 percent
-//!   of rounds hit at Ace, 15 points less a level; the realisation is fitted):
+//!   of rounds hit at Ace, 15 points less a level; the realisation is fitted;
+//!   since rounds carry the aircraft's velocity, John kept the lower shares
+//!   that gives, 2026-12-22, [`REFERENCE_HIT_SHARE`]):
 //!   the first burst at a new target waits [`REACTION_S`], and the aim point
 //!   is the lead moved by an aim error ([`AIM_ERROR_DEG`], redrawn for every
 //!   burst). Each round then leaves with a small scatter of its own
@@ -78,11 +80,18 @@ pub const REACTION_S: [f64; 4] = [1.5, 1.0, 0.6, 0.3];
 /// takes John's share of the rounds fired at it (30, 45, 60 and 75 percent),
 /// measured with the retail B-52 gun's rounds through the AI bridge and
 /// combat (`ai_wings::tail_gun_tests`, docs/spec/ai-gun-employment.md).
+/// Since rounds carry the aircraft's velocity (2026-12-22) the same errors
+/// give lower shares, which John kept ([`REFERENCE_HIT_SHARE`]).
 pub const AIM_ERROR_DEG: [f64; 4] = [1.00, 0.72, 0.52, 0.38];
 /// John's hit shares at the reference geometry, Novice to Ace (opinionated,
 /// John 2026-12-19: "Start with 75% accuracy at highest skill and scale down
-/// 15% per level").
-pub const REFERENCE_HIT_SHARE: [f64; 4] = [0.30, 0.45, 0.60, 0.75];
+/// 15% per level"), which [`AIM_ERROR_DEG`] was fitted to: 30, 45, 60 and 75
+/// percent. Since rounds carry the aircraft's velocity (2026-12-22) a tail
+/// gun's rounds close on a fighter astern at the muzzle speed, and the same
+/// aim errors give 22, 33, 47 and 62 percent. Opinionated, John, 2026-12-22:
+/// keep that ("Keep it as is"), as the more realistic result, rather than
+/// refit the aim error.
+pub const REFERENCE_HIT_SHARE: [f64; 4] = [0.22, 0.33, 0.47, 0.62];
 /// The reference geometry's range, feet: a fighter steady astern at 1,000 to
 /// 1,500 ft (agent's choice of the middle).
 pub const REFERENCE_RANGE_FT: f64 = 1_250.;
