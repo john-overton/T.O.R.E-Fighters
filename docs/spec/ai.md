@@ -1668,7 +1668,10 @@ A departure from retail, John's rule (opinionated, T.O.R.E, John,
 envelope or dangerously hit the edge of it's envelope, all the AI had to was
 cut throttle and add brakes and recover, but instead it ejected... Can we have
 the AI properly recover as best as it can from at limit issues like this?"
-The margins and the recovery law below are agent decisions (2026-12-23). The
+The margins and the recovery law below are agent decisions (2026-12-23),
+kept by John on 2026-12-23 ("Keep as is"), together with the AC-130 player
+orbit hold and the airfield marshal and transit speeds sharing the capped
+planned maximum. The
 flight model is unchanged, the player's aircraft included: the AI only asks it
 where its limits are, through `flight::State::positive_g_limit_at(speed)`
 (the loaded positive G limit the stick law would give at another speed, at the
