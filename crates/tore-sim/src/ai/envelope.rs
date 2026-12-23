@@ -93,9 +93,94 @@ pub fn fast_g_edge(flight: &flight::State, need_g: f64) -> Edge {
     Edge::Never
 }
 
+/// Agent decision (2026-12-23): the planned G edge is read at the altitude
+/// rounded to the nearest 100 ft and with the weight of fuel and stores
+/// rounded up (heavier) to the next 500 lb, so an aircraft works it out
+/// about once a second in a fight rather than every tick, as its fuel burns
+/// and its altitude moves. A row's top moves a few ft/s in 100 ft, against a
+/// margin of 4 percent.
+pub const EDGE_ALTITUDE_STEP_FT: f64 = 100.0;
+/// See [`EDGE_ALTITUDE_STEP_FT`].
+pub const EDGE_WEIGHT_STEP_LB: f64 = 500.0;
+/// G edges kept per thread by [`g_edge_fps`]: enough for every aircraft of
+/// a large fight.
+const EDGES_KEPT: usize = 64;
+/// What the planned G edge is read with: the configuration (held, so its
+/// allocation is not used again for another while it is kept) and the bits
+/// of everything else [`flight::State::positive_g_limit_at`] reads but the
+/// airspeed, the altitude and weight rounded.
+#[derive(Clone)]
+struct EdgeKey {
+    configuration: std::sync::Arc<crate::models::config::Configuration>,
+    state: [u64; 4],
+    hybrid: bool,
+    extra_g: bool,
+}
+impl EdgeKey {
+    fn of(flight: &flight::State) -> (Self, f64, f64) {
+        let altitude = (flight.position[1] / EDGE_ALTITUDE_STEP_FT).round() * EDGE_ALTITUDE_STEP_FT;
+        let weight = ((flight.fuel + flight.carried_lbs()) / EDGE_WEIGHT_STEP_LB).ceil()
+            * EDGE_WEIGHT_STEP_LB;
+        let key = Self {
+            configuration: flight.model().configuration_arc().clone(),
+            state: [
+                altitude.to_bits(),
+                weight.to_bits(),
+                flight.flaps.to_bits(),
+                flight.stall_scale().to_bits(),
+            ],
+            hybrid: flight.research.is_some(),
+            extra_g: flight.cheats.extra_g,
+        };
+        (key, altitude, weight)
+    }
+    fn same(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.configuration, &other.configuration)
+            && self.state == other.state
+            && self.hybrid == other.hybrid
+            && self.extra_g == other.extra_g
+    }
+}
+type KeptEdges = (Vec<(EdgeKey, Option<f64>)>, usize);
+thread_local! {
+    static EDGES: std::cell::RefCell<KeptEdges> =
+        const { std::cell::RefCell::new((Vec::new(), 0)) };
+}
+
 /// The speed past which the loaded aircraft loses the G it needs: the
-/// [`EDGE_G`] edge, or, when no speed gives that, the [`LEVEL_G`] edge.
+/// [`EDGE_G`] edge, or, when no speed gives that, the [`LEVEL_G`] edge, read
+/// at the rounded altitude and weight of [`EDGE_ALTITUDE_STEP_FT`]. The
+/// answer depends on those alone, never on which aircraft asked first.
 pub fn g_edge_fps(flight: &flight::State) -> Option<f64> {
+    let (key, altitude, weight) = EdgeKey::of(flight);
+    if let Some(found) = EDGES.with(|kept| {
+        let kept = kept.borrow();
+        kept.0
+            .iter()
+            .find(|(k, _)| k.same(&key))
+            .map(|(_, edge)| *edge)
+    }) {
+        return found;
+    }
+    let mut rounded = flight.clone();
+    rounded.position[1] = altitude;
+    rounded.fuel = weight - flight.carried_lbs();
+    let edge = g_edge_uncached(&rounded);
+    EDGES.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        let (entries, next) = &mut *kept;
+        if entries.len() < EDGES_KEPT {
+            entries.push((key, edge));
+            *next = entries.len() % EDGES_KEPT;
+        } else {
+            entries[*next] = (key, edge);
+            *next = (*next + 1) % EDGES_KEPT;
+        }
+    });
+    edge
+}
+
+fn g_edge_uncached(flight: &flight::State) -> Option<f64> {
     match fast_g_edge(flight, EDGE_G) {
         Edge::At(speed) => Some(speed),
         Edge::Holds => None,
@@ -264,6 +349,36 @@ mod tests {
         let hybrid = edge_state(1000., true);
         assert_eq!(fast_g_edge(&hybrid, EDGE_G), Edge::Holds);
         assert_eq!(g_edge_fps(&hybrid), None);
+    }
+
+    #[test]
+    fn the_planned_edge_is_read_at_the_rounded_altitude_and_weight() {
+        let mut s = edge_state(1000., false);
+        for (fuel, altitude) in [
+            (5_000., 12_000.),
+            (1_000., 12_040.),
+            (30_000., 11_960.),
+            (5_123., 30_000.),
+        ] {
+            s.fuel = fuel;
+            s.position[1] = altitude;
+            let mut rounded = s.clone();
+            rounded.position[1] = (altitude / 100.).round() * 100.;
+            rounded.fuel = ((fuel + s.payload_lbs) / 500.).ceil() * 500. - s.payload_lbs;
+            // Asked twice, the second from the kept answer.
+            assert_eq!(
+                g_edge_fps(&s),
+                g_edge_uncached(&rounded),
+                "{fuel} {altitude}"
+            );
+            assert_eq!(
+                g_edge_fps(&s),
+                g_edge_uncached(&rounded),
+                "{fuel} {altitude}"
+            );
+        }
+        s.enable_research(1).unwrap();
+        assert_eq!(g_edge_fps(&s), None);
     }
 
     #[test]

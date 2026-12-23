@@ -1480,10 +1480,11 @@ and left to fly straight with no target for 180 s, 256 flights on each binary.
 Base: five lost (the B-52 at all four altitudes, 46 to 56 s, each past 1.03 of
 overspeed, and the E-2 at 5,000 ft at 148 s), 33 flights with time under a
 1 G limit (the B-52, B-2, C-130, AC-130, E-2, Tu-95, F-117 and A310 among
-them, up to 113 s). Change: none lost, no recovery needed, and only three
-flights under a 1 G limit for about 6 s, the A-7, A-7 (V) and F-117 at
-35,000 ft, which are above their loaded ceiling there at any speed and sink
-back into their envelope, as before.
+them, up to 113 s). Change: none lost and only three flights under a 1 G
+limit, for 5 to 7 s, the A-7, A-7 (V) and F-117 at 35,000 ft: they start
+above their loaded ceiling, where no speed gives 1 G, sink back into their
+envelope as before, and on the way pass a 1 G edge for about a second, which
+a short recovery takes care of. No other flight needs a recovery.
 
 **Roster scan** (`--ai-envelope-scan`, which holds level flight at full power
 with a plain pitch law from the planned top speed for up to 240 s, with the
@@ -1552,3 +1553,53 @@ Yak-141 at every altitude scanned. The AI never holds full power past its
 planned top speed (the throttle law targets it), so the planned top speed's
 margins are what keep it inside; the recovery is for dives and starts past
 an edge.
+
+**Battery, base against the change** (the whole `ai` lane, 907 scenarios,
+and `ai-strike-*`, 76 in the flight lane; `--jobs 6 --timeout-scale 2`, each
+binary with its own data root). `ai-strike-*`: 76 of 76 pass on both. `ai`
+lane: 896 of 907 pass on the base and 900 on the change. The four new
+`ai-envelope-*` scenarios are the difference (the base has no
+`--ai-envelope-probe`; the same four fail on the change with its parts
+switched off, as the table above says). The same seven fail on both, for
+the same reasons, none of them this change's: the four missile-prediction
+regressions need a release build of the `missile_energy_cost` example and an
+imported menu pack, `ai-regress-visual-incoming-flap` and
+`ai-regress-envelope-edge-flap` report activity flapping, and
+`ai-ils-terrain-fra-a9` never gives its land order. No threshold moved.
+
+Of the 830 probe runs, 246 end in a different state (positions, speeds,
+rounds) and 3 with different losses:
+
+- `ai-b52-quick-mission-2v2`: John's case in the lane. On the base both enemy
+  B-52s broke up past overspeed (their pilots ejected at 47.5 and 50.8 s)
+  and the friendly AI B-52 was lost at 48.5 s, which the mission debrief
+  counted as a win; on the change all three fly on.
+- `ai-fuzz-0028`: the friendly F-14 wing is lost on both, a few seconds
+  earlier on the change; two enemy A-4Es the base lost at 189.7 s are not.
+- `ai-rtb-after-win-2v15-pgu`: two enemy F/A-18s on their way home collide at
+  790 s at 8,000 ft (a mid-air collision, an anomaly the probe tolerates)
+  where on the base they were already holding at marshal. Their asked speed
+  home is lower now; the collision is one of 247 mid-air collision lines in
+  the lane against 245 on the base.
+
+Across the fight sample (`ai-fight-*` and `ai-pair-*`, 252 runs) every run
+ends with the same losses: 92 friendly and 164 enemy aircraft on both. Across
+the lane 534 friendly and 630 enemy aircraft were lost on the base, 534 and
+632 on the change. No AI aircraft ends with `cause=overspeed` on the change
+(two on the base, both in the B-52 quick mission).
+
+**Golden fingerprints** (Linux; `TORE_GOLDEN_VERBOSE=1`, the base built from
+393fe306): of 428 recorded parts only the 41 of `ai/airfield landing`
+(seconds 10 to 400) move. Its Rafale flies to the airfield and marshal at the
+airfield sequence's speeds, which are built from the planned top speed
+(marshal at (maximum + corner) / 2). The decision functions, controllers,
+mission engagement and the airfield departure keep their values. The macOS
+constants in `crates/tore-sim/src/golden_tests/ai.rs` were not touched; the
+`AIRFIELD` one will need re-recording on macOS.
+
+**Cost.** A 15 v 15 probe of 3,600 ticks (debug build, the machine shared
+with the battery): 13.6 s of CPU on the base and 14.6 s on the change, the
+mean of six runs each (the spread of one binary is 2 to 3 s). Reading the G
+edge every tick, before the rounding of
+[the rule](../spec/ai.md#staying-inside-the-envelope-2026-12-23), cost
+about 30 percent.

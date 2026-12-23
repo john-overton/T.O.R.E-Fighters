@@ -1709,7 +1709,17 @@ maximum is the smallest of:
   the overspeed speed at the present altitude;
 
 and never under the minimum. For the replay's B-52 at 12,000 ft that is
-391 kt instead of 407 kt. Rotorcraft keep their own limits (the rotor
+391 kt instead of 407 kt. The G edge is read at the altitude rounded to the
+nearest 100 ft and with the weight of fuel and stores rounded up to the next
+500 lb (`EDGE_ALTITUDE_STEP_FT`, `EDGE_WEIGHT_STEP_LB`, agent decision), and
+kept per thread for those values, so an aircraft works it out about once a
+second in a fight instead of every tick; reading it every tick cost about 30
+percent of a 15 v 15 probe's time. Everything built from the planned top
+speed follows it: the airfield sequence's transit and marshal speeds
+(marshal at (maximum + corner) / 2, so about 2 percent slower), and the
+AC-130 orbit hold, which plans with the AI gunship's numbers
+(`speed_limits_of`, its orbit speed (corner + maximum) / 2), the player's
+console hold included. Rotorcraft keep their own limits (the rotor
 adapter) and are left out.
 
 **Recovery** (`envelope::recovery`, flown in `AiActor::fly` for a fixed-wing
@@ -1767,7 +1777,9 @@ E-2 at all three under their ceiling); none does on the hybrid adapter. Flying e
 aircraft straight at its planned top speed for 180 s at 5,000, 12,000, 25,000
 and 35,000 ft (256 flights each), the base lost five (the B-52 at every
 altitude, 46 to 56 s, and the E-2 at 5,000 ft) and spent time under a 1 G
-limit in 33; with the change none is lost and none needs a recovery.
+limit in 33; with the change none is lost, and only three need a recovery
+(about a second each, the A-7, A-7 (V) and F-117 sinking from above their
+loaded ceiling at 35,000 ft).
 
 ### Rotorcraft and jet-lift control
 
