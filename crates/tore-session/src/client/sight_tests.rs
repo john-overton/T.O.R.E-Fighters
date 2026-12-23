@@ -333,8 +333,14 @@ fn barrels_follow_the_sight(mut rig: Rig, snaps: u64) {
     );
 
     // Pin, fire and slew the pin: the host pins, the client follows.
+    // 8 s, was 4 (2026-12-22, pending John's decision): the rounds now carry
+    // the aircraft's velocity, so the slow 105 mm lays off aft by what the
+    // orbit carries its shell in up to 8 s of flight and swings about 22
+    // degrees to the pin, to its arc's edge and back. 4 s after the pin
+    // its train is still moving and the watcher's drawn
+    // barrels trail it by more than the check allows.
     pinned.set(true);
-    rig.run(Duration::from_secs(4));
+    rig.run(Duration::from_secs(8));
     let after = host_guns(&rig);
     assert!(matches!(after.sight, Sight::Pinned(_)), "{:?}", after.sight);
     assert_ne!(after.headings, slewed.headings);

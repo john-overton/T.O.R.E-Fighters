@@ -50,8 +50,13 @@ pub fn solve(
 /// to the lead point when that point is inside the arcs, so the solution is
 /// the lead direction itself, `aligned` while the lead is inside the arcs
 /// and never off the lead (fitted, agent, 2026-11-15; a human fires along
-/// the rest direction). Rounds do not carry the aircraft's velocity, so the
-/// lead and the round's flight are the same as for a forward gun.
+/// the rest direction). A round carries the aircraft's velocity
+/// (opinionated, T.O.R.E, John, 2026-12-22, [`crate::combat::gun_launch`]),
+/// so the lead is solved in the aircraft's moving frame
+/// ([`gunsight::moving_frame`]): there the round leaves along the barrel at
+/// its muzzle speed and the target moves at its velocity less the
+/// aircraft's. The aim direction is the barrel's (the nose's, for a forward
+/// gun), slip and all, and the rates are that direction's.
 pub fn solve_mounted(
     weapon: &Weapon,
     own: &live::Launcher,
@@ -69,6 +74,8 @@ pub fn solve_mounted(
         }),
     )
     .ok()??;
+    // The target's velocity in the aircraft's moving frame.
+    let relative_velocity: Vector = std::array::from_fn(|i| target.velocity[i] - own.velocity[i]);
     let muzzle: Vector = std::array::from_fn(|i| {
         own.position[i]
             + own.basis.right[i] * mount[0]
@@ -77,7 +84,7 @@ pub fn solve_mounted(
     });
     let delta: Vector = std::array::from_fn(|i| {
         target.position[i]
-            + target.velocity[i] * pipper.seconds
+            + relative_velocity[i] * pipper.seconds
             + if i == 1 { pipper.drop_ft } else { 0. }
             - muzzle[i]
     });
@@ -88,7 +95,7 @@ pub fn solve_mounted(
     let error: Vector = std::array::from_fn(|i| pipper.point[i] - target.position[i]);
     let swing = slew.is_slewed().then(|| slew.contains(own.basis, delta));
     let relative: Vector = std::array::from_fn(|i| {
-        own.basis.forward[i] * pipper.travel_ft / pipper.seconds.max(1e-6) - target.velocity[i]
+        own.basis.forward[i] * pipper.travel_ft / pipper.seconds.max(1e-6) - relative_velocity[i]
     });
     let length = dot(relative, relative).sqrt();
     let along = relative.map(|v| v / length.max(1.));
@@ -101,11 +108,10 @@ pub fn solve_mounted(
         live::AIRCRAFT_RADIUS_FT,
     )
     .is_some();
-    let relative_velocity: Vector = std::array::from_fn(|i| target.velocity[i] - own.velocity[i]);
     // Differentiate the same interception equation, including the change in
     // lead time and gravity compensation as range opens or closes.
     let arrival_velocity: Vector = std::array::from_fn(|i| {
-        target.velocity[i] + if i == 1 { pipper.fall_speed_fps } else { 0. }
+        relative_velocity[i] + if i == 1 { pipper.fall_speed_fps } else { 0. }
     });
     let denominator = pipper.travel_ft * pipper.flight_speed_fps - dot(delta, arrival_velocity);
     let time_rate = if denominator.abs() > 1e-6 {

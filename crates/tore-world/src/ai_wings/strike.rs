@@ -871,10 +871,12 @@ impl AiWings {
                 + basis.up[i] * mount[1]
                 + basis.forward[i] * mount[2]
         });
-        let Ok(speed) = launch_speed(&weapon.movement, (flight.speed * 256.) as i32) else {
+        // The aircraft's velocity, which its rounds carry (2026-12-22).
+        let velocity = flight.velocity;
+        if launch_speed(&weapon.movement, 0).is_err() {
             self.dropped_launches += 1;
             return 0;
-        };
+        }
         let launched = (self.mission.tick() / 30) as u16;
         if !self
             .mission
@@ -883,7 +885,15 @@ impl AiWings {
         {
             return 0;
         }
-        let direction = self.strafe_direction(event, targets, weapon, mount, origin, ground);
+        let barrel = self.strafe_direction(event, targets, weapon, mount, origin, ground);
+        // A gun round carries the aircraft's velocity (opinionated, T.O.R.E,
+        // John, 2026-12-22): the launch law's line and speed.
+        let Ok((direction, speed_f8)) =
+            tore_sim::combat::gun_launch(&weapon.movement, velocity, barrel)
+        else {
+            self.dropped_launches += 1;
+            return 0;
+        };
         let id = self.next_projectile_id;
         self.next_projectile_id = self.next_projectile_id.wrapping_add(1);
         projectiles.push(live::Projectile {
@@ -899,7 +909,7 @@ impl AiWings {
             position: origin,
             previous: origin,
             direction,
-            speed_f8: speed * 256,
+            speed_f8,
             launched_t: launched,
             target: None,
             fall: FallState::default(),
@@ -970,10 +980,23 @@ impl AiWings {
             track = track.map(|v| v * reach / size);
         }
         let pointing = missiles::sub(to_aim, to_target);
-        let turned: Vector = std::array::from_fn(|i| barrel[i] + track[i] + pointing[i]);
+        // The rounds carry the aircraft's velocity (2026-12-22,
+        // `tore_sim::combat::gun_launch`): the turn moves the rounds' flight
+        // line, and the barrel is the one that flies them along it.
+        let Ok((flown, _)) =
+            tore_sim::combat::gun_launch(&weapon.movement, flight.velocity, barrel)
+        else {
+            return barrel;
+        };
+        let turned: Vector = std::array::from_fn(|i| flown[i] + track[i] + pointing[i]);
         let length = missiles::length(turned);
         if length.is_finite() && length > 0. {
-            turned.map(|v| v / length)
+            tore_sim::combat::gun_barrel_for(
+                &weapon.movement,
+                flight.velocity,
+                turned.map(|v| v / length),
+            )
+            .unwrap_or(barrel)
         } else {
             barrel
         }

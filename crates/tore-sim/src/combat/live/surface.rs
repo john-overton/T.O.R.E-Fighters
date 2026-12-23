@@ -262,7 +262,19 @@ impl State {
         let Ok(launch) = launch_speed(&w.movement, (speed * 256.) as i32) else {
             return Err(Refused::Invalid);
         };
-        let direction = crate::attitude::unit(shot.direction);
+        let mut direction = crate::attitude::unit(shot.direction);
+        let mut speed_f8 = launch * 256;
+        // A gun round carries its unit's velocity (opinionated, T.O.R.E,
+        // John, 2026-12-22, [`crate::combat::gun_launch`]): a unit at rest
+        // fires exactly as before, a moving ship or vehicle adds its own.
+        if gun {
+            let Ok((line, launched)) =
+                crate::combat::gun_launch(&w.movement, shot.velocity, direction)
+            else {
+                return Err(Refused::Invalid);
+            };
+            (direction, speed_f8) = (line, launched);
+        }
         let target = if gun { None } else { shot.target };
         let guidance = profile.map(|profile| match shot.observation {
             Some(observation) if Some(observation.id) == target => {
@@ -299,7 +311,7 @@ impl State {
             position: shot.position,
             previous: shot.position,
             direction,
-            speed_f8: launch * 256,
+            speed_f8,
             launched_t: (self.tick / 30) as u16,
             target,
             fall: FallState::default(),

@@ -20,7 +20,7 @@
 //! (fitted, agent).
 use super::cockpit::{Round, StrikeCockpit};
 use super::{Configuration, Launcher, MAX_PROJECTILES, NO_SIDE, State, terrain_hit};
-use crate::attitude::{Vector, dot};
+use crate::attitude::dot;
 use crate::combat::delivery::DeliveryMode;
 use crate::combat::gunship::{self, ELEVATION_ARC, HEADING_ARC};
 use crate::combat::gunship_impact::{self, Impact, Shot};
@@ -151,12 +151,9 @@ fn train_on(
             .ok()
             .flatten()
             .ok_or(NoShot::Solution)?;
-        let toward: Vector = std::array::from_fn(|i| {
-            aim.position[i]
-                + aim.velocity[i] * found.seconds
-                + if i == 1 { found.drop_ft } else { 0. }
-                - pivot[i]
-        });
+        // In the aircraft's moving frame: the rounds carry its velocity
+        // (2026-12-22, [`gunsight::lead_line`]).
+        let toward = gunsight::lead_line(launcher, aim, &found, pivot);
         let right = dot(toward, launcher.basis.right);
         let forward = dot(toward, launcher.basis.forward);
         let up = dot(toward, launcher.basis.up);

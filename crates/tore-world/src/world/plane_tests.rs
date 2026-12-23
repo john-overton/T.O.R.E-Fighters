@@ -217,7 +217,8 @@ fn a_copy_of_the_single_player_plane_steps_like_the_world() {
     assert!(turbulence_moved, "turbulence never acted on the copy");
 }
 
-/// Rounds leave the gun at this speed, feet per second, as in `fight_tests.rs`.
+/// Rounds leave the gun at this speed, feet per second, as in `fight_tests.rs`:
+/// relative to the shooter, whose velocity they carry (2026-12-22).
 const ROUND_FPS: f64 = 1032.;
 /// The ticks a round flies to the plane.
 const FLIGHT: f64 = 40.;
@@ -236,9 +237,8 @@ const HELD: usize = 16;
 fn line_up(world: &mut World, shooter: PlaneId, victim: PlaneId) {
     let v = cockpit_of(world, victim).flight.clone();
     let forward = attitude::Basis::new(v.yaw, v.pitch, v.bank).forward;
-    let position: [f64; 3] = std::array::from_fn(|i| {
-        v.position[i] + (v.velocity[i] - forward[i] * ROUND_FPS) / 120. * FLIGHT
-    });
+    let position: [f64; 3] =
+        std::array::from_fn(|i| v.position[i] - forward[i] * ROUND_FPS / 120. * FLIGHT);
     let index = world
         .cockpits
         .iter()

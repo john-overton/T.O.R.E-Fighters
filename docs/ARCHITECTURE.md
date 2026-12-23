@@ -4021,7 +4021,12 @@ plane is asked for again as any free plane.
 round's rules in `tore_sim::combat::gun_round`). The host sends a burst as an
 event, not its rounds, so the client makes them again with the simulation's own
 rules: the muzzle (the station's mount on the aircraft), the spread
-(`live::projectile_launch_direction`), the launch speed, the way a round flies
+(`live::projectile_launch_direction`), the launch velocity (the shooter's
+velocity plus the muzzle velocity, `combat::gun_launch`, 2026-12-22: the
+client takes the shooter's velocity from its predicted aircraft or the drawn
+pose, which the picture already carries; a moving ship's or vehicle's drawn
+rounds still leave as from rest, since the picture carries no surface
+velocity, a cosmetic difference of the unit's speed), the way a round flies
 each tick (the speed command, the 120 Hz service cadence of 2 and 3 units, the
 fall, the life) and the cadence the gun releases rounds on. The rounds are
 cosmetic: they hit nothing on the client, and hits stay the host's. They join

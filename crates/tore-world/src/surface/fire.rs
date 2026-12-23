@@ -2369,10 +2369,14 @@ pub fn gun_aim_point(
     let solution = gunsight::solve_observed(&weapon.record, &launcher, [0.; 3], Some(observed))
         .ok()
         .flatten();
+    // The barrel's lead: a round carries its unit's velocity (opinionated,
+    // T.O.R.E, John, 2026-12-22, `tore_sim::combat::gun_launch`), so a moving
+    // ship or vehicle leads in its own moving frame. A unit at rest leads
+    // exactly as before.
     let mut aim = match solution {
         Some(solution) => std::array::from_fn(|i| {
             observed.position[i]
-                + observed.velocity[i] * solution.seconds
+                + (observed.velocity[i] - place.velocity[i]) * solution.seconds
                 + if i == 1 { solution.drop_ft } else { 0. }
         }),
         None => observed.position,
@@ -2562,6 +2566,10 @@ fn fire_gun(
                 ];
                 let egg = surface_guns::flak_egg_offset(draws, widen);
                 let (burst, ticks) = flak_burst_point(&weapon.record, muzzle, observed, egg, aim);
+                // The shell carries its unit's velocity (2026-12-22): a
+                // moving unit lays off what it carries the shell by.
+                let carried = ticks.map_or(0., |ticks| ticks as f64 / 120.);
+                let burst: Vector = std::array::from_fn(|i| burst[i] - place.velocity[i] * carried);
                 direction = attitude::unit(sub(burst, muzzle));
                 end_tick = ticks;
             }

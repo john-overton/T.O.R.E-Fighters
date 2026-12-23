@@ -37,11 +37,12 @@ placement and the original ballistic computer's equations remain unknown.
 
 ## Fitted ballistic solution
 
-The gun solution uses the imported gun's muzzle mount, scalar launch-speed rule,
-axial acceleration/deceleration, gravity flag and fall-speed cap. A bounded
-120 Hz predictor shares those projectile helpers. It does not invent vector
-velocity inheritance that the live gun projectiles do not have. Ownship attitude
-sets the barrel axis and its speed supplies the imported launch-speed rule.
+The gun solution uses the imported gun's muzzle mount, its muzzle speed (the
+record's initial speed), axial acceleration/deceleration, gravity flag and
+fall-speed cap. A bounded 120 Hz predictor shares those projectile helpers.
+Ownship attitude sets the barrel axis. Since 2026-12-22 a round carries the
+aircraft's velocity, and the solution does too
+([below](#rounds-carry-the-aircrafts-velocity-2026-12-22)).
 Random gun dispersion is excluded: the pipper represents the center of the cone.
 
 Without a usable radar observation, solve the dropped round's point at 1,000
@@ -146,8 +147,9 @@ tail gun fired forward from the tail cone, 92 ft behind the reference point, thr
 **Aiming (fitted, simple).** A human fires the tail gun along the mount's centre line, astern
 (the 30 degree arcs are not used by the human, no manual swing). There is no rear-view
 reticle in the game's rear views (F2 Back has no HUD), so the cue is the `TAIL` text and the tracers
-(every third round) going aft. The rounds do not carry the aircraft's own velocity (as for every gun), so the
-rounds' paths are the same as a forward gun's.
+(every third round) going aft. Since 2026-12-22 the rounds carry the aircraft's velocity, as every gun's do, so a
+tail gun's rounds leave astern slower than its muzzle speed by the aircraft's speed
+([below](#rounds-carry-the-aircrafts-velocity-2026-12-22)).
 
 **Tests.** `tore-sim`: `combat::slew::tests` (the record words, the forward mount's pitch ignored, the
 aft mount, the Tu-95 dorsal tilt, the arcs, the muzzle point in the mount's frame) and
@@ -168,3 +170,66 @@ aft from the tail). `flight-livefire-tu26-slot1` fires it. See [the Tu-26 sectio
 The Tu-95's `T23_1.JT` tail turret (row 3, moved to the cone's point by T95-5) reads the same slew words and fires
 astern with the same `TAIL` cue and the same BMB-AI aim model as the B-52's: `flight-tu95-tail-gun` has an AI Tu-95
 hit 5 of 180 rounds on an F-22 closing from astern. No code changed; the mount follows its record.
+
+## Rounds carry the aircraft's velocity (2026-12-22)
+
+Implementation mode. **Opinionated, T.O.R.E, John, 2026-12-22**: "Bullets should carry momentum of the aircraft
+moving." A departure from retail, whose rounds leave with a speed and no direction of their own beyond the barrel
+(`PROJSpeed`, [weapons](../formats/weapons.md)). It applies to every gun fired from a moving platform, the player's
+included. How the law is applied, and the AI's side of it, are agent decisions recorded here and in
+[AI gun employment](ai-gun-employment.md#rounds-carry-the-aircrafts-velocity-2026-12-22).
+
+**The launch law** (`tore_sim::combat::gun_launch`). A round's velocity is the launcher's velocity plus the muzzle
+velocity along the barrel. The muzzle speed is the record's initial speed inside its speed limits (2,933 ft/s for every
+retail aircraft gun). Retail's other term, the record's share of the aircraft's speed (`launchRetard`), was its crude
+stand-in for inheritance, so it is not added again: the aircraft's speed counts once, through the vector. (Every retail
+gun record has its initial speed at its maximum, so that share never raised a gun round's speed.) The sum is not
+clamped to the record's maximum speed. A round is still stored as a direction and a speed, so nothing new is kept or
+sent: the direction is the sum's, and the speed its length. The quarter degree spread is drawn around that line on
+the round's first step, as before. After launch the round flies as it always did from there: its speed decays toward
+the record's final speed at the record's rate (7 ft/s a second for the M61), it falls, and its life and reach are the
+record's.
+
+| Example (M61, 2,933 ft/s) | Before | Now |
+| --- | --- | --- |
+| Fighter at 600 ft/s, nose and velocity aligned | 2,933 ft/s along the nose | 3,533 ft/s along the nose |
+| The same, slipping 90 ft/s to the right | 2,933 ft/s along the nose | 3,534 ft/s, 1.46 degrees right of the nose |
+| B-52 tail gun at 800 ft/s | 2,933 ft/s astern | 2,133 ft/s astern |
+| AC-130 at 330 ft/s, 40 mm trained abeam and 35 degrees down | along the barrel | about 8 degrees forward of the barrel in heading, so the trained barrel lays off aft by that much |
+| A surface gun at rest | along the barrel | exactly as before |
+
+**Who fires.** Fixed aircraft guns and gun pods, slewed mounts (the B-52, Tu-26 and Tu-95 tail guns, a human's fire
+along the rest direction and the AI gunners' laid barrels), the AC-130's three trained guns, helicopter guns, the AI's
+strafing rounds, and surface guns fired by a moving ship or vehicle (the same `fire_surface` path). A surface gun at
+rest is unchanged by construction. Missiles, rockets and bombs are out of scope; bombs already carried the aircraft's
+velocity.
+
+**The sight.** The pipper still says where a round goes:
+
+- The 1,000 ft visual pipper is solved in the world: the round flies the law's line and speed to 1,000 ft, which is
+  where it meets something at rest there. Slip moves the pipper off the nose line toward the slip (a 90 ft/s slip at
+  600 ft/s moves it about 25 ft right at 1,000 ft); angle of attack moves it toward the flight path.
+- A radar lead is solved in the aircraft's moving frame (`gunsight::moving_frame`): the round leaves along the barrel
+  at its muzzle speed and the target moves at its velocity less the aircraft's. That is the same flight, except that
+  the slow speed decay is taken along the barrel instead of the flight line, a fraction of a foot at gun ranges. So the
+  pipper allows for the aircraft's speed and slip through the target's relative motion.
+- The strafing cue (`gunsight::ground_cue`) and the AC-130's pipper (`gunship_impact::impact`) fly the round in the
+  world from the law's line, onto ground that is at rest.
+
+**Time of flight and range.** A forward gun's round now closes on any target at its muzzle speed plus the shooter's own
+speed along the line of fire, whichever way the target flies; before, it closed at the muzzle speed alone. With a
+fighter at 800 ft/s and a target 2,000 ft ahead at 500 ft/s, the time of flight falls from 0.82 s to 0.62 s in a tail
+chase and from 0.58 s to 0.47 s head-on, so a target in a tail chase is the one that gains most. The lead shrinks to
+match, and the round drops less. A tail gun's rounds close more slowly on a fighter behind by the bomber's speed. The
+gun's range for the sight and the AI (the record's launch zone, 7,500 ft for the M61) is unchanged; its rounds, which
+live ten seconds, reach farther than that in any case.
+
+**Tests.** `tore-sim`: `combat::tests::a_gun_round_leaves_with_the_launchers_velocity_plus_the_muzzle_velocity`,
+`gunsight::tests::a_slipping_aircrafts_round_meets_a_target_where_the_radar_pipper_says` (the round passes within
+1.5 ft of a target put under the pipper, from an aircraft slipping 90 ft/s; without the aircraft's velocity the same
+round would pass tens of feet off), `a_slipping_aircrafts_round_passes_through_the_visual_pipper`,
+`the_strafing_cue_is_where_a_slipping_aircrafts_rounds_meet_the_ground`,
+`the_lead_is_solved_in_the_launchers_moving_frame`, `ai::gunner::tests::a_turret_round_laid_on_the_lead_meets_its_target_with_the_bombers_velocity`
+and `a_forward_gun_on_its_lead_meets_the_target_from_a_slipping_aircraft`, and the AC-130's
+`gunship_impact::tests::trained_guns_put_the_air_pipper_on_the_target_and_agree_with_the_lead_rule`, now with the
+aircraft moving. Measured results are in [the AI lane's record](../testing/lane-ai.md#gun-rounds-carry-the-aircrafts-velocity-2026-12-22).

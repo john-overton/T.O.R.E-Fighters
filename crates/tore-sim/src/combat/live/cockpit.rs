@@ -901,6 +901,19 @@ impl State {
         if let Some(release) = bomb {
             direction = ballistics::BombMotion::new(release).direction(0.);
         }
+        // A gun round carries the aircraft's velocity (opinionated, T.O.R.E,
+        // John, 2026-12-22): its flight line and speed are the launch law's,
+        // the barrel's muzzle velocity plus the launcher's velocity. Its
+        // spread is drawn around that line on its first step.
+        let mut speed_f8 = speed * 256;
+        if super::is_gun(w) && bomb.is_none() {
+            let Ok((line, launched)) =
+                crate::combat::gun_launch(&w.movement, launcher.velocity, direction)
+            else {
+                return false;
+            };
+            (direction, speed_f8) = (line, launched);
+        }
         let spec = self.weapon_rules.uses_seeker();
         // A guided air-to-ground weapon flies its own guidance on a motion,
         // never the legacy pursuit: its projectile target stays empty.
@@ -949,7 +962,7 @@ impl State {
             position,
             previous: position,
             direction,
-            speed_f8: speed * 256,
+            speed_f8,
             launched_t: r.launched_t,
             target: if w.seeker.signature != 0 && guided_kind.is_none() {
                 r.seeker_target

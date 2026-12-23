@@ -423,3 +423,76 @@ fn a_gunner_is_deterministic_and_survives_a_checkpoint_mid_burst() {
     assert_eq!(end, whole);
     assert_eq!([first, rest].concat(), all);
 }
+
+/// The turret's lead with rounds that carry the bomber's velocity
+/// (2026-12-22): a round fired along the barrel the lead lays meets a
+/// fighter closing from astern or falling back and drifting across.
+#[test]
+fn a_turret_round_laid_on_the_lead_meets_its_target_with_the_bombers_velocity() {
+    let weapon = gunsight::tests::momentum_gun();
+    let slew = tail();
+    let own = launcher(0);
+    let muzzle: Vector = std::array::from_fn(|i| own.position[i] + MOUNT[i]);
+    for (offset, drift) in [
+        ([80., 40., -1_200.], [60., 10., 150.]),
+        ([-150., -60., -2_000.], [-90., 25., 60.]),
+        ([0., 0., -900.], [0., 0., -100.]),
+    ] {
+        let target = fighter(1, 0, offset, drift).target;
+        let solution =
+            gunnery::solve_mounted(&weapon, &own, MOUNT, slew, target).expect("a lead astern");
+        assert!(solution.aligned, "{offset:?} is inside the arcs");
+        let barrel = unit(solution.aim.direction);
+        let (position, velocity) = (target.position, target.velocity);
+        let at = |t: f64| -> Vector { std::array::from_fn(|i| position[i] + velocity[i] * t) };
+        let (miss, seconds) = gunsight::tests::closest(&weapon, muzzle, barrel, own.velocity, at);
+        assert!(
+            miss < 3.,
+            "{offset:?}: the round passes {miss:.2} ft from the fighter"
+        );
+        assert!((seconds - solution.seconds).abs() < 0.02);
+    }
+}
+
+/// A forward gun's lead (the AI pilot's) is the nose's line in the
+/// aircraft's moving frame: with the nose on it, a slipping aircraft's
+/// round meets the target.
+#[test]
+fn a_forward_gun_on_its_lead_meets_the_target_from_a_slipping_aircraft() {
+    let weapon = gunsight::tests::momentum_gun();
+    let mount = [1., -2., 10.];
+    let mut own = launcher(0);
+    let target = Target {
+        id: 1,
+        position: [400., 20_300., 2_500.],
+        velocity: [200., 20., 650.],
+        basis: Basis::new(0., 0., 0.),
+    };
+    // Point the nose along the lead a few times (the lead moves with the
+    // nose, through the muzzle), slipping 70 ft/s to the right throughout.
+    let mut solution = None;
+    for _ in 0..12 {
+        let found = gunnery::solve(&weapon, &own, mount, target).expect("a lead");
+        let d = unit(found.aim.direction);
+        own.basis = Basis::new(d[0].atan2(d[2]), d[1].asin(), 0.);
+        own.velocity =
+            std::array::from_fn(|i| own.basis.forward[i] * 750. + own.basis.right[i] * 70.);
+        solution = Some(found);
+    }
+    let solution = solution.unwrap();
+    assert!(
+        solution.aligned && solution.miss_ft < 1.,
+        "{}",
+        solution.miss_ft
+    );
+    let muzzle: Vector = std::array::from_fn(|i| {
+        own.position[i]
+            + own.basis.right[i] * mount[0]
+            + own.basis.up[i] * mount[1]
+            + own.basis.forward[i] * mount[2]
+    });
+    let (position, velocity) = (target.position, target.velocity);
+    let at = |t: f64| -> Vector { std::array::from_fn(|i| position[i] + velocity[i] * t) };
+    let (miss, _) = gunsight::tests::closest(&weapon, muzzle, own.basis.forward, own.velocity, at);
+    assert!(miss < 2., "the round passes {miss:.2} ft from the target");
+}

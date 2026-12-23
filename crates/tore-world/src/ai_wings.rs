@@ -70,7 +70,7 @@ use tore_sim::{
     airport::ApproachEnd,
     attitude::{Basis, Vector, unit},
     combat::{
-        FallState, launch_speed,
+        FallState, gun_launch, launch_speed,
         live::{self, MAX_PROJECTILES},
         missiles::{self, Flight, LaunchMode, Motion, Rules, seeker},
     },
@@ -3470,6 +3470,20 @@ impl AiWings {
             self.dropped_launches += event.projectiles;
             return 0;
         };
+        // A gun round carries the aircraft's velocity (opinionated, T.O.R.E,
+        // John, 2026-12-22): the launch law's line and speed, the muzzle
+        // velocity along the barrel plus the aircraft's velocity.
+        let (direction, speed_f8) = if gun {
+            match gun_launch(&weapon.movement, flight.velocity, direction) {
+                Ok(launch) => launch,
+                Err(_) => {
+                    self.dropped_launches += event.projectiles;
+                    return 0;
+                }
+            }
+        } else {
+            (direction, speed * 256)
+        };
         let profile = (self.weapon_rules.uses_seeker())
             .then(|| missiles::Profile::for_weapon(weapon))
             .flatten();
@@ -3528,7 +3542,7 @@ impl AiWings {
                 position: origin,
                 previous: origin,
                 direction,
-                speed_f8: speed * 256,
+                speed_f8,
                 launched_t: launched,
                 target: (weapon.seeker.signature != 0).then_some(event.target),
                 fall: FallState::default(),
@@ -6859,10 +6873,11 @@ mod tests {
         let mut rounds = Vec::new();
         assert_eq!(wings.realise(&event, &mut rounds, &gun, 1, &[], Some(0)), 1);
         assert_eq!(wings.mission.actor(3).unwrap().rounds_remaining(), 2);
-        assert_eq!(
-            rounds[0].direction,
-            Basis::new(aligned.yaw, aligned.pitch, aligned.bank).forward
-        );
+        // Along the barrel plus the aircraft's own velocity (2026-12-22).
+        let barrel = Basis::new(aligned.yaw, aligned.pitch, aligned.bank).forward;
+        let (line, speed_f8) =
+            tore_sim::combat::gun_launch(&gun.movement, aligned.velocity, barrel).unwrap();
+        assert_eq!((rounds[0].direction, rounds[0].speed_f8), (line, speed_f8));
         assert!(rounds[0].target.is_none() && rounds[0].tracer);
         wings.mission.actor_mut(3).unwrap().flight_mut().yaw += 0.2;
         assert_eq!(wings.realise(&event, &mut rounds, &gun, 1, &[], Some(1)), 0);

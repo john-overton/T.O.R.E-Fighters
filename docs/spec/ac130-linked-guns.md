@@ -398,6 +398,15 @@ sim marches the same trajectory the round will fly (launch speed, drop, service
 cadence, round life) from the posed muzzle along the actual barrel, for the
 candidate gun and every linked gun (`gunship_impact::impact`).
 
+Update (2026-12-22): the rounds carry the aircraft's velocity (opinionated,
+T.O.R.E, John, 2026-12-22, [the gunsight's
+section](gunsight-targeting.md#rounds-carry-the-aircrafts-velocity-2026-12-22)).
+The march starts from the launch law's line and speed, so the pipper moves
+forward along the orbit by what the aircraft carries the rounds in their
+flight, and the trained guns (the human's console and the AI's) lead in the
+aircraft's moving frame: a barrel on a target abeam lays off aft, about 8
+degrees for the 40 mm at the standard orbit.
+
 - **Ground, pin or free point**: where the trajectory meets the terrain.
 - **Air target**: where the round is when it reaches the target's range, minus
   the target's velocity times the flight time, so correctly led guns put the
