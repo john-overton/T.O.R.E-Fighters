@@ -1564,6 +1564,7 @@ impl AiActor {
             adapter: None,
             rotor: None,
             jet_lift: None,
+            envelope: None,
             achieved: thought::Achieved::default(),
         };
         let mut input = match command.control {
@@ -5722,6 +5723,7 @@ impl AiActor {
             adapter: None,
             rotor: None,
             jet_lift: None,
+            envelope: None,
             achieved: thought::Achieved::default(),
         };
         let input = match intent {
@@ -5757,9 +5759,31 @@ impl AiActor {
                 } else {
                     let [x, _, z] = self.flight.position;
                     self.adapter.set_wind(surface(x, z).wind);
+                    // At or past the edge of the envelope the aircraft
+                    // recovers first (opinionated, T.O.R.E, John, 2026-12-23;
+                    // the law is an agent decision): docs/spec/ai.md,
+                    // "Staying inside the envelope".
+                    let recovery = super::envelope::recovery(&self.flight, own.limits.maximum.0);
+                    let defending = self.defense_flying();
+                    let flown = match recovery {
+                        Some(_) if !defending => {
+                            // The striker's own pass handling (its roll and
+                            // pull, its dive's floor) gives way for this tick.
+                            self.adapter
+                                .set_strike_handling(super::strike::Handling::PLAIN);
+                            fly.terrain_floor_deg = general;
+                            recovery_intent(intent, own)
+                        }
+                        _ => *intent,
+                    };
+                    let floor = if recovery.is_some() && !defending {
+                        general
+                    } else {
+                        floor
+                    };
                     let output = self.adapter.controls(
                         &self.flight,
-                        intent,
+                        &flown,
                         &own.limits,
                         own.g_limit,
                         own.roll_limit_deg_per_s,
@@ -5767,8 +5791,14 @@ impl AiActor {
                         floor,
                         flight::DT,
                     )?;
-                    let input = output.input.clone();
+                    let mut input = output.input.clone();
                     fly.adapter = Some(output);
+                    fly.intent = Some(flown);
+                    self.envelope_controls(recovery, &mut input);
+                    fly.envelope = recovery.map(|r| thought::EnvelopeTrace {
+                        recovery: r,
+                        attitude: !defending,
+                    });
                     input
                 }
             }
@@ -5778,6 +5808,41 @@ impl AiActor {
         fly.achieved = self.achieved();
         self.trace.fly = Some(fly);
         Ok(())
+    }
+
+    /// The power and airbrake of an envelope recovery: idle, no
+    /// afterburner and the airbrake out (when the aircraft has one that
+    /// slows it). Once the recovery is over, an airbrake a recovery put out
+    /// in free flight comes in again.
+    fn envelope_controls(
+        &self,
+        recovery: Option<super::envelope::Recovery>,
+        input: &mut PilotInput,
+    ) {
+        use tore_input::{PilotCommand, Switch};
+        match recovery {
+            Some(r) => {
+                input.throttle = Some(0.0);
+                input.throttle_rate = 0.0;
+                input
+                    .commands
+                    .retain(|c| !matches!(c, PilotCommand::Set(Switch::Burner, _)));
+                input
+                    .commands
+                    .push(PilotCommand::Set(Switch::Burner, false));
+                if r.airbrake {
+                    input
+                        .commands
+                        .push(PilotCommand::Set(Switch::Airbrake, true));
+                }
+            }
+            None if self.flight.brake_out => {
+                input
+                    .commands
+                    .push(PilotCommand::Set(Switch::Airbrake, false));
+            }
+            None => {}
+        }
     }
 
     /// One tick of the rotor adapter (slice H1): the controls, with what
@@ -5941,6 +6006,37 @@ impl AiActor {
                 .step_surface(&input, |x, z| Surface::terrain(ground(x, z)));
         }
         self.last_input = input;
+    }
+}
+
+/// The maneuver an envelope recovery flies instead of the activity's: the
+/// current heading with the wings level, the flight path at least
+/// [`super::envelope::RECOVERY_PITCH_DEG`] up (more if the activity asked
+/// for more), at the slowest planned speed and without afterburner. The
+/// steering adapter then pulls with all the G it has toward that path, and
+/// the terrain floor still applies over it.
+fn recovery_intent(intent: &MotionIntent, own: &OwnState) -> MotionIntent {
+    let bank = super::motion::Bank::Explicit(0);
+    let pitch = intent
+        .flight_path_pitch_deg
+        .max(super::envelope::RECOVERY_PITCH_DEG);
+    MotionIntent {
+        request: super::motion::MotionRequest::new(
+            own.heading_deg.round() as i32,
+            super::motion::PitchRequest::Explicit(pitch.round() as i32),
+            bank,
+            super::motion::SpeedRequest::Explicit(own.limits.minimum),
+            intent.request.duration,
+        ),
+        heading_deg: own.heading_deg,
+        flight_path_pitch_deg: pitch,
+        speed: own.limits.minimum,
+        bank,
+        steering_point: None,
+        mode: super::steering::CommandMode::OtherState,
+        formation_flight: false,
+        afterburner: false,
+        ..*intent
     }
 }
 
@@ -8709,6 +8805,9 @@ mod engagement_integration_tests;
 #[path = "airfield_integration_tests.rs"]
 mod airfield_integration_tests;
 #[cfg(test)]
+#[path = "envelope_mission_tests.rs"]
+mod envelope_mission_tests;
+#[cfg(test)]
 #[path = "envelope_rows_tests.rs"]
 mod envelope_rows_tests;
 
@@ -8862,6 +8961,15 @@ pub fn speed_limits_with_flaps(flight: &crate::flight::State, flaps: f64) -> Spe
         .fold(f64::NEG_INFINITY, f64::max);
     if manoeuvring > minimum {
         maximum = maximum.min(manoeuvring);
+    }
+    // Opinionated (T.O.R.E, John, 2026-12-23; margins agent decisions): the
+    // AI never plans to fly at the edge of its envelope. The top speed stays
+    // a margin under the speed where the loaded G limit the flight model
+    // gives falls under what the aircraft needs, and under the overspeed
+    // speed (docs/spec/ai.md, "Staying inside the envelope"). Rotorcraft
+    // keep their rotor adapter's own speeds.
+    if !super::rotor_adapter::flies(flight) {
+        maximum = super::envelope::safe_maximum(flight, minimum, maximum);
     }
     if !corner.is_finite() {
         corner = minimum;

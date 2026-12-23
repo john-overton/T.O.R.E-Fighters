@@ -27,6 +27,7 @@ pub mod controller;
 pub mod damage;
 pub mod defense;
 pub mod engagement;
+pub mod envelope;
 pub mod experience;
 pub mod fitted;
 pub mod formation;

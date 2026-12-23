@@ -996,6 +996,12 @@ impl ControlAdapter {
         } else {
             (vertical_g / state.bank.cos().max(0.25)).clamp(low, g_limit.max(low))
         };
+        // The load wanted before the limits, for the cap under 1 G below.
+        let wanted_g = match pull {
+            Some(p) if !below_terrain_floor && self.defense.is_none() => p.load_g,
+            _ if self.defense.is_some() => desired_g,
+            _ => vertical_g / state.bank.cos().max(0.25),
+        };
 
         // The roll and pull asks for its own load, applied as the lift comes
         // onto its bank: none while the lift is more than 45 degrees off it,
@@ -1027,6 +1033,19 @@ impl ControlAdapter {
                 (1.0 - low).max(0.01)
             }
             / regional.authority[0].max(0.01);
+        // Agent decision (2026-12-23, docs/spec/ai.md, "Staying inside the
+        // envelope"): where the loaded positive limit is under 1 G (a loaded
+        // legacy aircraft on the fast side of its last manoeuvring row) the
+        // flight model gives that limit for any stick from its inverse up to
+        // full aft. A request for at least that much pulls full aft, rather
+        // than pushing to the inverse: before, a B-52 asked to climb at
+        // 0.61 G held the stick at -0.24 and the nose kept falling.
+        let gain = (authority * flap_gain * damaged_lift).max(0.01);
+        let pitch_input = if high < 1.0 && g_limit >= high && wanted_g >= high * gain {
+            1.0
+        } else {
+            pitch_input
+        };
 
         let cool_engine = self.defense.is_some_and(|(_, cool)| cool);
         let throttle = throttle_command(state.throttle, speed, intent.speed, limits)?;

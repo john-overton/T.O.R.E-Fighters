@@ -1844,6 +1844,38 @@ fn thought_steering(tree: &mut Tree, t: &Thought) {
             "lowest pitch allowed",
         );
     }
+    if let Some(envelope) = fly.envelope {
+        let r = envelope.recovery;
+        tree.text(
+            1,
+            "Envelope recovery",
+            r.reason.label(),
+            if envelope.attitude {
+                "idle, airbrake, wings level, nose up"
+            } else {
+                "idle and airbrake; the defense keeps the steering"
+            },
+        );
+        tree.num(
+            2,
+            "G limit",
+            r.g_limit,
+            2,
+            unit::G,
+            "the flight model's, at this speed",
+        );
+        if let Some(ratio) = r.overspeed_ratio {
+            tree.num(
+                2,
+                "Overspeed",
+                ratio * 100.0,
+                0,
+                unit::PERCENT,
+                "of the structural speed",
+            );
+        }
+        tree.flag(2, "Airbrake", r.airbrake, "");
+    }
     if let Some(adapter) = &fly.adapter {
         let input = &adapter.input;
         tree.head(0, "Controls", "");

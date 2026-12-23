@@ -1949,6 +1949,25 @@ impl AiWings {
         Ok(())
     }
 
+    /// Headless envelope probe setup (`--ai-envelope-probe`, 2026-12-23):
+    /// every AI aircraft starts at `speed` ft/s on a flight path `pitch`
+    /// radians up (negative down) along its heading, with `fuel` pounds of
+    /// internal fuel when given. Normal missions never call it.
+    pub fn configure_envelope_probe(&mut self, speed: f64, pitch: f64, fuel: Option<f64>) {
+        for actor in self.mission.actors_mut() {
+            let flight = actor.flight_mut();
+            flight.pitch = pitch;
+            flight.bank = 0.;
+            flight.speed = speed;
+            let forward = Basis::new(flight.yaw, pitch, 0.).forward;
+            flight.velocity = forward.map(|v| v * speed);
+            flight.vertical_speed = flight.velocity[1];
+            if let Some(fuel) = fuel {
+                flight.fuel = fuel;
+            }
+        }
+    }
+
     /// The AI mission, changeable, for tests that set up an aircraft's state.
     #[cfg(test)]
     pub(crate) fn mission_mut(&mut self) -> &mut AiMission {

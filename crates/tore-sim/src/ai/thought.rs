@@ -672,8 +672,21 @@ pub struct FlyTrace {
     pub rotor: Option<super::rotor_adapter::RotorCommand>,
     /// What the jet-lift law commanded in a hover (slice H1).
     pub jet_lift: Option<super::jet_lift::JetLiftCommand>,
+    /// An envelope recovery this tick (docs/spec/ai.md, "Staying inside the
+    /// envelope", 2026-12-23).
+    pub envelope: Option<EnvelopeTrace>,
     /// The attitude and speed after the flight model stepped.
     pub achieved: Achieved,
+}
+
+/// An envelope recovery as it was flown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EnvelopeTrace {
+    pub recovery: super::envelope::Recovery,
+    /// The recovery flew the attitude too; `false` while a missile or
+    /// gun defense keeps the steering and the recovery only cuts the power
+    /// and puts the airbrake out.
+    pub attitude: bool,
 }
 
 /// The aircraft's attitude and speed after its flight step.

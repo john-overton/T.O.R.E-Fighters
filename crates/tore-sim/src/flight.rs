@@ -1039,6 +1039,17 @@ impl State {
         let (_, top) = env.speeds(self.position[1])?;
         Some(self.structural_speed_fps().unwrap_or(top))
     }
+    /// The loaded positive G limit this aircraft's flight model would give at
+    /// airspeed `speed_fps`, at its current altitude, flaps, fuel and stores:
+    /// the envelope's G over the loading, with the adapter's own rules (the
+    /// hybrid 1 G floor, fast-side hold and low-speed ramp). A query only; the
+    /// step reads the same limits at its own airspeed. The AI reads it to keep
+    /// clear of the edge of its envelope (docs/spec/ai.md, "Staying inside
+    /// the envelope").
+    pub fn positive_g_limit_at(&self, speed_fps: f64) -> f64 {
+        self.envelope_limits_at(self.model.configuration(), speed_fps)
+            .limits[1]
+    }
     /// The structural speed of a rotorcraft on the hybrid adapter, ft/s, from
     /// its rotor table; `None` for every other aircraft, which keep the
     /// envelope's top speed.

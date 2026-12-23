@@ -64,6 +64,11 @@ fn speed_limits_reference(flight: &crate::flight::State) -> SpeedLimits {
     if manoeuvring > minimum {
         maximum = maximum.min(manoeuvring);
     }
+    // The envelope margins (2026-12-23) read the flight model's own limits,
+    // not the row bands, so the reference takes them as they are.
+    if !crate::ai::rotor_adapter::flies(flight) {
+        maximum = crate::ai::envelope::safe_maximum(flight, minimum, maximum);
+    }
     if !corner.is_finite() {
         corner = minimum;
     }

@@ -145,7 +145,7 @@ FAMILIES: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
     "ai-regression": (
         "regressions, determinism, recordings and roster probes",
-        ("ai-regress-*", "ai-determinism-*", "ai-record-*", "ai-roster-*", "ai-probe-*"),
+        ("ai-regress-*", "ai-determinism-*", "ai-record-*", "ai-roster-*", "ai-probe-*", "ai-envelope-*"),
     ),
     "radio": (
         "scenarios whose output is checked for radio calls",
@@ -731,6 +731,7 @@ RULES: tuple[Rule, ...] = (
     _r("crates/tore-app/src/powered_hud.rs", ("instruments", "windowed-menus", "flight-powered"), "the powered-lift HUD cluster", windowed=True),
     _r("crates/tore-app/src/variety_rotors.rs", ("flight-animation", "flight-powered"), "rotor, nacelle and nozzle drawing", windowed=True),
     _r("crates/tore-app/src/ai_roster_probe.rs", ("ai-regression", "ai-fights"), "AI roster probe"),
+    _r("crates/tore-app/src/ai_envelope_probe.rs", ("ai-regression",), "AI envelope probe and roster scan"),
     _r("crates/tore-app/src/probe_invariants.rs", AI_CORE, "AI probe checks"),
     _r("crates/tore-app/src/formation_trace.rs", ("ai-fights", "ai-orders"), "formation trace"),
     _r("crates/tore-app/src/combat_smoke.rs", ("flight-combat",), "combat smoke"),
@@ -853,6 +854,7 @@ RULES: tuple[Rule, ...] = (
     _r("tools/battery_scenarios/menus.py", LANE_SMOKE["menus"], "menu scenarios", unit_tests=("test_battery_menus",)),
     _r("tools/test_battery_menus.py", (), "menu scenario tests", unit_tests=("test_battery_menus",)),
     _r("tools/battery_scenarios/ai_defense.py", ("ai-regression",), "AI missile defensive flying", unit_tests=("test_battery_ai_defense",)),
+    _r("tools/battery_scenarios/ai_envelope.py", ("ai-regression",), "AI envelope avoidance and recovery"),
     _r("tools/test_battery_ai_defense.py", (), "AI missile defense regression checks", unit_tests=("test_battery_ai_defense",)),
     _r("tools/battery_scenarios/ai_strike.py", ("ai-strike",), "AI strike driver scenarios", unit_tests=("test_battery_ai_strike",)),
     _r("tools/test_battery_ai_strike.py", (), "AI strike scenario tests", unit_tests=("test_battery_ai_strike",)),

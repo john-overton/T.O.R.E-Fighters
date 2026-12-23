@@ -10,6 +10,7 @@ mod a4e_animation;
 mod a7_animation;
 mod ac130_animation;
 mod additional_animation;
+mod ai_envelope_probe;
 mod ai_roster_probe;
 mod aim_box;
 mod aircraft;
@@ -12272,6 +12273,10 @@ fn run(event_loop: &mut Option<EventLoop<()>>, session: Session) -> AppResult<Ou
     let mut ai_probe = None;
     let mut ai_roster_probe = false;
     let mut rotor_probe = false;
+    // `--ai-envelope-probe ALT:KT:PITCH:SECONDS` and `--ai-envelope-scan`
+    // (2026-12-23, docs/spec/ai.md, "Staying inside the envelope").
+    let mut envelope_probe: Option<[f64; 4]> = None;
+    let mut envelope_scan = false;
     // Mission recordings: what happened, not re-simulation tapes.
     let mut record_mission: Option<PathBuf> = None;
     let mut verify_render = false;
@@ -12792,6 +12797,27 @@ fn run(event_loop: &mut Option<EventLoop<()>>, session: Session) -> AppResult<Ou
                 );
             }
             "--rotor-probe" => rotor_probe = true,
+            "--ai-envelope-scan" => envelope_scan = true,
+            "--ai-envelope-probe" => {
+                let usage = "--ai-envelope-probe needs ALT_FT:KT:PITCH_DEG:SECONDS";
+                let fields: Vec<f64> = args
+                    .next()
+                    .ok_or(usage)?
+                    .split(':')
+                    .map(|f| f.parse::<f64>().map_err(|e| bad_number(&arg, &e)))
+                    .collect::<Result<_, _>>()?;
+                let [altitude, knots, pitch, seconds] = fields[..] else {
+                    return Err(usage.into());
+                };
+                if !((0. ..=60_000.).contains(&altitude)
+                    && (50. ..=2_000.).contains(&knots)
+                    && (-90. ..=90.).contains(&pitch)
+                    && (0. ..=3_600.).contains(&seconds))
+                {
+                    return Err(usage.into());
+                }
+                envelope_probe = Some([altitude, knots, pitch, seconds]);
+            }
             "--ai-probe-ticks" | "--ai-roster-probe-ticks" => {
                 ai_roster_probe = arg == "--ai-roster-probe-ticks";
                 let ticks: usize = option_number(
@@ -13607,7 +13633,7 @@ Weather: --weather-condition 0..5 selects one of the six source choices (clear, 
         || probe_script.guns
         || probe_script.ai_guns_only
         || probe_script.blind_wing
-        || probe_script.researched
+        || (probe_script.researched && envelope_probe.is_none())
         || probe_script.ai_flight_model != ai_wings::AiFlightModel::Standard
         || !probe_script.threats.is_empty()
         || probe_script.matrix.is_some())
@@ -15665,6 +15691,24 @@ Weather: --weather-condition 0..5 selects one of the six source choices (clear, 
         }
     }
     probe_script.takeoff = maneuver == "takeoff";
+    if envelope_scan {
+        ai_envelope_probe::scan(&theater_resources)?;
+        return Ok(Outcome::Done);
+    }
+    if let Some([altitude, knots, pitch, seconds]) = envelope_probe {
+        ai_envelope_probe::probe(
+            &theater_resources,
+            &world,
+            aircraft_id,
+            altitude,
+            knots,
+            pitch,
+            seconds,
+            probe_script.researched,
+            probe_script.fuel_lbs,
+        )?;
+        return Ok(Outcome::Done);
+    }
     if rotor_probe {
         // The AI's rotorcraft and jet-lift control on each imported
         // powered-lift PT (slice H1, docs/testing/lane-flight.md).
