@@ -4,7 +4,8 @@
 //!
 //! The rules are [`super::live::State::step`]'s own, written out for the one
 //! case a client needs: an unguided round with no target. The muzzle, the
-//! spread ([`projectile_launch_direction`]), the launch speed, the way the
+//! spread ([`projectile_launch_direction`]), the launch velocity (the
+//! launcher's velocity plus the muzzle velocity, [`gun_launch`]), the way the
 //! round moves each tick (the speed command, the 120 Hz service cadence, the
 //! fall) and its life are the simulation's; the trigger's cadence is the
 //! same schedule of rounds ([`Cadence`]), and a burst whose first tick is
@@ -15,7 +16,7 @@
 //! Ticks here are the combat tick a step starts at (the one a world reports
 //! before it steps), the number a host tags a burst event with.
 use super::{
-    FallState, PlayerTrigger, axial_speed, commanded_speed, engine_phase, launch_speed,
+    FallState, PlayerTrigger, axial_speed, commanded_speed, engine_phase, gun_launch,
     live::projectile_launch_direction, live::terrain_hit, removal_due,
 };
 use crate::attitude::Vector;
@@ -161,8 +162,11 @@ pub struct Round {
 
 impl Round {
     /// A round let go at the start of the step beginning at `tick`, from
-    /// `muzzle` along `forward` (the aircraft's nose) with the aircraft
-    /// flying at `speed_fps`. `seed` is the number the spread is drawn from:
+    /// `muzzle` with its barrel along `forward` (the aircraft's nose) and the
+    /// aircraft flying at `launcher_velocity`: the launch law of
+    /// [`super::gun_launch`] (the aircraft's velocity plus the muzzle
+    /// velocity), then the spread around that flight line, as combat draws
+    /// it. `seed` is the number the spread is drawn from:
     /// combat uses the round's projectile number, which only the host knows,
     /// so a client's spread differs from the host's within its cone (a
     /// quarter of a degree). The round has not moved yet: call
@@ -171,29 +175,31 @@ impl Round {
         weapon: &Weapon,
         muzzle: Vector,
         forward: Vector,
-        speed_fps: f64,
+        launcher_velocity: Vector,
         seed: [u32; 3],
         tick: u64,
         tracer: bool,
     ) -> Option<Self> {
         let [id, owner, station] = seed;
-        let direction = projectile_launch_direction(weapon, forward, id, owner, station as usize);
-        let mut round = Self::aimed(weapon, muzzle, direction, speed_fps, tick)?;
+        let mut round = Self::aimed(weapon, muzzle, forward, launcher_velocity, tick)?;
+        round.direction =
+            projectile_launch_direction(weapon, round.direction, id, owner, station as usize);
         round.tracer = tracer;
         Some(round)
     }
 
-    /// A round let go along exactly `direction`, with no spread: the centre of
-    /// the gun's dispersion cone, which is where a pipper points. Otherwise as
-    /// [`Round::release`].
+    /// A round let go with its barrel along exactly `barrel`, with no spread:
+    /// the centre of the gun's dispersion cone, which is where a pipper
+    /// points. Its flight line and speed are the launch law's
+    /// ([`super::gun_launch`]). Otherwise as [`Round::release`].
     pub fn aimed(
         weapon: &Weapon,
         muzzle: Vector,
-        direction: Vector,
-        speed_fps: f64,
+        barrel: Vector,
+        launcher_velocity: Vector,
         tick: u64,
     ) -> Option<Self> {
-        let speed = launch_speed(&weapon.movement, (speed_fps * 256.) as i32).ok()? * 256;
+        let (direction, speed) = gun_launch(&weapon.movement, launcher_velocity, barrel).ok()?;
         Some(Self {
             weapon: weapon.source.clone(),
             tracer: false,

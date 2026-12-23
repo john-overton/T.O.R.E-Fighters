@@ -520,7 +520,7 @@ impl ProbeInvariants {
     }
 
     /// A gun round fresh this tick: when its mount is slewed (the B-52's,
-    /// Tu-26's and Tu-95's tail guns), the round must leave inside the
+    /// Tu-26's and Tu-95's tail guns), the round's barrel must be inside the
     /// mount's arcs and its target (the turret's own gunner's,
     /// [`AiActor::gunner`]) must be inside them. `position` finds an
     /// aircraft's position by id.
@@ -564,7 +564,18 @@ impl ProbeInvariants {
         let outside = |angles: [f64; 2], margin: f64| {
             angles[0].abs() > limit[0] + margin || angles[1].abs() > limit[1] + margin
         };
-        let fired = off(round.direction);
+        // The barrel the round left: its flight line less the aircraft's
+        // velocity, which the round carries (2026-12-22). A tail gun's line
+        // lies farther off the tail than its barrel, by about the muzzle
+        // speed over the round's speed astern.
+        let barrel = round
+            .weapon
+            .as_ref()
+            .and_then(|w| {
+                tore_sim::combat::gun_barrel_for(&w.movement, f.velocity, round.direction)
+            })
+            .unwrap_or(round.direction);
+        let fired = off(barrel);
         // A gun round carries no target of its own: the target is the
         // turret's gunner's (2026-12-19), placed where it really is.
         let station = tore_sim::ai::weapon_service::StationId(round.station as u8);

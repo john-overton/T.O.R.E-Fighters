@@ -130,6 +130,40 @@ are in [the AI lane's record](../testing/lane-ai.md#the-rudder-in-fights-taken-o
 For the rule to matter, rounds would have to carry the aircraft's velocity,
 a change to every gun, the player's included.
 
+Update (later on 2026-12-22): rounds now carry the aircraft's velocity
+(opinionated, T.O.R.E, John, 2026-12-22: "Bullets should carry momentum of the
+aircraft moving"). The paragraph above describes the model before it; how the
+AI aims now is in [the next section](#rounds-carry-the-aircrafts-velocity-2026-12-22).
+
+## Rounds carry the aircraft's velocity (2026-12-22)
+
+Implementation mode. **Opinionated, T.O.R.E, John, 2026-12-22**: "Bullets should carry momentum of the aircraft
+moving." A departure from retail. The launch law, the sight and the examples are in
+[the gunsight's section](gunsight-targeting.md#rounds-carry-the-aircrafts-velocity-2026-12-22); this section is the
+AI's side. How it is applied is an agent decision.
+
+- **Forward guns** (`gunnery::solve_mounted` through `gunsight::solve_observed`): the lead is solved in the aircraft's
+  moving frame. The round leaves along the barrel at its muzzle speed and the target moves at its velocity less the
+  aircraft's, so the lead point, the miss, the in-range test and the firing decision all allow for the aircraft's speed
+  and slip. The burst cycle, the 1 degree firing gate, the tracking and the rudder trim are unchanged.
+- **Turret gunners** (`ai::gunner`) and the **AC-130's trained guns** (`gunship`, `gunship_fire`) lay the barrel on the
+  same moving-frame lead (`gunsight::lead_line`): the target's position plus its velocity less the aircraft's over the
+  time of flight, plus the drop. A tail gun leads a chasing fighter only by its motion relative to the bomber (a
+  fighter on the bomber's course and speed needs none; before, the gun led it by its whole velocity), and a side gun
+  lays off aft. The aim error, lag, rate aid and firing tolerance by skill are unchanged.
+- **Strafing** (`ai_wings::strike`): the round leaves along the law's line, and the skill circle's turn is applied to
+  that line (`combat::gun_barrel_for` turns it back into a barrel), so the circle is drawn where rounds go.
+- **Surface guns** (`surface::fire`): a moving ship's or vehicle's gun leads by the target's velocity less its own; its
+  flak burst point is laid off by its own motion. A gun at rest aims and fires exactly as before.
+- **The AI bot client** (`tore-session` `bot.rs`, the test client that fires through the server): its fixed 2,700 ft/s
+  lead subtracts its own velocity over the time of flight.
+
+**Slip and the firing moment.** With rounds carrying the aircraft's velocity, a 90 ft/s slip at 600 ft/s moves the
+rounds 1.5 degrees off the nose, and the pipper moves with them, so the AI's rounds still go where its pipper says. The
+firing-moment ball-centring rule tried earlier on 2026-12-22 (above) was not re-tried here: the pipper and the lead
+already allow for slip, so centring the ball would still only change where the nose must point, not whether the rounds
+meet the target. Whether to try it again is John's decision.
+
 ## Strafing
 
 An AI striker's gun run against a ground target (AI strike round, slice
@@ -316,3 +350,17 @@ Tests: `ai::gunner::tests` (barrel rate and arcs, a fighter entering the arcs, r
 target rule, two gunners on two targets, determinism and a checkpoint taken mid-burst) and
 `ai_wings::tail_gun_tests` (the reference shares through the whole path, a tail gunner firing with no pilot target,
 the pilot's label through bursts, a damaged bomber's gunner still firing on the way home).
+
+Update (2026-12-22): since rounds carry the aircraft's velocity
+([above](#rounds-carry-the-aircrafts-velocity-2026-12-22)), a tail gun's rounds
+close on a fighter astern at the muzzle speed instead of the muzzle speed plus
+the bomber's, and fly 0.43 s instead of 0.34 s at the reference geometry. The
+calibration probe now gives Ace to Novice 62%, 47%, 33% and 22% of rounds
+hitting (74%, 60%, 45% and 30% before), so John's numbers are no longer met and
+the calibration test fails for Novice with a retail install. The mean miss is
+unchanged; the scatter grows. Scaling the aim error by 0.8 (0.80, 0.58, 0.42,
+0.30 degrees) restores 72%, 58%, 44% and 29%. **Answered (John, 2026-12-22):**
+"Keep it as is". The aim error is not refitted; the lower shares are the more
+realistic result, and the calibration test now expects 62%, 47%, 33% and 22%
+(`gunner::REFERENCE_HIT_SHARE`, each within 5 points). The numbers are in
+[the AI lane's record](../testing/lane-ai.md#gun-rounds-carry-the-aircrafts-velocity-2026-12-22).

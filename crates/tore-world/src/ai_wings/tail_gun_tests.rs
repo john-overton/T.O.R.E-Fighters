@@ -597,9 +597,11 @@ fn retail_tail_gun(id: AircraftId) -> Option<(tore_formats::weapons::Weapon, Vec
 
 /// John's accuracy (2026-12-19): a gunner hits with 75 percent of the rounds
 /// it fires at a fighter flying steady 1,250 ft dead astern at Ace, and 15
-/// points less a level. Measured with real rounds through the bridge and
-/// combat on the retail B-52 tail gun (read from the user's install; skipped
-/// without one), each within 5 points.
+/// points less a level. Since rounds carry the aircraft's velocity John kept
+/// the lower shares the same aim gives (2026-12-22: 62, 47, 33 and 22
+/// percent, `gunner::REFERENCE_HIT_SHARE`). Measured with real rounds through
+/// the bridge and combat on the retail B-52 tail gun (read from the user's
+/// install; skipped without one), each within 5 points.
 #[test]
 fn a_tail_gunner_hits_with_johns_share_of_its_rounds_at_the_reference_geometry() {
     let Some((weapon, mount, slew)) = retail_tail_gun(AircraftId::B52) else {

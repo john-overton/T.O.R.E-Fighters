@@ -304,7 +304,11 @@ impl ScriptedPilot {
         }
         match self.flight_of_round {
             Some((_, who, seconds, drop)) if who == id => {
+                // The rounds carry the bot's own velocity (2026-12-22,
+                // `tore_sim::combat::gun_launch`): the nose leads in its
+                // moving frame.
                 let mut point = add_scaled(target, velocity, seconds);
+                point = add_scaled(point, flight.velocity, -seconds);
                 point = add_scaled(point, acceleration, 0.5 * seconds * seconds);
                 point[1] += drop;
                 point

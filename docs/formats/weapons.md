@@ -106,6 +106,12 @@ signed _minSpeed/+0x67 and _maxSpeed/+0x6b. These offsets agree with the local
 315-byte packed JT schema. It is scalar selection, not vector addition of
 aircraft velocity. This is static arithmetic review, not differential execution.
 
+T.O.R.E departs from this for guns (opinionated, John, 2026-12-22): a gun round
+carries the launcher's velocity as a vector, plus its muzzle velocity along the
+barrel, and the `launchRetard` share is not added again
+([the rule](../spec/gunsight-targeting.md#rounds-carry-the-aircrafts-velocity-2026-12-22)).
+The retail facts above are unchanged.
+
 M61 and DEFA both contain initial/final speed 2933/1466, actualRoundsPerGame=2,
 gameBurstT=1 and removeT=40. Hornet capacity is 570; Rafale C is 250. FA
 `_PROJFire` reads ammunition debit at +0xf0 before calling `_HARDUnload`.

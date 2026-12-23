@@ -726,7 +726,7 @@ impl Guns {
                     &station.weapon,
                     muzzle,
                     direction,
-                    launcher.speed_fps,
+                    launcher.velocity,
                     seed,
                     tick,
                     fired.tracer,
@@ -1001,12 +1001,11 @@ fn surface_round(
         .map(|ticks| release + ticks);
     let seed = [*next_id, burst.unit, burst.mount as u32];
     *next_id = next_id.wrapping_add(1);
-    let speed = place.velocity.iter().map(|v| v * v).sum::<f64>().sqrt();
     let mut round = Round::release(
         &weapon.record,
         muzzle,
         direction,
-        speed,
+        place.velocity,
         seed,
         release,
         live::surface_tracer(&weapon.record, ordinal),
@@ -1081,7 +1080,7 @@ fn other_round(
         &station.weapon,
         muzzle,
         direction,
-        speed,
+        launcher.velocity,
         seed,
         release,
         tracer,
@@ -1411,12 +1410,15 @@ mod tests {
         };
         let [yaw, pitch, bank] = pose.attitude;
         let body = Basis::new(yaw, pitch, bank);
-        let host = stations[1].slew.barrel_direction(body, host_barrel);
+        let barrel = stations[1].slew.barrel_direction(body, host_barrel);
+        // The round's line: the host's barrel plus the aircraft's velocity,
+        // which the round carries (2026-12-22).
+        let (host, _) =
+            tore_sim::combat::gun_launch(&weapon.movement, pose.velocity, barrel).unwrap();
         let off = |a: Vector, b: Vector| dot(a, b).clamp(-1., 1.).acos().to_degrees();
-        // The round's path is its line plus the aircraft's own motion and
-        // the gun's spread: measured against the host's line, so a turret
-        // that ignored its barrel (the rest direction, 19 degrees away)
-        // would miss by far more.
+        // The round's path is its line plus the gun's spread: measured
+        // against the host's line, so a turret that ignored its barrel (the
+        // rest direction, 19 degrees away) would miss by far more.
         let along = off(fly(Some(Gun::Turret(train[0]))), host);
         let rest = off(fly(None), host);
         assert!(along < 5., "{along} degrees off the host's barrel");
@@ -2180,10 +2182,16 @@ mod tests {
                     let (h, e) = (h * PI, e * FRAC_PI_2);
                     let barrel = gunship::direction(at, h, e);
                     let tip = gunship::muzzle(slot, at, h, e);
+                    // The round's line: the barrel plus the aircraft's
+                    // velocity, which the round carries (2026-12-22).
+                    let weapon = &config.stations[gun.unwrap()].weapon;
+                    let (line, _) =
+                        tore_sim::combat::gun_launch(&weapon.movement, at.velocity, barrel)
+                            .unwrap();
                     assert!(
-                        angle(*direction, barrel) < 0.25 + slack,
-                        "gun {slot} round at {release}: {} degrees off the barrel",
-                        angle(*direction, barrel)
+                        angle(*direction, line) < 0.25 + slack,
+                        "gun {slot} round at {release}: {} degrees off the barrel's line",
+                        angle(*direction, line)
                     );
                     assert!(angle(*direction, at.basis.forward) > 30.);
                     assert!(

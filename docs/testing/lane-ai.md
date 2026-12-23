@@ -1317,3 +1317,136 @@ margin move by a few feet.
 other total is unchanged. The trial rule left every total as it is. The macOS
 constants were not edited; they are compared on macOS only and need
 refreshing there.
+
+## Gun rounds carry the aircraft's velocity (2026-12-22)
+
+John decided on 2026-12-22 that "Bullets should carry momentum of the
+aircraft moving" (opinionated, T.O.R.E, John, 2026-12-22; a departure from
+retail): a round leaves at the launcher's velocity plus the muzzle velocity
+along the barrel, for every gun, the player's included ([the rule and the
+sight](../spec/gunsight-targeting.md#rounds-carry-the-aircrafts-velocity-2026-12-22),
+[the AI](../spec/ai-gun-employment.md#rounds-carry-the-aircrafts-velocity-2026-12-22)).
+No scenario was added: the change is measured on the samples below and held
+by the lane and the unit tests.
+
+**How it was measured.** The same local probe tally and the same two samples
+as the sections above (not committed), with one addition: the mean range to
+the target on the ticks a round was asked for. Base caebdcf1 and the change
+ran with the same settings (the same imported profile in RAM,
+`--keep-failed-data`; `--jobs 8` for the base and 6 for the change, the two
+sharing the machine). The noise runs put a constant 0.001 or -0.001 pedal on
+the base's every step the rudder is otherwise centred. The base's lane ran
+before the range was added, so the fight sample's base range is the noise
+runs'. Measured on 2026-12-22.
+
+**Gun-tracking sample (320 runs).** Base, change, then the two noise runs:
+
+| | Base | Change | Noise |
+| --- | --- | --- | --- |
+| Gun rounds | 10,444 | 10,949 | 10,518; 10,052 |
+| Gun hits, share of rounds | 2,813, 26.9% | 3,153, 28.8% | 2,983, 28.4%; 2,714, 27.0% |
+| Gun kills | 35 | 66 | 35; 27 |
+| Friendly losses (the probe's side, player included), enemy losses | 112, 23 | 147, 22 | 111, 22; 108, 20 |
+| Pipper error while firing, RMS | 0.35 degrees | 0.32 | 0.30; 0.20 |
+| Mean range to the target when firing | 5,068 ft | 6,173 ft | 4,889; 6,021 |
+
+By the enemy's skill (gun hits, gun kills): Novice 531, 6 to 703, 15 (noise
+503, 5; 584, 5); Average 626, 9 to 655, 14 (729, 13; 621, 8); Experienced
+890, 10 to 877, 18 (865, 9; 742, 6); Ace 766, 10 to 918, 19 (886, 8; 767,
+8). Gun kills rose at every skill beyond the noise; hits rose for Novice and
+Ace and stayed in the noise for the other two.
+
+By the start (1v1 runs; rounds, hits, mean range):
+
+- **Head-on**: 3,198 rounds, 621 hits, 7,860 ft to 865, 219, 5,464 ft (noise
+  3,200, 625, 7,860; 3,186, 622, 7,866). Friendly losses 46 to 72 (noise 46,
+  46). The round now closes at its muzzle speed plus the shooter's own speed,
+  so the opening burst of three or four rounds hits in 26 more cases; one hit
+  leaves the probe's unflown aircraft to crash later (the base shows the same
+  in the cases its first burst hit), so the fight ends after the first pass
+  and fewer rounds are fired. These losses count as crashes, not gun kills.
+- **Astern (tail chase)**: 1,117, 541, 2,319 ft to 1,061, 584, 3,778 ft
+  (noise 1,116, 546, 2,343; 1,112, 547, 3,617). Hits per round 48% to 55%,
+  beyond the noise (49%).
+- **From the side**: 888, 302, 4,421 ft to 1,019, 399, 4,786 ft (noise 896,
+  302; 884, 295). Hits per round 34% to 39%.
+
+The 2v2 and 4v4 runs: gun hits 673 and 676 to 926 and 1,025 (noise 598 and
+912; 644 and 606), gun kills 9 and 22 to 22 and 40 (noise 7 and 24; 5 and
+18).
+
+**Time of flight, worked.** A fighter at 800 ft/s firing an M61 (2,933 ft/s)
+at a target 2,000 ft ahead flying 500 ft/s: in a tail chase the rounds took
+0.82 s and now take 0.62 s; head-on 0.58 s and now 0.47 s. A forward gun's
+rounds close at the muzzle speed plus the shooter's speed along the line of
+fire either way; only a tail gun's rounds close more slowly (a fighter on a
+B-52's course and speed is now closed at 2,933 ft/s, not 3,683). The gun's
+range for the sight and the AI is unchanged (7,500 ft for the M61).
+
+**Fight sample (446 runs).** Base, change, noise:
+
+| | Base | Change | Noise |
+| --- | --- | --- | --- |
+| Kills | 1,124 | 1,122 | 1,092; 1,109 |
+| Friendly losses, player included; enemy losses | 707; 751 | 710; 760 | 718, 740; 684, 767 |
+| Gun rounds, hits | 4,153, 1,018 | 4,353, 841 | 5,006, 833; 3,500, 782 |
+| Gun kills | 64 | 51 | 33; 74 |
+| Pipper error while firing, RMS | 0.68 degrees | 0.63 | 0.42; 0.70 |
+| Mean range when firing | (not recorded) | 5,026 ft | 4,933; 4,057 |
+
+Everything is inside the noise; no fight changed its pass or fail, and 102
+runs are byte-identical (they fire no gun). The base reproduced the earlier
+2026-12-22 section's figures exactly.
+
+**Turret gunners.** The retail calibration probe
+(`tail_gun_tests::print_the_tail_gunners_hit_shares`, the retail B-52 and
+Tu-95 guns, the fighter 1,250 ft dead astern on the bomber's course and speed)
+now gives Ace to Novice 62%, 47%, 33% and 22% of rounds hitting, where it gave
+74%, 60%, 45% and 30% (John's 75, 60, 45 and 30). So
+`a_tail_gunner_hits_with_johns_share_of_its_rounds_at_the_reference_geometry`,
+which runs only with a retail install, fails for Novice (22% against 25 to
+35%). The rounds now close on the fighter at the muzzle speed instead of the
+muzzle speed plus the bomber's, so they fly 0.43 s instead of 0.34 s; the
+mean miss is unchanged (1 to 3 ft) and the scatter grows by about 13% (RMS
+miss 38 to 44 ft at Ace). Scaling `AIM_ERROR_DEG` by 0.8, to 0.80, 0.58,
+0.42 and 0.30 degrees, restores 72%, 58%, 44% and 29%, inside the test's 5
+points. **Answered (John, 2026-12-22): keep it as is**: no refit; the test
+now expects 62%, 47%, 33% and 22% (`gunner::REFERENCE_HIT_SHARE`). In the six
+bomber fights (`ai-*-vs-su27-2v2`, `ai-*-quick-mission-2v2`) the turrets
+fired 711 rounds for 16 hits on the base and 846 for 15 on the change, too
+few to tell apart.
+
+**Lane comparison.** The whole AI lane, the 76 `ai-strike-*` scenarios and the
+other lanes' gun scenarios (`flight-b52-tail-gun`, `flight-tu26-tail-gun`,
+`flight-tu95-tail-gun`, `flight-ac130-*`, `a2g-gun-key`, `replay-rec-guns`,
+`replay-rec-other-weapon-sound-guns`, `replay-rec-threat-gun`,
+`replay-rec-threat-hit`, `net-server-hunt`, `net-server-pvp`,
+`net-convert-capture`, `net-server-smoke-pvp`, `net-server-fight`) ran on
+both.
+
+- AI lane: 896 of 903 passed on the base. The change first failed four more,
+  `ai-b52-quick-mission-2v2`, `ai-tu95-quick-mission-2v2`,
+  `ai-tu95-vs-su27-2v2` and `ai-probe-bombers`, all on the probe's check
+  "tail gun fired out of arc": it measured the round's flight line, which
+  for a tail gun lies farther off the tail than the barrel (a barrel 25
+  degrees off inside a 30 degree arc sends its rounds 34 degrees off). The
+  check now measures the barrel (`combat::gun_barrel_for`), and all four
+  pass. The other seven failures are the known seven of the sections above.
+  379 runs are byte-identical, 451 differ, 73 print no checksum.
+- Strike: all 76 pass on both, and every summary (releases, impacts, kills,
+  egress, losses, target damage) is the same except `ai-strike-strafe`'s
+  Novice case, which hits 10 of 10 but leaves its target at 7 of 150 hit
+  points instead of killing it; the base gives the same with the 0.001 pedal,
+  so it is noise. The AC-130's orbit kills its target with 1,554 rounds
+  (1,555 before).
+- Gun scenarios: 101 of 102 on both. `net-server-smoke-pvp` fails on both
+  ("the observer never drew frames with aircraft in them"), alone on a quiet
+  machine as well, so it predates the change.
+
+**Golden fingerprints (Linux).** Only `combat/guns-and-damage` moved:
+0xa4006556d72efc12 to 0x2ceec2bbba685776. The other 26 totals are unchanged.
+The macOS constants were not edited; they are compared on macOS only and
+need refreshing there.
+
+**Not run.** The windowed `flight-livefire-*` scenarios (they open a game
+window) and the full battery.
