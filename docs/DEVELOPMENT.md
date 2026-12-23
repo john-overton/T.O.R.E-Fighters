@@ -1734,6 +1734,21 @@ TORE_DATA_DIR="$PWD/.local/dev-profile" target/release/tore-app --ai-probe-ticks
   --ai-observe-hz 30 --ai-lean-sensors off
 ```
 
+`cargo run --locked -p tore-app -- --aircraft b52 --ai-envelope-probe
+12000:430:0:120 --no-audio` flies one AI aircraft alone with its default
+stores and a full tank from that start (altitude in feet, speed in knots,
+pitch in degrees, seconds), so with no target it flies straight at its
+planned top speed; it prints one `ai-envelope:` line a second (speed, G and
+G limit, overspeed share, planned top speed, throttle, airbrake, stick,
+recovery) and a summary. `--probe-fuel LB` sets the fuel and
+`--probe-flight-model researched` flies it on the hybrid adapter.
+`--ai-envelope-scan` prints, for every fixed-wing AI aircraft at 5,000,
+12,000, 25,000 and 35,000 ft with its stores and without, on both adapters,
+its loading divisor, airbrake, overspeed speed, G edge and planned top speed,
+and what holding level flight at full power from that speed does; set
+`TORE_ENVELOPE_SCAN=B52,TU95` to scan only those records. See
+[staying inside the envelope](spec/ai.md#staying-inside-the-envelope-2026-12-23).
+
 ## Mission recordings for debugging
 
 Every flight in the game records itself into `replays/` in the data folder

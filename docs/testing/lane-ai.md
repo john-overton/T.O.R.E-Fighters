@@ -1450,3 +1450,105 @@ need refreshing there.
 
 **Not run.** The windowed `flight-livefire-*` scenarios (they open a game
 window) and the full battery.
+
+## Staying inside the envelope (2026-12-23)
+
+John's rule (opinionated, T.O.R.E, John, 2026-12-23): "the AI should not
+intentionally fly a plane outside its envelope or dangerously hit the edge of
+it's envelope, all the AI had to was cut throttle and add brakes and recover".
+The margins and the recovery law are agent decisions
+([the rule, the law and the priorities](../spec/ai.md#staying-inside-the-envelope-2026-12-23)).
+Base 393fe306; the "base" of the envelope scenarios and the roster flights is
+the change with its three parts switched off (the planned top speed cap, the
+recovery and the full-aft stick), since the base has no `--ai-envelope-probe`.
+Measured on 2026-12-23 with the imported profile in RAM.
+
+**Scenarios** (`tools/battery_scenarios/ai_envelope.py`, lane `ai`): each is
+one `--ai-envelope-probe` run of a lone AI aircraft with its default stores
+and a full tank, or several as `then` steps.
+
+| Scenario | What it checks | Base | Change |
+| --- | --- | --- | --- |
+| `ai-envelope-b52-full-power-12k` | John's replay: the B-52 at 405 kt at 12,000 ft, straight flight at its planned top speed for 180 s; no recovery, never under a 1 G limit, under 0.96 of overspeed | broke up at 42.2 s | passes: 391 kt, 0.945 of overspeed at most, no recovery |
+| `ai-envelope-b52-recover-past-edge` | from 430 kt (past the G edge, at the overspeed speed): a recovery from the first second, over within 20 s, above 11,000 ft, ending inside its margins | broke up at 22.7 s | passes: recovers in 3.7 s, lowest 11,878 ft |
+| `ai-envelope-b52-recover-dive` | from 420 kt and 20 degrees nose down: the same, above 7,000 ft | broke up at 8.0 s | passes: recovers in 5.6 s, lowest 8,352 ft |
+| `ai-envelope-roster-recover` | the hybrid B-52 from 430 kt, and the B-2 (455 kt), Tu-95 (420), C-130 (330), F-4 (880) at 12,000 ft and the F-22 (1,130) at 5,000 ft | B-2 broke up at 29.7 s, Tu-95 at 48.6 s; the C-130 spent 61.5 s under a 1 G limit | passes: each recovers within 6 s (the hybrid B-52 in 2.5 s, losing 1 ft) and ends inside its margins |
+
+**Roster flights.** Every fixed-wing AI aircraft (66 records)
+at 5,000, 12,000, 25,000 and 35,000 ft, started at its new planned top speed
+and left to fly straight with no target for 180 s, 256 flights on each binary.
+Base: five lost (the B-52 at all four altitudes, 46 to 56 s, each past 1.03 of
+overspeed, and the E-2 at 5,000 ft at 148 s), 33 flights with time under a
+1 G limit (the B-52, B-2, C-130, AC-130, E-2, Tu-95, F-117 and A310 among
+them, up to 113 s). Change: none lost, no recovery needed, and only three
+flights under a 1 G limit for about 6 s, the A-7, A-7 (V) and F-117 at
+35,000 ft, which are above their loaded ceiling there at any speed and sink
+back into their envelope, as before.
+
+**Roster scan** (`--ai-envelope-scan`, which holds level flight at full power
+with a plain pitch law from the planned top speed for up to 240 s, with the
+AI's default stores and full fuel, and with no stores). The table lists every
+aircraft that passes an edge on the legacy adapter, and the heavies and
+transports asked about; "below 1 G" is past the fast G edge. On the hybrid
+adapter no aircraft passes an edge (its fast-side hold keeps the G, and its
+drag holds the speed under overspeed). The Su-25 and A-10 are above their
+ceiling at 25,000 and 35,000 ft, the C-130, AC-130, E-2 and E-3 at 35,000 ft.
+
+| Aircraft | Airbrake | Divisor (stores, no stores) | At 12,000 ft: G edge, overspeed, planned top (kt) | Full power from the planned top speed, legacy |
+| --- | --- | --- | --- | --- |
+| F14 | yes | 1.21, 1.14 | 837, 871, 804 | below 1 G: 35k (no stores) |
+| A4E | yes | 1.30, 1.16 | 571, 589, 548 | below 1 G, overspeed, broke up: 35k (no stores) |
+| F31 | yes | 1.31, 1.25 | 1352, 1479, 1297 | below 1 G: 35k, 5k (no stores), 12k (no stores), 35k (no stores) |
+| MIG29 | yes | 1.29, 1.27 | 809, 869, 777 | below 1 G: 35k, 35k (no stores) |
+| MIG21 | yes | 1.12, 1.10 | 831, 875, 797 | below 1 G, overspeed, broke up: 25k, 35k, 12k (no stores), 25k (no stores), 35k (no stores) |
+| MIG23 | yes | 1.26, 1.19 | 891, 936, 855 | below 1 G, overspeed, broke up: 25k (no stores), 35k (no stores) |
+| F22 | yes | 1.35, 1.32 | 1094, 1165, 1050 | below 1 G, overspeed, broke up: 5k, 12k, 25k, 35k, 5k (no stores), 12k (no stores), 25k (no stores), 35k (no stores) |
+| F22N | yes | 1.35, 1.32 | 1094, 1165, 1050 | below 1 G, overspeed, broke up: 5k, 12k, 25k, 35k, 5k (no stores), 12k (no stores), 25k (no stores), 35k (no stores) |
+| C130 | yes | 1.22, 1.22 | 300, 335, 288 | below 1 G, overspeed, broke up: 5k, 12k, 25k, 5k (no stores), 12k (no stores), 25k (no stores) |
+| AC130 | yes | 1.22, 1.22 | 231, 259, 222 | below 1 G, overspeed, broke up: 5k, 12k, 25k, 5k (no stores), 12k (no stores), 25k (no stores) |
+| E3 | yes | 1.34, 1.34 | 429, 446, 412 | below 1 G, overspeed, broke up: 25k, 25k (no stores) |
+| IL76 | yes | 1.34, 1.34 | 450, 462, 432 | stays inside |
+| E2 | yes | 1.06, 1.06 | 302, 319, 290 | below 1 G, overspeed, broke up: 5k, 12k, 25k, 5k (no stores), 12k (no stores), 25k (no stores) |
+| YAK141 | yes | 1.13, 1.11 | 703, 774, 675 | below 1 G, overspeed, broke up: 5k, 12k, 25k, 35k, 5k (no stores), 12k (no stores), 25k (no stores), 35k (no stores) |
+| F4B | yes | 1.29, 1.16 | 831, 889, 797 | below 1 G: 35k, 35k (no stores); below 1 G, overspeed: 5k (no stores); below 1 G, overspeed, broke up: 12k (no stores), 25k (no stores) |
+| F4J | yes | 1.28, 1.16 | 831, 889, 797 | below 1 G: 35k, 35k (no stores); below 1 G, overspeed: 5k (no stores); below 1 G, overspeed, broke up: 12k (no stores), 25k (no stores) |
+| F4E | yes | 1.23, 1.15 | 831, 889, 797 | below 1 G: 35k, 35k (no stores); below 1 G, overspeed, broke up: 5k (no stores), 12k (no stores), 25k (no stores) |
+| F4 | yes | 1.22, 1.14 | 831, 889, 797 | below 1 G: 35k; below 1 G, overspeed, broke up: 5k (no stores), 12k (no stores), 25k (no stores), 35k (no stores) |
+| A7 | yes | 1.30, 1.21 | 553, 591, 531 | below 1 G: 35k; below 1 G, overspeed, broke up: 25k (no stores), 35k (no stores) |
+| F16C | yes | 1.32, 1.19 | 809, 879, 777 | below 1 G: 12k (no stores), 25k (no stores), 35k (no stores) |
+| F104 | yes | 1.35, 1.13 | 767, 849, 736 | below 1 G, overspeed: 35k, 25k (no stores); below 1 G: 12k (no stores); below 1 G, overspeed, broke up: 35k (no stores) |
+| B747 | no | 1.35, 1.35 | 436, 442, 419 | stays inside |
+| A310 | yes | 1.23, 1.23 | 419, 424, 403 | below 1 G, overspeed, broke up: 35k, 35k (no stores) |
+| M25 | yes | 1.33, 1.29 | 917, 976, 881 | below 1 G: 35k, 35k (no stores) |
+| F16 | yes | 1.30, 1.19 | 809, 879, 777 | below 1 G: 12k (no stores), 25k (no stores), 35k (no stores) |
+| MIG31 | yes | 1.26, 1.23 | 958, 1015, 920 | below 1 G, overspeed: 35k, 35k (no stores) |
+| M2000 | yes | 1.23, 1.15 | 833, 851, 799 | below 1 G, overspeed, broke up: 35k (no stores) |
+| F5E | yes | 1.24, 1.18 | 757, 758, 720 | below 1 G: 35k, 35k (no stores) |
+| TOR | yes | 1.33, 1.14 | 918, 993, 882 | below 1 G, overspeed, broke up: 12k, 25k, 35k, 5k (no stores), 12k (no stores), 25k (no stores), 35k (no stores) |
+| MF1 | yes | 1.27, 1.16 | 858, 879, 824 | below 1 G, overspeed, broke up: 35k, 25k (no stores), 35k (no stores) |
+| B52 | yes | 1.64, 1.60 | 407, 429, 391 | below 1 G, overspeed, broke up: 5k, 12k, 25k, 35k, 5k (no stores), 12k (no stores), 25k (no stores), 35k (no stores) |
+| B2 | yes | 1.50, 1.42 | 439, 462, 422 | below 1 G, overspeed, broke up: 5k, 12k, 25k, 35k, 5k (no stores), 12k (no stores), 25k (no stores), 35k (no stores) |
+| F117 | no | 1.31, 1.25 | 563, 571, 541 | below 1 G, overspeed, broke up: 5k, 12k, 25k, 5k (no stores), 12k (no stores), 25k (no stores); below 1 G: 35k, 35k (no stores) |
+| B1 | yes | 1.59, 1.51 | 645, 645, 612 | below 1 G, overspeed, broke up: 35k, 35k (no stores) |
+| TU160 | yes | 1.74, 1.67 | 686, 684, 650 | below 1 G, overspeed, broke up: 35k; below 1 G: 35k (no stores) |
+| F111 | yes | 1.45, 1.25 | 933, 1003, 896 | stays inside |
+| TU26 | yes | 1.44, 1.39 | 739, 759, 710 | stays inside |
+| TU95 | yes | 1.25, 1.19 | 377, 424, 362 | below 1 G, overspeed, broke up: 12k, 25k, 35k, 12k (no stores), 25k (no stores), 35k (no stores) |
+| SU34 | yes | 1.20, 1.16 | 888, 931, 852 | stays inside |
+| A7V | yes | 1.28, 1.21 | 553, 591, 531 | below 1 G, overspeed, broke up: 35k, 25k (no stores), 35k (no stores) |
+| F16E | yes | 1.30, 1.19 | 809, 879, 777 | below 1 G: 12k (no stores), 25k (no stores), 35k (no stores) |
+| F16F | yes | 1.30, 1.19 | 809, 879, 777 | below 1 G: 12k (no stores), 25k (no stores), 35k (no stores) |
+| F31E | yes | 1.31, 1.25 | 1352, 1479, 1297 | below 1 G: 35k, 5k (no stores), 12k (no stores), 35k (no stores) |
+| F31F | yes | 1.31, 1.25 | 1352, 1479, 1297 | below 1 G: 35k, 5k (no stores), 12k (no stores), 35k (no stores) |
+| F31V | yes | 1.31, 1.25 | 1352, 1479, 1297 | below 1 G: 35k, 5k (no stores), 12k (no stores), 35k (no stores) |
+| F5EE | yes | 1.24, 1.18 | 757, 758, 720 | below 1 G: 35k, 35k (no stores) |
+| F5EV | yes | 1.24, 1.18 | 757, 758, 720 | below 1 G: 35k, 35k (no stores) |
+| M2000E | yes | 1.23, 1.15 | 833, 851, 799 | below 1 G, overspeed, broke up: 35k (no stores) |
+| MIG29V | yes | 1.29, 1.27 | 809, 869, 777 | below 1 G: 35k, 35k (no stores) |
+
+So the B-52's case is general: 44 of 66 records pass their G edge at full
+power somewhere and 28 break up there, and for the B-52, B-2, F-22, F-22N and
+Yak-141 at every altitude scanned. The AI never holds full power past its
+planned top speed (the throttle law targets it), so the planned top speed's
+margins are what keep it inside; the recovery is for dives and starts past
+an edge.
