@@ -843,3 +843,12 @@ the runway); the numbers **fitted** (agent).
 - **Player priority** (docs/spec/airports.md) holds AI at the marshal as
   before, and stops AI in the pattern turning base (extend, then the
   marshal).
+
+### Final speed (B9)
+
+**Opinionated** (John, 2026-12-27: the 173 kt final cap is lifted only for
+aircraft whose safe final is faster). The final flies 1.1 times its minimum
+level speed with the approach lift margin (1.15 G in hand), as before, but
+no longer capped at 293 ft/s. The cap only ever bound an aircraft whose
+safe final was faster, such as a fully fuelled B-52, and held it below its
+safe speed. Every other aircraft is unchanged.

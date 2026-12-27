@@ -452,7 +452,8 @@ pub const GATE_CAPTURE_FT: f64 = 250.0;
 /// speed is far larger than the 250 ft capture circle.
 pub const GATE_PASSED_FT: f64 = 5_000.0;
 /// Spec-derived: at most 366 ft/s (217 kt) from the second gate on, and at
-/// most 293 ft/s (174 kt) on final.
+/// most 293 ft/s (174 kt) on final. The final cap is lifted since B9
+/// (2026-12-27; see [`final_speed`]); the constant stays for reference.
 pub const GATE_SPEED_LIMIT_FPS: f64 = 366.0;
 pub const FINAL_SPEED_LIMIT_FPS: f64 = 293.0;
 /// Bank protection (B6; opinionated, John 2026-12-27: aircraft must not bank
@@ -2460,10 +2461,13 @@ fn too_slow_for_flaps_up(s: &Situation) -> bool {
 }
 
 /// Final speed: the fitted multiple of minimum speed under the retail cap.
+/// The final's speed: 1.1 times the minimum, with the approach lift margin.
+/// B9 (opinionated, John 2026-12-27): the retail 293 ft/s cap no longer
+/// applies; it only ever bound an aircraft whose safe final is faster (a
+/// full B-52's), and holding that one to the cap flew it below its safe
+/// speed.
 fn final_speed(s: &Situation) -> f64 {
-    (APPROACH_SPEED_FACTOR * s.minimum_speed_fps)
-        .max(s.approach_minimum_fps)
-        .min(FINAL_SPEED_LIMIT_FPS)
+    (APPROACH_SPEED_FACTOR * s.minimum_speed_fps).max(s.approach_minimum_fps)
 }
 
 /// Fitted runway-end choice; see [`Sequence::landing`].
@@ -3088,8 +3092,10 @@ mod tests {
         assert_eq!(final_speed(&s), 230.);
         s.approach_minimum_fps = 0.;
         assert!((final_speed(&s) - APPROACH_SPEED_FACTOR * 150.).abs() < 1e-9);
+        // B9: a safe final faster than the retail 293 ft/s is flown.
         s.approach_minimum_fps = 400.;
-        assert_eq!(final_speed(&s), FINAL_SPEED_LIMIT_FPS);
+        assert_eq!(final_speed(&s), 400.);
+        assert!(final_speed(&s) > FINAL_SPEED_LIMIT_FPS);
     }
 
     #[test]
