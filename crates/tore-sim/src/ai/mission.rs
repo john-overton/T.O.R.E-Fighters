@@ -303,6 +303,11 @@ pub struct AirfieldClearance {
     pub free_slot: Option<u32>,
     /// A joining wingman's leader is landing or on the ground.
     pub leader_landing: bool,
+    /// B8 (2026-12-27): no traffic in the pattern stands in the way of a
+    /// straight-in.
+    pub straight_in_clear: bool,
+    /// B8: the traffic ahead in the pattern leaves room to turn base now.
+    pub base_clear: bool,
 }
 
 /// Everything needed to build one AI aircraft.
@@ -1474,12 +1479,13 @@ impl AiActor {
                     })
                     .fold(f64::MIN, f64::max)
             },
-            // On the approach the aircraft turns at each gate, so only the
-            // ground on the way to the gate it is flying to matters.
+            // On the approach the aircraft turns at each gate or pattern leg's
+            // end, so only the ground on the way to the one it is flying to
+            // matters.
             terrain_to_gate_ft: match self.airfield.as_ref() {
                 Some(sequence) if phase == Phase::Approach => {
                     let [x, _, z] = self.flight.position;
-                    let gate = sequence.gate(sequence.leg());
+                    let gate = sequence.approach_target();
                     (0..=6)
                         .map(|i| {
                             let f = f64::from(i) / 6.0;
@@ -1521,7 +1527,21 @@ impl AiActor {
             } else {
                 None
             },
+            flaps_minimum_fps: speed_limits_with_flaps(&self.flight, 1.0).minimum.0,
+            max_takeoff_lbs: config.mass.max_takeoff_lbs,
+            bank_deg: self.flight.bank.to_degrees(),
+            survey: super::airfield::pattern::Survey::default(),
+            straight_in_clear: clearance.straight_in_clear,
+            base_clear: clearance.base_clear,
         };
+        let mut situation = situation;
+        if self
+            .airfield
+            .as_ref()
+            .is_some_and(|s| s.wants_pattern_survey(tick))
+        {
+            situation.survey = self.pattern_survey(&situation, ground);
+        }
         let sequence = self.airfield.as_mut().expect("phase read above");
         let mut step = sequence.step(&situation);
         // A hover law starting afresh (a liftoff, a landing's hover, the air
@@ -1643,6 +1663,56 @@ impl AiActor {
                     });
                     self.adapter
                         .set_landing_rudder(guidance.landing.unwrap_or_default());
+                    // B6 (2026-12-27): before the final, the airfield's
+                    // flight never banks past what its speed supports, and
+                    // a pattern leg's own bank is a cap too.
+                    let protected = self.airfield.as_ref().is_some_and(|s| {
+                        !s.lift().vertical()
+                            && matches!(
+                                s.phase(),
+                                Phase::ClimbOut | Phase::Inbound | Phase::Marshal | Phase::Approach
+                            )
+                    });
+                    let mut full_power = guidance.full_power;
+                    // On the final, above the flare: the pattern's bank,
+                    // and no more than the lift there is at this speed (the
+                    // final flies at 1.1 times its minimum, so the 1.2
+                    // margin would leave it none).
+                    let final_cap = self.airfield.as_ref().and_then(|s| {
+                        let wheels = self.flight.position[1]
+                            - s.runway().elevation_ft
+                            - config.equipment.ground_clearance_ft;
+                        (!s.lift().vertical()
+                            && s.phase() == Phase::Final
+                            && wheels > super::airfield::FINAL_BANK_CAP_ABOVE_FT)
+                            .then(|| {
+                                s.pattern()
+                                    .map_or(super::airfield::pattern::PATTERN_BANK_DEG, |p| {
+                                        p.bank_deg
+                                    })
+                            })
+                    });
+                    if let Some(bank) = final_cap {
+                        self.adapter
+                            .set_bank_cap(Some(bank.min(self.airfield_bank_limit_at(1.0))));
+                    }
+                    if protected {
+                        let limit = self.airfield_bank_limit_deg();
+                        self.adapter
+                            .set_bank_cap(Some(limit.min(guidance.bank_limit_deg)));
+                        // Close to the minimum level speed of the flaps
+                        // as commanded: add power. (Between that and the
+                        // bank margin the turn is only limited, so the
+                        // aircraft can still slow to lower its flaps.)
+                        let flaps = if command.flaps_down { 1.0 } else { 0.0 };
+                        let minimum = speed_limits_with_flaps(&self.flight, flaps)
+                            .minimum
+                            .0
+                            .min(own.limits.minimum.0.max(1.0));
+                        if self.flight.speed < super::airfield::POWER_SPEED_MARGIN * minimum {
+                            full_power = true;
+                        }
+                    }
                     let adapter = self.adapter.controls(
                         &self.flight,
                         &intent,
@@ -1655,7 +1725,7 @@ impl AiActor {
                     )?;
                     let mut input = adapter.input.clone();
                     fly.adapter = Some(adapter);
-                    if guidance.full_power {
+                    if full_power {
                         input.throttle = Some(1.0);
                     }
                     input
@@ -1713,6 +1783,35 @@ impl AiActor {
             super::helicopter_threat::jet_rings(picture, side)
         };
         super::threat_route::detour(&rings, self.flight.position, sequence.landing_point())
+    }
+
+    /// The ground and the known threat rings under each side's traffic
+    /// pattern (B2, B3, 2026-12-27): the highest ground over the runway and
+    /// whether a ring this aircraft knows covers part of the circuit.
+    fn pattern_survey(
+        &self,
+        situation: &super::airfield::Situation,
+        ground: &dyn Fn(f64, f64) -> f64,
+    ) -> super::airfield::pattern::Survey {
+        let mut survey = super::airfield::pattern::Survey::default();
+        let Some(sequence) = self.airfield.as_ref() else {
+            return survey;
+        };
+        let rings = self
+            .ground
+            .as_deref()
+            .map(|picture| super::helicopter_threat::jet_rings(picture, self.identity.side))
+            .unwrap_or_default();
+        let field = sequence.runway().elevation_ft;
+        for (i, side) in [-1.0, 1.0].into_iter().enumerate() {
+            for [x, _, z] in sequence.pattern_circuit(situation, side) {
+                survey.ground_ft[i] = survey.ground_ft[i].max(ground(x, z) - field);
+                survey.threat[i] |= rings
+                    .iter()
+                    .any(|r| (x - r.centre[0]).hypot(z - r.centre[2]) <= r.radius_ft);
+            }
+        }
+        survey
     }
 
     /// Whether the shared touchdown rule ([`crate::touchdown`]) would accept
@@ -3351,6 +3450,7 @@ impl AiMission {
         actor
             .adapter
             .set_landing_rudder(super::steering_adapter::LandingRudder::default());
+        actor.adapter.set_bank_cap(None);
         actor.trace.clearance = clearance;
         actor.route_random.clear_log();
         // Every controller shares the tick's one traffic list.
@@ -4491,6 +4591,8 @@ impl AiMission {
             wing_landed,
             free_slot,
             leader_landing,
+            straight_in_clear: true,
+            base_clear: true,
         }
     }
 
@@ -5301,9 +5403,25 @@ impl AiActor {
     /// The loaded G limits, already carrying the AI-only experience
     /// adjustment. A human-flown aircraft is exempt and never reaches here.
     fn g_limits(&self) -> (f64, f64) {
-        let speed = self.flight.speed;
         // Every row's band once: the passes below all read them.
         let rows = crate::flight::RowSpeeds::of(&self.flight);
+        let loaded = self.loaded_g_at(&rows, self.flight.speed);
+        let (positive, negative) = ai_g_limits(
+            self.controller.experience().level,
+            loaded,
+            -loaded / 2.0,
+            self.identity.human_controlled,
+        );
+        (
+            health_scaled_positive_g(positive, self.control_health()),
+            negative * self.control_health(),
+        )
+    }
+
+    /// The loaded positive G the flight model gives at `speed` with the
+    /// present flaps and weight, before the AI's experience and health
+    /// adjustments ([`Self::g_limits`] at the present speed).
+    fn loaded_g_at(&self, rows: &crate::flight::RowSpeeds, speed: f64) -> f64 {
         let mut available = 1;
         for (envelope, speeds) in rows.rows() {
             if let Some((low, high)) = speeds
@@ -5325,7 +5443,7 @@ impl AiActor {
         // already assumes. Before this a loaded aircraft slowing on final was
         // held below 1 G, could not hold its path and sank into the ground.
         if self.flight.research.is_some() {
-            if let Some(ramp) = self.hybrid_ramp_g_with(&rows, speed) {
+            if let Some(ramp) = self.hybrid_ramp_g_with(rows, speed) {
                 loaded = loaded.max(ramp);
             }
             if rows.rows().any(|(e, speeds)| {
@@ -5334,16 +5452,28 @@ impl AiActor {
                 loaded = loaded.max(1.0);
             }
         }
-        let (positive, negative) = ai_g_limits(
-            self.controller.experience().level,
-            loaded,
-            -loaded / 2.0,
-            self.identity.human_controlled,
-        );
-        (
-            health_scaled_positive_g(positive, self.control_health()),
-            negative * self.control_health(),
-        )
+        loaded
+    }
+
+    /// The airfield's bank protection (B6, 2026-12-27; docs/spec/ai-airfield.md
+    /// "Bank protection"): the steepest bank at which the present speed is
+    /// still [`super::airfield::BANK_SPEED_MARGIN`] times the slowest speed
+    /// that holds the turn's load factor, `1 / cos(bank)`, in the present
+    /// flaps and weight. Zero when even a level turn has not that margin.
+    fn airfield_bank_limit_deg(&self) -> f64 {
+        self.airfield_bank_limit_at(super::airfield::BANK_SPEED_MARGIN)
+    }
+
+    /// The bank whose load factor the lift holds at the present speed over
+    /// `margin`, degrees.
+    pub(crate) fn airfield_bank_limit_at(&self, margin: f64) -> f64 {
+        let rows = crate::flight::RowSpeeds::of(&self.flight);
+        let n = self.loaded_g_at(&rows, self.flight.speed / margin);
+        if n <= 1.0 {
+            0.0
+        } else {
+            (1.0 / n).acos().to_degrees()
+        }
     }
 
     /// Fitted caution factor: remaining airframe health scales requested

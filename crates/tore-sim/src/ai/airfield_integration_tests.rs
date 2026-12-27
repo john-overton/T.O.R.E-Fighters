@@ -2029,3 +2029,81 @@ fn a_strike_wing_keeps_its_ground_mission_after_the_last_bandit_dies() {
     assert_eq!(mission.actor(1).unwrap().landing_order(), None);
     assert!(!mission.actor(1).unwrap().controller.mission_complete());
 }
+
+/// B6 (2026-12-27): the airfield's bank protection follows the speed: none
+/// under 1.2 times the minimum level speed, more as the speed grows, and at
+/// the speed that is 1.2 times the 30 degree turn's minimum, about 30.
+#[test]
+fn the_airfield_bank_limit_keeps_the_turn_twenty_percent_over_its_minimum() {
+    let mut actor = hornet(1, 1, [0., 3_000., 0.], 0.);
+    actor.flight_mut().enable_research(1).unwrap();
+    let minimum = actor.speed_limits().minimum.0;
+    fn at(actor: &mut AiActor, speed: f64) -> f64 {
+        actor.flight_mut().speed = speed;
+        actor.airfield_bank_limit_deg()
+    }
+    assert_eq!(at(&mut actor, 1.1 * minimum), 0.0);
+    assert_eq!(at(&mut actor, 1.19 * minimum), 0.0);
+    let a = at(&mut actor, 1.3 * minimum);
+    let b = at(&mut actor, 1.6 * minimum);
+    let c = at(&mut actor, 2.2 * minimum);
+    assert!(0.0 < a && a < b && b <= c, "{a} {b} {c}");
+    assert!(c < 90.0);
+    // The slowest speed that holds a 30 degree turn's 1.155 G: 1.2 times it
+    // allows 30 degrees, a little slower does not. (The model's G steps up
+    // at its envelope rows' edges, so the limit is not smooth.)
+    let mut v = 0.5 * minimum;
+    loop {
+        let rows = crate::flight::RowSpeeds::of(actor.flight());
+        if actor.loaded_g_at(&rows, v) >= 1.0 / 30f64.to_radians().cos() {
+            break;
+        }
+        v += 0.5;
+    }
+    let at_margin = at(&mut actor, 1.2 * v);
+    let under = at(&mut actor, 1.2 * (v - 1.0));
+    assert!(
+        at_margin >= 29.9 && under < 30.0,
+        "{at_margin} {under} at {v}"
+    );
+}
+
+/// B6: on the way to the runway the aircraft never banks past the protection
+/// by more than its roll lag, from 15 nm out and 90 degrees off the course.
+#[test]
+fn an_approach_never_banks_past_what_its_speed_supports() {
+    let mut mission = AiMission::new();
+    mission.push(hornet(
+        1,
+        1,
+        [30_000., 6_000., -90_000.],
+        -std::f64::consts::FRAC_PI_2,
+    ));
+    mission
+        .order(1, land(LandingReason::Ordered))
+        .unwrap()
+        .unwrap();
+    let mut worst: f64 = 0.0;
+    for tick in 0..1500 * 120 {
+        step(&mut mission, None);
+        let actor = mission.actor(1).unwrap();
+        trace(tick, actor);
+        assert!(!actor.flight().crashed);
+        if matches!(
+            actor.airfield_phase(),
+            Some(Phase::Inbound | Phase::Marshal | Phase::Approach)
+        ) && actor.flight().research.is_some()
+        {
+            let over = actor.flight().bank.to_degrees().abs() - actor.airfield_bank_limit_deg();
+            worst = worst.max(over);
+        }
+        if actor.airfield_phase() == Some(Phase::Parked) {
+            break;
+        }
+    }
+    assert_eq!(
+        mission.actor(1).unwrap().airfield_phase(),
+        Some(Phase::Parked)
+    );
+    assert!(worst < 8.0, "banked {worst:.1} degrees past the protection");
+}

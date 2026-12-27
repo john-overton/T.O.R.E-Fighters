@@ -685,3 +685,50 @@ wheels is about as before. Every landing aircraft was alive at the end (178
 before: two of the Tu-26's go-arounds, in the 20 and 30 ft/s crosswinds, began
 180 ft up sinking 67 ft/s and hit the ground beside the runway). There are no AI
 carrier landings to compare: the airfield code and the battery have none.
+
+## The traffic pattern (2026-12-27)
+
+Requested by John on 2026-12-27 after a replay in which an AI B-52 with
+284,000 lb of fuel, ordered to land near Simferopol, reached the first
+approach gate pointing away from the runway, rolled to 57 degrees at about
+230 kt with its flaps up and sank to 131 ft: "All planes should work
+themselves into a pattern based on weight, and landing speed." The reference
+is the FAA's Airplane Flying Handbook, chapter 8 (airport traffic patterns).
+Labels: **opinionated** (John, 2026-12-27) for the rules he asked for,
+**fitted** (agent, 2026-12-27) for the numbers chosen to make them fly.
+
+### Bank protection
+
+**Opinionated** (John: aircraft must not bank beyond what their speed
+supports); the margin is the agent's, from the FAA's stall margin in a turn.
+
+- From the climb-out to the start of the final (the climb-out, the route
+  home, the marshal, a go-around's climb and every approach or pattern leg) a
+  conventional AI aircraft banks no further than leaves its speed 1.2 times
+  the slowest speed that holds the turn's load factor (`1 / cos(bank)`) in
+  its present flaps and weight, read from the same envelope and low-speed
+  lift ramp the flight model flies (`BANK_SPEED_MARGIN`).
+- Slower than 1.2 times its minimum level speed it flies wings level. Slower
+  than 1.05 times the minimum level speed of the flaps as commanded it also
+  adds full power until the speed is back (`POWER_SPEED_MARGIN`, fitted: at
+  1.2 the full power held a clean, heavy B-52 at 267 kt, above the speed its
+  flaps come down at, so it could never slow for them).
+- The cap reaches the steering's own roll controller, not only its
+  reference model (in the first measurement it reached only the reference,
+  and a pattern leg asking for 25 degrees banked to 60).
+- The cap is a per-step limit on the steering adapter
+  (`ControlAdapter::set_bank_cap`), set only for these airfield phases, so
+  fights, strikes and formation flying are flown exactly as before.
+- Not on the final: the final flies at 1.1 times its minimum by design
+  (with 1.15 G of lift in hand), so the 1.2 margin would leave it no bank at
+  all. The final keeps its tuned laws (wings level below 50 ft, the
+  landing's rudder, the go-around rules); the pattern hands over to it
+  established on the centre line.
+- Helicopters, the V-22 and hovering jets are not affected.
+
+Measured (the replay's state, B-52 at 470,000 lb, 232 kt, flaps up, clean
+minimum about 229 kt): the protection allows no bank, where the old
+`acos(1 / G limit)` allowed all the lift there was. With the flaps down at
+203 kt the model has the lift for about 60 degrees with the margin, so the
+protection alone does not stop a heavy banking steeply; the pattern's own
+25 degree bank does (below).

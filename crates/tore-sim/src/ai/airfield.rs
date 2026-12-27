@@ -455,6 +455,22 @@ pub const GATE_PASSED_FT: f64 = 5_000.0;
 /// most 293 ft/s (174 kt) on final.
 pub const GATE_SPEED_LIMIT_FPS: f64 = 366.0;
 pub const FINAL_SPEED_LIMIT_FPS: f64 = 293.0;
+/// Bank protection (B6; opinionated, John 2026-12-27: aircraft must not bank
+/// beyond what their speed supports; the FAA's stall margin in a turn, the
+/// margin's value an agent decision): before the final, airfield flight banks
+/// no further than leaves the speed this multiple of the slowest speed that
+/// holds the turn's load factor in the present flaps and weight. Slower than
+/// this multiple of the minimum level speed it flies wings level.
+pub const BANK_SPEED_MARGIN: f64 = 1.2;
+/// Fitted (agent, 2026-12-27): below this multiple of the minimum level
+/// speed (with the flaps as commanded) the airfield's flight before the final
+/// adds full power (B6).
+pub const POWER_SPEED_MARGIN: f64 = 1.05;
+/// Fitted (agent, 2026-12-27): on the final, above this wheel height, the
+/// bank is capped at the pattern's bank and at what the lift holds at the
+/// present speed (no margin). Below it the final's own laws hold the wings
+/// level.
+pub const FINAL_BANK_CAP_ABOVE_FT: f64 = 50.0;
 /// Fitted: final speed as a multiple of the clean envelope minimum, under
 /// the retail cap. Retail also holds the nose 17 degrees above the path on
 /// final (+0x10f); the hybrid model sets its own angle of attack, so that
@@ -727,6 +743,20 @@ pub struct Situation {
     /// point it flies to first, world X/Z (slice H2, the H4 follow-up).
     /// `None` flies straight home.
     pub detour: Option<[f64; 2]>,
+    /// The traffic pattern's inputs (2026-12-27): the minimum level speed
+    /// with the flaps down, ft/s.
+    pub flaps_minimum_fps: f64,
+    /// Maximum takeoff weight, lb (a heavy flies a wider, higher pattern).
+    pub max_takeoff_lbs: f64,
+    /// Bank, degrees, right wing down.
+    pub bank_deg: f64,
+    /// The ground and known threats under each side's circuit, read when the
+    /// pattern is planned ([`Sequence::wants_pattern_survey`]).
+    pub survey: pattern::Survey,
+    /// B8: no traffic stands in the way of a straight-in.
+    pub straight_in_clear: bool,
+    /// B8: the traffic ahead leaves room to turn base now.
+    pub base_clear: bool,
 }
 
 /// Direct inputs for a supported aircraft, or guidance for an airborne one.
@@ -761,7 +791,13 @@ pub struct AirGuidance {
     /// ([`super::steering_adapter::FineRudder::Landing`]) and its decrab;
     /// `None` is general flight.
     pub landing: Option<super::steering_adapter::LandingRudder>,
+    /// The most bank this guidance asks for, degrees (a pattern leg's turn
+    /// bank, 2026-12-27); [`NO_BANK_LIMIT_DEG`] leaves the aircraft's own.
+    pub bank_limit_deg: f64,
 }
+
+/// [`AirGuidance::bank_limit_deg`] when the guidance sets no bank of its own.
+pub const NO_BANK_LIMIT_DEG: f64 = 90.0;
 
 /// One tick's airfield output.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -832,6 +868,9 @@ pub struct Sequence {
     lift: Lift,
     /// A vertical phase's held heading, degrees (slice H2).
     hover_heading: f64,
+    /// The traffic pattern of a conventional landing (2026-12-27), planned as
+    /// it leaves the marshal; kept on the final for its stability gate.
+    pattern: Option<pattern::Pattern>,
 }
 
 impl Sequence {
@@ -944,6 +983,7 @@ impl Sequence {
             ground_trim: 0.0,
             lift: Lift::Conventional,
             hover_heading: 0.0,
+            pattern: None,
         }
     }
 
@@ -1045,6 +1085,78 @@ impl Sequence {
 
     pub fn go_arounds(&self) -> u32 {
         self.go_arounds
+    }
+
+    /// The traffic pattern, once planned (2026-12-27).
+    pub fn pattern(&self) -> Option<&pattern::Pattern> {
+        self.pattern.as_ref()
+    }
+
+    /// Where `s` puts the aircraft in the landing frame.
+    pub fn pattern_where(&self, s: &Situation) -> pattern::Where {
+        let (along, cross) = self.frame(s.position, self.landing_point());
+        pattern::Where {
+            along,
+            cross,
+            course_deg: self.course().to_degrees(),
+            height: s.position[1] - self.runway.elevation_ft - s.ground_clearance_ft,
+        }
+    }
+
+    /// The mission reads the ground and the known threat rings under each
+    /// side's circuit ([`Self::pattern_circuit`]) into
+    /// [`Situation::survey`] this tick: a conventional landing about to plan
+    /// its pattern (its marshal clearance check, or its approach before the
+    /// plan).
+    pub fn wants_pattern_survey(&self, tick: u64) -> bool {
+        !self.lift.vertical()
+            && !self.is_departure()
+            && match self.phase {
+                Phase::Marshal => tick >= self.next_check,
+                Phase::Approach => self.pattern.is_none(),
+                _ => false,
+            }
+    }
+
+    /// World points along one side's circuit (`side` -1 left, +1 right) as
+    /// the pattern would be planned for `s`: the entry, the downwind, the base
+    /// and the final.
+    pub fn pattern_circuit(&self, s: &Situation, side: f64) -> Vec<[f64; 3]> {
+        let geometry = pattern::Pattern::geometry(
+            s,
+            side,
+            self.runway.length_ft,
+            pattern::Pattern::base_height_ft(s),
+        );
+        let origin = self.landing_point();
+        geometry
+            .circuit()
+            .into_iter()
+            .map(|[along, cross]| self.point(origin, along, cross))
+            .collect()
+    }
+
+    /// The point the approach flies toward now: the pattern leg's end, or a
+    /// vertical type's gate. The mission samples the ground on the way.
+    pub fn approach_target(&self) -> [f64; 3] {
+        match self.pattern {
+            Some(p) if self.phase == Phase::Approach => {
+                let [along, cross] = p.leg_end();
+                self.point(self.landing_point(), along, cross)
+            }
+            _ => self.gate(self.leg),
+        }
+    }
+
+    /// Track distance to the landing point along the pattern still to fly,
+    /// ft (B8); `None` before the pattern is planned.
+    pub fn pattern_remaining_ft(&self, s: &Situation) -> Option<f64> {
+        let p = self.pattern?;
+        match self.phase {
+            Phase::Approach => Some(p.remaining_ft(self.pattern_where(s))),
+            Phase::Final => Some((-self.pattern_where(s).along).max(0.0)),
+            _ => None,
+        }
     }
 
     /// Takeoff spot for a departure; the airport's own spot otherwise. A
@@ -1449,6 +1561,37 @@ impl Sequence {
                         self.slot = slot;
                         self.enter(Phase::Approach, s);
                         self.leg = self.first_gate();
+                        // A conventional landing plans its traffic pattern
+                        // here, from its weight and speeds (2026-12-27).
+                        self.pattern = (!self.lift.vertical()).then(|| {
+                            pattern::Pattern::plan(
+                                s,
+                                self.pattern_where(s),
+                                self.runway.length_ft,
+                                &s.survey,
+                            )
+                        });
+                    }
+                }
+            }
+            Phase::Approach if !self.lift.vertical() => {
+                let at = self.pattern_where(s);
+                let length = self.runway.length_ft;
+                let plan = self
+                    .pattern
+                    .get_or_insert_with(|| pattern::Pattern::plan(s, at, length, &s.survey));
+                if aborting {
+                    go_around = true;
+                } else {
+                    match plan.advance(s, at, s.base_clear) {
+                        pattern::Event::Established => self.enter(Phase::Final, s),
+                        pattern::Event::Unstable => go_around = true,
+                        pattern::Event::Overflow => {
+                            // B8: no room in the traffic; back to the marshal.
+                            self.pattern = None;
+                            self.enter(Phase::Marshal, s);
+                        }
+                        pattern::Event::None => {}
                     }
                 }
             }
@@ -1570,7 +1713,16 @@ impl Sequence {
     /// far above the ground brought it to the last gate 900 ft above the
     /// path, too high for the final to recover.
     fn on_centerline_path(&self, s: &Situation) -> bool {
-        if self.phase != Phase::Approach || self.lift.vertical() || self.leg <= self.first_gate() {
+        if self.phase != Phase::Approach || self.lift.vertical() {
+            return false;
+        }
+        // The pattern's line-up onto final (2026-12-27), as the gates past
+        // the first were.
+        let lined_up = match self.pattern {
+            Some(p) => p.leg == pattern::Leg::Intercept,
+            None => self.leg > self.first_gate(),
+        };
+        if !lined_up {
             return false;
         }
         let (path, height) = self.final_path(s);
@@ -1840,6 +1992,7 @@ impl Sequence {
                     terrain_floor: false,
                     full_power: true,
                     landing: None,
+                    bank_limit_deg: NO_BANK_LIMIT_DEG,
                 });
                 command.brakes = false;
                 command.gear_down = !(complete || slow && height >= SLOW_CLIMB_GEAR_UP_FT);
@@ -1880,6 +2033,7 @@ impl Sequence {
                     terrain_floor: true,
                     full_power: true,
                     landing: None,
+                    bank_limit_deg: NO_BANK_LIMIT_DEG,
                 });
                 command.gear_down = height < GO_AROUND_GEAR_UP_FT;
                 command.flaps_down = s.speed_fps < flaps_speed(s);
@@ -1892,6 +2046,24 @@ impl Sequence {
                 command.control = Control::Air(fly_to(s, target, self.marshal_speed(s)));
                 command.gear_down = false;
                 command.flaps_down = false;
+            }
+            Phase::Approach if self.pattern.is_some() && !self.lift.vertical() => {
+                let plan = self.pattern.expect("checked above");
+                let at = self.pattern_where(s);
+                // No landing's rudder on the pattern's legs: its wings-level
+                // band made the turn onto final a slow flat yaw. The final
+                // has it as before.
+                let (guidance, gear, flaps_point) = plan.guide(s, at, self.flaps_up);
+                command.control = Control::Air(guidance);
+                command.gear_down = gear;
+                if plan.leg == pattern::Leg::Upwind {
+                    command.flaps_down = !self.flaps_up || s.speed_fps < flaps_speed(s);
+                } else {
+                    // First flaps abeam midfield (FAA ch. 8), once slow
+                    // enough for them.
+                    self.flaps_up = self.flaps_up && !(flaps_point && s.speed_fps < flaps_speed(s));
+                    command.flaps_down = !self.flaps_up;
+                }
             }
             Phase::Approach => {
                 let speed = match self.lift {
@@ -1976,6 +2148,7 @@ impl Sequence {
                         crab_deg: correction.to_degrees(),
                         decrab: decrab_share(height, s.velocity[1]),
                     }),
+                    bank_limit_deg: NO_BANK_LIMIT_DEG,
                 });
                 command.flaps_down = !self.flaps_up;
             }
@@ -2224,6 +2397,7 @@ fn fly_to(s: &Situation, target: [f64; 3], speed: f64) -> AirGuidance {
         terrain_floor: true,
         full_power: false,
         landing: None,
+        bank_limit_deg: NO_BANK_LIMIT_DEG,
     }
 }
 
@@ -2415,6 +2589,12 @@ mod tests {
             touchdown_safe: true,
             hover_capable: true,
             detour: None,
+            flaps_minimum_fps: 150.0,
+            max_takeoff_lbs: 50_000.0,
+            bank_deg: 0.0,
+            survey: pattern::Survey::default(),
+            straight_in_clear: true,
+            base_clear: true,
         }
     }
 
@@ -2698,6 +2878,12 @@ mod tests {
             touchdown_safe: true,
             hover_capable: true,
             detour: None,
+            flaps_minimum_fps: 150.0,
+            max_takeoff_lbs: 50_000.0,
+            bank_deg: 0.0,
+            survey: pattern::Survey::default(),
+            straight_in_clear: true,
+            base_clear: true,
         };
         let step = s.step(&situation);
         assert_eq!(step.command.activity, Activity::Waiting);
@@ -3427,3 +3613,7 @@ mod checkpoint;
 // The vertical takeoff and landing phases (slice H2).
 #[path = "airfield_vertical.rs"]
 pub mod vertical;
+
+// The traffic pattern (2026-12-27).
+#[path = "airfield_pattern.rs"]
+pub mod pattern;
