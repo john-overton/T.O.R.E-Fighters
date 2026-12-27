@@ -572,6 +572,11 @@ pub const SPEEDBRAKE_MARGIN_FPS: f64 = 50.0;
 // Go-around (fitted safety; retail has none). Inside the gate a badly
 // aligned final is abandoned and flown again from the marshal.
 pub const GO_AROUND_GATE_FT: f64 = 6_000.0;
+/// B8 (fitted, agent, 2026-12-27): a final goes around when the runway is
+/// still taken this close to its landing point, 2,000 ft before the
+/// threshold and about 160 ft up the path. At 6,000 ft a follower went round
+/// while its leader, 25 s ahead, was about to clear.
+pub const RUNWAY_TAKEN_FT: f64 = 3_000.0;
 /// B7 stability gate (opinionated, John 2026-12-27: a stable approach or a
 /// go-around; the limits fitted, agent, from the FAA's stabilized approach
 /// criteria): at the gate the aircraft is within this of the centre line
@@ -1912,7 +1917,7 @@ impl Sequence {
             return false;
         }
         let (along, _) = self.frame(s.position, self.landing_point());
-        along > -GO_AROUND_GATE_FT
+        along > -RUNWAY_TAKEN_FT
     }
 
     fn abandon_final(&self, s: &Situation) -> bool {

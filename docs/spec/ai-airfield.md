@@ -954,3 +954,11 @@ dumped 86,373 lb, touched down at 147 kt with 191,317 lb and stopped with
 Fuel model: the dump takes internal fuel only. External tanks are not dumped
 (the plan's floor is internal), and fuel burnt meanwhile counts toward the
 landing fuel as usual. No conflict was found with the fuel model.
+
+### Runway taken (2026-12-27, revised)
+
+**Fitted** (agent). A final now goes around for a taken runway only inside
+3,000 ft of its landing point (2,000 ft before the threshold, about 160 ft up
+the path), not inside the 6,000 ft go-around gate. At 6,000 ft a wingman
+spaced 25 s behind its leader went round while the leader, rolling out, was
+about to clear (the world checkpoint scenario "AI landing at an airport").
