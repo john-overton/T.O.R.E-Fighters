@@ -732,3 +732,114 @@ minimum about 229 kt): the protection allows no bank, where the old
 203 kt the model has the lift for about 60 degrees with the margin, so the
 protection alone does not stop a heavy banking steeply; the pattern's own
 25 degree bank does (below).
+
+### The pattern (B1 to B5)
+
+**Opinionated** (John, 2026-12-27: "All planes should work themselves into a
+pattern based on weight, and landing speed", after FAA ch. 8); the numbers
+are **fitted** (agent, 2026-12-27) unless marked. The pattern replaces the
+three straight approach gates for every conventional landing. Helicopters,
+the V-22 and hovering jets keep their gates and hover.
+
+- **Planned once**, as the aircraft leaves the marshal (or the first tick of
+  an approach without a plan), from its present weight and speeds, and kept
+  in the checkpoint (`Sequence::pattern`). The phase stays `Approach`, so the
+  B47 missile warning still breaks off a pattern as it broke off the gates.
+- **Speed** (`pattern_speed`): 1.3 times the flaps-down minimum level speed
+  at the present weight, and never under 1.2 times the approach minimum.
+  Before the flaps are down it flies at the flaps' speed less 5 kt.
+- **Flaps on the entry**, not abeam midfield as the FAA has it: the sim has
+  one flap setting, and flown clean the entry and downwind turns were far
+  faster and wider than the plan (a full B-52 turned at 300 kt on a
+  17,000 ft radius). Gear down from the downwind on.
+- **Bank** 30 degrees; 25 for a heavy, an aircraft of at least 300,000 lb
+  maximum takeoff weight (the ICAO wake class). Every turn is flown at no
+  more than this, and the bank protection still applies.
+- **Size**: turn radius `(speed + wind)^2 / (g tan bank)`; downwind offset at
+  least half a nautical mile and at least 2.3 radii (two turns and a 15
+  percent margin); the base leg far enough out that the turn onto final ends
+  on the 3 degree path at or above the stability gate's height. A full
+  B-52 (about 205 kt) flies a 20,000 ft downwind offset, an F/A-18D about
+  7,000 ft.
+- **Height** (B2): 1,500 ft over the runway for jets and heavies (FAA: jets
+  and heavies higher than the usual 1,000 ft; the 1,500 is the agent's), 1,000
+  ft for an aircraft whose pattern speed is 140 kt or less (the records do not
+  say which aircraft have propellers). Raised to 1,000 ft over the highest
+  ground under the circuit.
+- **Side** (B3): left-hand unless the ground or a threat ring the aircraft
+  knows lies under the left circuit and the right one is clearer.
+- **Entry** (B4): lined up within 30 degrees, outside the final fix and at or
+  under the path plus 100 ft, with no traffic: straight in. More than half the
+  downwind offset on the far side: over midfield 500 ft above the pattern (a
+  heavy at least 2,000 ft over the field), out past the downwind, then the 45
+  degree entry. On the pattern side between the base turn and midfield:
+  onto the downwind (FAA ch. 8 allows it). Otherwise, the centre line
+  included: the 45 degree entry to midfield downwind. (An aircraft lined up
+  40,000 ft out but 2,000 ft over the path and at 450 kt could not get down
+  to it before the go-around gate when it was sent straight to the line-up.)
+- **Tracking** (B5): each leg is a line; the aircraft heads for it along a
+  circle of the radius it turns at now (its present speed and the pattern's
+  bank), from where it will be 2 s ahead, and crabs into the wind on every
+  leg.
+- **Profile** (B5): pattern height to abeam the threshold, then a straight
+  descent by track distance to the path's height where the turn onto final
+  ends, then the path. More than 150 ft off it, a leg flies to its height by
+  its end, no steeper than 6 degrees. No descent below the planned height in
+  a turn. The terrain rules apply to the ground on the way to the leg's end;
+  on the line-up onto the final they stand down as they did on the gates
+  past the first.
+- **Hand-over**: to the final, unchanged (its flare, decrab, heavy
+  lookahead and go-around rules), once within 150 ft of the centre line and
+  15 degrees of the course after the crab, and between 75 ft below and 150
+  ft above the 3 degree path. A long line-up flies level at pattern height
+  until the path comes down to it, as an ILS is intercepted from below (a
+  final handed over below the path was at once "path lost"; one handed
+  over 1,900 ft above it floated past its touchdown). A line-up that
+  reaches the go-around gate without that goes around.
+- The turn onto final ends 300 ft above the stability gate on the path, so
+  the line-up has settled before the gate judges it; leg changes use the
+  turn radius flown now, capped at 1.5 times the plan's, so an aircraft
+  still slowing from a fast arrival does not turn base from miles out.
+- **Final bank**: on the final above 50 ft the bank is capped at the
+  pattern's bank and at what the lift holds at the present speed with no
+  margin (`FINAL_BANK_CAP_ABOVE_FT`). The final's one-second heading lead
+  had asked for up to 52 degrees on a few degrees of error.
+
+### Stability gate and go-arounds (B7)
+
+**Opinionated** (John, 2026-12-27); limits **fitted** (agent) after the FAA's
+stabilized-approach criteria. Judged once per final, as it passes 1,000 ft
+(a heavy) or 500 ft over the runway: within 200 ft of the centre line (a
+heavy 300), within 15 degrees of the course after the crab (a heavy 20), no
+more than 20 kt over its pattern speed nor 10 kt under its final speed, and
+sinking no more than 15 ft/s faster than the 3 degree path. Otherwise it
+goes around. A conventional go-around now goes around into the pattern:
+straight ahead climbing on full power to within 300 ft of the pattern
+height and past the runway's far end, then crosswind and downwind. Wings
+near level for its first 400 ft. Vertical types still go around to the
+marshal.
+
+### Traffic (B8)
+
+**Opinionated** (John, 2026-12-27: an orderly queue, never two aircraft on
+the runway); the numbers **fitted** (agent).
+
+- **Order**: a damaged aircraft first, then the aircraft on final, then the
+  soonest to land by its track distance left over its speed, then the
+  lowest id.
+- **Spacing**: an aircraft turns base only when it will arrive at least the
+  runway occupancy after the aircraft ahead of it (40 s, a heavy 60 s), and
+  that long after anything on the runway now. Otherwise it extends its
+  downwind, by up to 30,000 ft, then leaves for the marshal.
+- **Capacity**: four conventional landings fly one field's pattern and final
+  at once; the rest hold at the marshal. A straight-in needs an empty
+  pattern and runway.
+- **Runway**: a departure is held off the runway by a landing on its base,
+  line-up, final or roll (not, as before, by one anywhere on its approach).
+  A final that finds the runway taken (a landing roll, a departure on it, a
+  player rolling) inside the go-around gate goes around.
+- **Wing order**: a later wing member may join the pattern once the earlier
+  ones are in it or down; the order and spacing keep them apart.
+- **Player priority** (docs/spec/airports.md) holds AI at the marshal as
+  before, and stops AI in the pattern turning base (extend, then the
+  marshal).

@@ -308,6 +308,10 @@ pub struct AirfieldClearance {
     pub straight_in_clear: bool,
     /// B8: the traffic ahead in the pattern leaves room to turn base now.
     pub base_clear: bool,
+    /// B8: the pattern has room for a conventional landing to join it.
+    pub pattern_open: bool,
+    /// B8: another aircraft is on the runway.
+    pub runway_occupied: bool,
 }
 
 /// Everything needed to build one AI aircraft.
@@ -1533,6 +1537,8 @@ impl AiActor {
             survey: super::airfield::pattern::Survey::default(),
             straight_in_clear: clearance.straight_in_clear,
             base_clear: clearance.base_clear,
+            pattern_open: clearance.pattern_open,
+            runway_occupied: clearance.runway_occupied,
         };
         let mut situation = situation;
         if self
@@ -4569,16 +4575,72 @@ impl AiMission {
             && !self.priority_landing.values().any(|held| *held == airport);
 
         // Earlier wing members landing here must be down first. A helicopter
-        // air taxiing to its slot is down (slice H2).
+        // air taxiing to its slot is down (slice H2). A conventional landing
+        // may follow an earlier member already in the traffic pattern
+        // (2026-12-27, B8): the pattern's order spaces them.
+        let follows_in_pattern = sequence.uses_pattern();
         let wing_landed = wingmates().all(|a| {
             a.identity.member >= member
                 || !a.airfield.as_ref().is_some_and(|s| {
                     !s.is_departure()
                         && s.runway().airport == airport
                         && !s.landed()
+                        && !(follows_in_pattern && s.in_pattern())
                         && !a.flight.research.as_ref().is_some_and(|r| r.on_ground)
                 })
         });
+
+        // B8, the traffic pattern (2026-12-27; docs/spec/ai-airfield.md
+        // "Traffic"). Who is on the runway, and the order the pattern lands
+        // in: a damaged aircraft first, then the final, then the soonest to
+        // land.
+        let priority_held = self.priority_landing.values().any(|held| *held == airport);
+        let runway_occupied = busy_human || at_airport().any(|(_, s)| s.occupies_runway());
+        let eta = |a: &AiActor, s: &super::airfield::Sequence| {
+            s.remaining_to_land_ft(a.flight.position).map(|d| {
+                d / a
+                    .flight
+                    .speed
+                    .max(super::airfield::pattern::ETA_SPEED_FLOOR_FPS)
+            })
+        };
+        let key = |a: &AiActor, s: &super::airfield::Sequence, eta: f64| {
+            let urgent = a.damage_return.is_some()
+                || a.landing_order
+                    .is_some_and(|o| o.reason == super::airfield::LandingReason::Damage);
+            (
+                u8::from(!urgent),
+                u8::from(s.phase() != super::airfield::Phase::Final),
+                eta,
+                a.id(),
+            )
+        };
+        let my_eta = eta(actor, sequence);
+        let in_pattern = at_airport().filter(|(_, s)| s.in_pattern()).count();
+        let pattern_open =
+            !priority_held && in_pattern < super::airfield::pattern::PATTERN_CAPACITY;
+        let straight_in_clear = in_pattern == 0 && !runway_occupied;
+        let base_clear = !priority_held
+            && my_eta.is_some_and(|mine| {
+                let me = key(actor, sequence, mine);
+                // Every aircraft ahead lands and leaves the runway before
+                // this one arrives; everything on the runway now counts as
+                // arriving now.
+                at_airport().all(|(a, s)| {
+                    let occupancy = super::airfield::pattern::runway_occupancy_s(s.heavy());
+                    if s.occupies_runway() {
+                        return mine >= occupancy;
+                    }
+                    match eta(a, s) {
+                        Some(theirs) if key(a, s, theirs) < me => mine >= theirs + occupancy,
+                        _ => true,
+                    }
+                })
+            })
+            && (!busy_human
+                || my_eta.is_some_and(|mine| {
+                    mine >= super::airfield::pattern::runway_occupancy_s(false)
+                }));
 
         // Parking slot: keep one already held, else the lowest free one.
         let free_slot = sequence.slot().or_else(|| {
@@ -4591,8 +4653,10 @@ impl AiMission {
             wing_landed,
             free_slot,
             leader_landing,
-            straight_in_clear: true,
-            base_clear: true,
+            straight_in_clear,
+            base_clear,
+            pattern_open,
+            runway_occupied,
         }
     }
 

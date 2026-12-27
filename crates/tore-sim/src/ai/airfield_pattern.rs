@@ -57,15 +57,31 @@ pub const CROSSOVER_OUT_FT: f64 = 9_000.0;
 /// Fitted (agent): the 45 degree entry leg is at least this long (FAA: of
 /// "sufficient length"), and at least two turn radii.
 pub const ENTRY_LEG_FT: f64 = 6_076.0;
+/// Fitted (agent): an aircraft more than this share of the downwind offset
+/// on the far side of the centre line crosses over midfield to enter.
+pub const FAR_SIDE_SHARE: f64 = 0.5;
 /// Opinionated (John, 2026-12-27): the final is established, and the aircraft
 /// stable, by this wheel height: a heavy 1,000 ft, everyone else 500 ft. The
 /// base leg is moved out so the turn onto final ends at least this high.
 pub const HEAVY_STABLE_HEIGHT_FT: f64 = 1_000.0;
 pub const STABLE_HEIGHT_FT: f64 = 500.0;
+/// Fitted (agent): the turn onto final ends this far above the stability
+/// gate on the path, so the line-up has settled before it is judged (ending
+/// it at the gate failed the gate on its last few degrees of turn).
+pub const ROLL_OUT_ABOVE_GATE_FT: f64 = 300.0;
 /// Fitted (agent): the final counts as established within this many feet of
 /// the centre line and degrees of the landing course (after the crab).
 pub const ESTABLISHED_CROSS_FT: f64 = 150.0;
 pub const ESTABLISHED_HEADING_DEG: f64 = 15.0;
+/// Fitted (agent): and no more than this below the 3 degree path (half the
+/// final's path-lost margin).
+pub const ESTABLISHED_BELOW_PATH_FT: f64 = 75.0;
+/// Fitted (agent): nor more than this above it (a final handed over 1,900 ft
+/// above the path 37,000 ft out floated past its touchdown and went around).
+pub const ESTABLISHED_ABOVE_PATH_FT: f64 = 150.0;
+/// Fitted (agent): leg changes use the turn radius flown now, capped at this
+/// multiple of the planned radius.
+pub const SWITCH_RADIUS_FACTOR: f64 = 1.5;
 /// Fitted (agent): a straight-in is taken within this many degrees of the
 /// landing course, outside the final fix, at or under the path plus
 /// [`STRAIGHT_IN_ABOVE_PATH_FT`] and inside this angle off the centre line
@@ -113,6 +129,27 @@ pub const FLAPS_MARGIN_FPS: f64 = 5.0 * KNOT;
 /// this much past its planned base for traffic, then the aircraft leaves the
 /// pattern for the marshal.
 pub const MAX_EXTENSION_FT: f64 = 30_000.0;
+
+/// B8 (fitted, agent, 2026-12-27): at most this many conventional landings
+/// fly one field's pattern and final at once; the rest hold at the marshal.
+pub const PATTERN_CAPACITY: usize = 4;
+/// B8 (fitted, agent): estimated arrival times use at least this speed, ft/s.
+pub const ETA_SPEED_FLOOR_FPS: f64 = 150.0;
+/// B8 (fitted, agent; measured in docs/spec/ai-airfield.md "Traffic"): how
+/// long a landing holds the runway after it touches down, s. The next
+/// aircraft turns base only when it will arrive at least this long after the
+/// one ahead.
+pub const RUNWAY_OCCUPANCY_S: f64 = 40.0;
+pub const HEAVY_RUNWAY_OCCUPANCY_S: f64 = 60.0;
+
+/// B8: how long a landing holds the runway, s.
+pub fn runway_occupancy_s(heavy: bool) -> f64 {
+    if heavy {
+        HEAVY_RUNWAY_OCCUPANCY_S
+    } else {
+        RUNWAY_OCCUPANCY_S
+    }
+}
 
 /// One leg of the pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -260,7 +297,7 @@ impl Pattern {
         };
         // The final is at least as long as the offset (the base about 45
         // degrees from the threshold) and long enough to roll out at the gate.
-        let final_ft = offset.max(path_distance_ft(gate));
+        let final_ft = offset.max(path_distance_ft(gate + ROLL_OUT_ABOVE_GATE_FT));
         let base_along = -(AIM_PAST_THRESHOLD_FT + final_ft) - TURN_LEAD_RADII * radius;
         let height = base_height_ft;
         let cross_height = if heavy {
@@ -323,13 +360,16 @@ impl Pattern {
     }
 
     /// B4: straight-in when lined up outside the final fix at or under the
-    /// path; the 45 degree entry from the pattern side; the crossover from
-    /// the far side.
+    /// path; from the far side, over midfield; from the pattern side between
+    /// the base turn and midfield, onto the downwind (FAA ch. 8 allows it);
+    /// otherwise (the centre line included, and beyond the base turn too
+    /// high for a straight-in) the 45 degree entry to midfield downwind.
     fn entry_leg(&self, s: &Situation, at: Where) -> Leg {
         let off = wrap_deg(s.heading_deg - at.course_deg).abs();
         let out = -at.along - AIM_PAST_THRESHOLD_FT;
         let fix = path_distance_ft(self.gate_ft);
         let path = glide_path_height_ft(out);
+        let outside = at.cross * self.side;
         if s.straight_in_clear
             && off <= STRAIGHT_IN_HEADING_DEG
             && out > fix
@@ -337,10 +377,14 @@ impl Pattern {
             && at.cross.abs() <= (-at.along) * STRAIGHT_IN_ANGLE_DEG.to_radians().tan()
         {
             Leg::Intercept
-        } else if at.cross * self.side >= 0.0 {
-            Leg::Join
-        } else {
+        } else if outside < -FAR_SIDE_SHARE * self.offset_ft {
             Leg::Crossover
+        } else if outside >= FAR_SIDE_SHARE * self.offset_ft
+            && (self.base_along_ft..=self.midfield()).contains(&at.along)
+        {
+            Leg::Downwind
+        } else {
+            Leg::Join
         }
     }
 
@@ -461,7 +505,12 @@ impl Pattern {
     /// Move from leg to leg (B4, B5, B7 and B8's extension). `base_clear`:
     /// the traffic ahead leaves room to turn base now.
     pub fn advance(&mut self, s: &Situation, at: Where, base_clear: bool) -> Event {
-        let r = self.flown_radius_ft(s);
+        // The turn radius for the leg changes: the one flown now, but no more
+        // than half again the plan's (an aircraft still slowing from a fast
+        // arrival would otherwise turn base from miles out).
+        let r = self
+            .flown_radius_ft(s)
+            .min(SWITCH_RADIUS_FACTOR * self.radius_ft);
         let d = self.offset_ft;
         let side = self.side;
         match self.leg {
@@ -486,8 +535,7 @@ impl Pattern {
                 let progress =
                     ((at.along - start[0]) * dir[0] + (at.cross - start[1]) * dir[1]) / length;
                 // A 45 degree turn leads by r tan(22.5).
-                if progress >= length - r * (std::f64::consts::FRAC_PI_8).tan() || at.along < end[0]
-                {
+                if progress >= length - r * (std::f64::consts::FRAC_PI_8).tan() {
                     self.leg = Leg::Downwind;
                 }
             }
@@ -500,7 +548,7 @@ impl Pattern {
             }
             Leg::Outbound => {
                 if at.cross * side >= self.outbound_end() - r {
-                    self.leg = Leg::Join;
+                    self.leg = Leg::Entry;
                 }
             }
             Leg::Downwind => {
@@ -524,7 +572,16 @@ impl Pattern {
             }
             Leg::Intercept => {
                 let off = wrap_deg(s.heading_deg - at.course_deg - crab_deg(s, at.course_deg));
-                if at.cross.abs() <= ESTABLISHED_CROSS_FT && off.abs() <= ESTABLISHED_HEADING_DEG {
+                // Established: on the centre line, on the course, and on
+                // the path (a long line-up flies level at the pattern height
+                // until the path comes down to it, as an ILS is intercepted
+                // from below).
+                let path = glide_path_height_ft(-at.along - AIM_PAST_THRESHOLD_FT);
+                if at.cross.abs() <= ESTABLISHED_CROSS_FT
+                    && off.abs() <= ESTABLISHED_HEADING_DEG
+                    && at.height >= path - ESTABLISHED_BELOW_PATH_FT
+                    && at.height <= path + ESTABLISHED_ABOVE_PATH_FT
+                {
                     return Event::Established;
                 }
                 // Within the go-around gate and still not lined up.
@@ -696,16 +753,16 @@ impl Pattern {
         }
         let mut full_power = false;
         let climbing = self.leg == Leg::Upwind;
-        if climbing {
+        // The go-around climbs at its pitch on full power to near the
+        // pattern height, then levels there.
+        if climbing && at.height < self.height_ft - UPWIND_TURN_BELOW_FT {
             pitch = if s.speed_fps < s.minimum_speed_fps {
                 0.0
             } else {
                 GO_AROUND_PITCH_DEG
             };
-            full_power = at.height < self.height_ft - UPWIND_TURN_BELOW_FT;
+            full_power = true;
         }
-        // Speeds (B1): fast while far out on the join, the clean pattern speed
-        // until the flaps come down abeam midfield, then the pattern speed.
         // Speeds (B1): fast while far out on the way in, slowing for the
         // flaps near the entry, which lowers them; the pattern speed from
         // there. (The sim has one flap setting, so the FAA's flaps abeam

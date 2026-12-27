@@ -2505,6 +2505,8 @@ fn airfield_observed(
     // rollout and the taxi to a parking slot. 400 s since the 3 degree ILS
     // path (2026-09-29): the shallower approach takes longer than the 340 s
     // the 6 degree path needed, and the coverage check wants the parked slot.
+    // 700 s since the traffic pattern (2026-12-27): the pattern is longer
+    // than the three straight gates were.
     let runway = anchored_runway();
     let mut mission = AiMission::new();
     mission.push(actor_at(
@@ -2523,7 +2525,7 @@ fn airfield_observed(
     );
     record_order_result(&mut fp, outcome);
     mission.set_priority_landing(HUMAN_LEADER, Some(AIRPORT));
-    for tick in 0..(400 * 120u64) {
+    for tick in 0..(700 * 120u64) {
         before(tick, &mut mission);
         if tick == 20 * 120 {
             mission.set_priority_landing(HUMAN_LEADER, None);

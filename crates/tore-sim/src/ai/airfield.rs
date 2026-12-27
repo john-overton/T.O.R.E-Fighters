@@ -571,6 +571,21 @@ pub const SPEEDBRAKE_MARGIN_FPS: f64 = 50.0;
 // Go-around (fitted safety; retail has none). Inside the gate a badly
 // aligned final is abandoned and flown again from the marshal.
 pub const GO_AROUND_GATE_FT: f64 = 6_000.0;
+/// B7 stability gate (opinionated, John 2026-12-27: a stable approach or a
+/// go-around; the limits fitted, agent, from the FAA's stabilized approach
+/// criteria): at the gate the aircraft is within this of the centre line
+/// and this of its course (a heavy a little more), no more than this above
+/// its pattern speed nor below its final speed, and sinks no more than
+/// this faster than the 3 degree path. Judged within this band under the
+/// gate height.
+pub const STABLE_CROSS_FT: f64 = 200.0;
+pub const STABLE_CROSS_HEAVY_FT: f64 = 300.0;
+pub const STABLE_HEADING_DEG: f64 = 15.0;
+pub const STABLE_HEADING_HEAVY_DEG: f64 = 20.0;
+pub const STABLE_FAST_FPS: f64 = 20.0 * KNOT;
+pub const STABLE_SLOW_FPS: f64 = 10.0 * KNOT;
+pub const STABLE_EXTRA_SINK_FPS: f64 = 15.0;
+pub const STABLE_GATE_BAND_FT: f64 = 150.0;
 pub const GO_AROUND_CROSS_TRACK_FT: f64 = 300.0;
 pub const GO_AROUND_HEADING_DEG: f64 = 30.0;
 /// Still airborne this fraction of the runway past the aim point.
@@ -757,6 +772,12 @@ pub struct Situation {
     pub straight_in_clear: bool,
     /// B8: the traffic ahead leaves room to turn base now.
     pub base_clear: bool,
+    /// B8: the pattern has room for one more (and no player priority holds
+    /// the field): a conventional landing may leave the marshal.
+    pub pattern_open: bool,
+    /// B8: another aircraft is on the runway (a landing roll, a departure
+    /// lining up or rolling, a player rolling): a final goes around.
+    pub runway_occupied: bool,
 }
 
 /// Direct inputs for a supported aircraft, or guidance for an airborne one.
@@ -1187,9 +1208,17 @@ impl Sequence {
     pub fn blocks_runway(&self) -> bool {
         match self.phase {
             Phase::Taxi => self.queue_leg.is_some() || self.leg <= 1,
+            // A conventional landing in its traffic pattern (2026-12-27)
+            // holds the runway from its base turn on; vertical types from
+            // the start of their approach as before.
+            Phase::Approach => match self.pattern {
+                Some(p) if !self.lift.vertical() => {
+                    matches!(p.leg, pattern::Leg::Base | pattern::Leg::Intercept)
+                }
+                _ => true,
+            },
             Phase::LineUp
             | Phase::TakeoffRoll
-            | Phase::Approach
             | Phase::Final
             | Phase::Rollout
             | Phase::VerticalHold
@@ -1197,6 +1226,52 @@ impl Sequence {
             | Phase::Settle => true,
             Phase::VerticalDescent => self.park.is_none() || self.lift != Lift::Rotor,
             _ => false,
+        }
+    }
+
+    /// A conventional landing, which flies the traffic pattern (2026-12-27).
+    pub fn uses_pattern(&self) -> bool {
+        !self.is_departure() && !self.lift.vertical()
+    }
+
+    /// A heavy aircraft's pattern (B8's runway occupancy).
+    pub fn heavy(&self) -> bool {
+        self.pattern.is_some_and(|p| p.heavy)
+    }
+
+    /// B8: a conventional landing flying its traffic pattern or its final.
+    pub fn in_pattern(&self) -> bool {
+        !self.is_departure()
+            && !self.lift.vertical()
+            && (self.phase == Phase::Final
+                || (self.phase == Phase::Approach && self.pattern.is_some()))
+    }
+
+    /// B8: on the runway: a landing roll, a departure from its taxi onto
+    /// the runway to its takeoff roll, a vertical type's runway phases.
+    pub fn occupies_runway(&self) -> bool {
+        if self.is_departure() || self.lift.vertical() {
+            self.phase != Phase::Approach && self.blocks_runway()
+        } else {
+            self.phase == Phase::Rollout
+        }
+    }
+
+    /// B8: track distance to the landing point from `position`, ft: the
+    /// pattern still to fly, or the final; `None` otherwise.
+    pub fn remaining_to_land_ft(&self, position: [f64; 3]) -> Option<f64> {
+        if !self.in_pattern() {
+            return None;
+        }
+        let (along, cross) = self.frame(position, self.landing_point());
+        match (self.phase, self.pattern) {
+            (Phase::Approach, Some(p)) => Some(p.remaining_ft(pattern::Where {
+                along,
+                cross,
+                course_deg: self.course().to_degrees(),
+                height: 0.0,
+            })),
+            _ => Some((-along).max(0.0) + cross.abs()),
         }
     }
 
@@ -1557,7 +1632,15 @@ impl Sequence {
                 if due && self.climb_away.is_none() {
                     self.marshal_target = Some(self.marshal_corner(s.position, s.wing_position));
                     let slot = self.slot.or(s.free_slot);
-                    if s.runway_free && s.wing_landed && slot.is_some() {
+                    // A conventional landing joins the traffic pattern when
+                    // it has room (B8); a vertical type waits for the
+                    // runway as before.
+                    let clear = if self.lift.vertical() {
+                        s.runway_free
+                    } else {
+                        s.pattern_open
+                    };
+                    if clear && s.wing_landed && slot.is_some() {
                         self.slot = slot;
                         self.enter(Phase::Approach, s);
                         self.leg = self.first_gate();
@@ -1620,7 +1703,11 @@ impl Sequence {
             Phase::Final => {
                 if s.on_ground {
                     self.enter(Phase::Rollout, s);
-                } else if aborting || self.abandon_final(s) {
+                } else if aborting
+                    || self.abandon_final(s)
+                    || self.unstable_at_gate(s, height)
+                    || self.runway_taken(s, height)
+                {
                     go_around = true;
                 }
             }
@@ -1667,8 +1754,20 @@ impl Sequence {
         if go_around {
             self.go_arounds += 1;
             self.flaps_up = true;
-            self.enter(Phase::Marshal, s);
-            self.climb_away = Some(s.tick);
+            let course = self.course().to_degrees();
+            match self.pattern.as_mut() {
+                // B7 (2026-12-27): a conventional landing goes around into
+                // its traffic pattern: upwind, crosswind, downwind.
+                Some(p) if !self.lift.vertical() => {
+                    p.go_around(s, course);
+                    self.enter(Phase::Approach, s);
+                }
+                _ => {
+                    self.pattern = None;
+                    self.enter(Phase::Marshal, s);
+                    self.climb_away = Some(s.tick);
+                }
+            }
         }
         let command = self.command(s, height, complete);
         Step {
@@ -1676,6 +1775,47 @@ impl Sequence {
             complete,
             go_around,
         }
+    }
+
+    /// B7 (2026-12-27): judged once, as the final passes its stability
+    /// gate's height (1,000 ft for a heavy, 500 ft otherwise): off the
+    /// centre line, off the course, too fast or slow or sinking too fast is
+    /// unstable, and goes around into the pattern.
+    fn unstable_at_gate(&mut self, s: &Situation, height: f64) -> bool {
+        let Some(p) = self.pattern.as_mut() else {
+            return false;
+        };
+        // Only when passing the gate's height from above (an aircraft put
+        // on the final below it is judged by the final's own rules).
+        if p.gate_judged || height > p.gate_ft || height < p.gate_ft - STABLE_GATE_BAND_FT {
+            return false;
+        }
+        p.gate_judged = true;
+        let heavy = p.heavy;
+        let (_, cross) = self.frame(s.position, self.landing_point());
+        let course = self.course().to_degrees();
+        let off = wrap_deg(s.heading_deg - course - pattern::crab_deg(s, course)).abs();
+        let path_sink = s.speed_fps * crate::airport::GLIDE_SLOPE_DEGREES.to_radians().tan();
+        let (cross_limit, heading_limit) = if heavy {
+            (STABLE_CROSS_HEAVY_FT, STABLE_HEADING_HEAVY_DEG)
+        } else {
+            (STABLE_CROSS_FT, STABLE_HEADING_DEG)
+        };
+        cross.abs() > cross_limit
+            || off > heading_limit
+            || s.speed_fps > pattern::pattern_speed(s) + STABLE_FAST_FPS
+            || s.speed_fps < final_speed(s) - STABLE_SLOW_FPS
+            || -s.velocity[1] > path_sink + STABLE_EXTRA_SINK_FPS
+    }
+
+    /// B8 (2026-12-27): another aircraft on the runway as a conventional
+    /// final comes within the go-around gate: go around.
+    fn runway_taken(&self, s: &Situation, height: f64) -> bool {
+        if self.lift.vertical() || !s.runway_occupied || height < FLARE_HEIGHT_FT {
+            return false;
+        }
+        let (along, _) = self.frame(s.position, self.landing_point());
+        along > -GO_AROUND_GATE_FT
     }
 
     fn abandon_final(&self, s: &Situation) -> bool {
@@ -2595,7 +2735,224 @@ mod tests {
             survey: pattern::Survey::default(),
             straight_in_clear: true,
             base_clear: true,
+            pattern_open: true,
+            runway_occupied: false,
         }
+    }
+
+    /// Where `s` is in the landing frame of `seq`.
+    fn at(seq: &Sequence, s: &Situation) -> pattern::Where {
+        seq.pattern_where(s)
+    }
+
+    /// `s` moved to (`along`, `cross`) in the landing frame at `height` over
+    /// the runway, heading `heading_off` degrees from the landing course.
+    fn placed(
+        seq: &Sequence,
+        mut s: Situation,
+        along: f64,
+        cross: f64,
+        height: f64,
+        heading_off: f64,
+    ) -> Situation {
+        let p = seq.point(seq.landing_point(), along, cross);
+        s.position = [p[0], height + s.ground_clearance_ft, p[2]];
+        s.agl_ft = height;
+        s.heading_deg = seq.course().to_degrees() + heading_off;
+        s
+    }
+
+    #[test]
+    fn the_pattern_is_sized_by_weight_and_landing_speed() {
+        use pattern::*;
+        let seq = landing();
+        let fighter = on_final(&seq, 40_000., 1_500., 300.);
+        let mut heavy = fighter;
+        heavy.max_takeoff_lbs = 488_000.;
+        heavy.flaps_minimum_fps = 260.;
+        heavy.approach_minimum_fps = 280.;
+        let f = Pattern::geometry(&fighter, -1.0, 8_000., Pattern::base_height_ft(&fighter));
+        let h = Pattern::geometry(&heavy, -1.0, 8_000., Pattern::base_height_ft(&heavy));
+        // A heavy turns at 25 degrees, a fighter at 30.
+        assert_eq!((f.bank_deg, h.bank_deg), (30.0, 25.0));
+        assert!(h.heavy && !f.heavy);
+        // Both downwinds leave room for two turns, and at least half a mile.
+        for p in [f, h] {
+            assert!(p.offset_ft >= 2.0 * p.radius_ft * 1.15 - 1.0);
+            assert!(p.offset_ft >= MIN_DOWNWIND_OFFSET_FT);
+        }
+        assert!(
+            h.radius_ft > 1.5 * f.radius_ft,
+            "{} {}",
+            h.radius_ft,
+            f.radius_ft
+        );
+        // Jets and heavies fly 1,500 ft; a slow light aircraft 1,000 ft.
+        assert_eq!((f.height_ft, h.height_ft), (1_500.0, 1_500.0));
+        let mut light = fighter;
+        light.flaps_minimum_fps = 90.;
+        light.approach_minimum_fps = 100.;
+        assert_eq!(Pattern::base_height_ft(&light), 1_000.0);
+        // The base leg is far enough out that the final starts at or above
+        // the stability gate on the 3 degree path.
+        for p in [f, h] {
+            let roll_out = -(p.base_along_ft + p.radius_ft);
+            assert!(crate::airport::glide_path_height_ft(roll_out - 1_000.) >= p.gate_ft - 1.0);
+        }
+        // A heavy's far-side crossing is at least 2,000 ft.
+        assert!(h.cross_height_ft >= 2_000.0);
+        assert_eq!(f.cross_height_ft, 2_000.0);
+    }
+
+    #[test]
+    fn the_entry_is_chosen_by_the_side_the_aircraft_arrives_from() {
+        use pattern::*;
+        let seq = landing();
+        let base = on_final(&seq, 40_000., 1_500., 300.);
+        let plan = |along, cross, height, off| {
+            let s = placed(&seq, base, along, cross, height, off);
+            Pattern::plan(&s, at(&seq, &s), 8_000., &Survey::default())
+        };
+        // Left-hand by default: from the left a 45 degree entry, from the
+        // right over the field.
+        assert_eq!(plan(10_000., -30_000., 3_000., 90.).leg, Leg::Join);
+        assert_eq!(plan(10_000., -30_000., 3_000., 90.).side, -1.0);
+        assert_eq!(plan(10_000., 30_000., 3_000., -90.).leg, Leg::Crossover);
+        // Lined up outside the final fix at or under the path: straight in.
+        let path = crate::airport::glide_path_height_ft(30_000. - 1_000.);
+        assert_eq!(plan(-30_000., 200., path, 5.).leg, Leg::Intercept);
+        // Too high, too far off course or heading off the course: the pattern.
+        assert_ne!(plan(-30_000., 200., path + 500., 5.).leg, Leg::Intercept);
+        assert_ne!(plan(-30_000., 200., path, 60.).leg, Leg::Intercept);
+        assert_ne!(plan(-30_000., 12_000., path, 5.).leg, Leg::Intercept);
+        // Traffic in the way: no straight-in.
+        let mut s = placed(&seq, base, -30_000., 200., path, 5.);
+        s.straight_in_clear = false;
+        assert_ne!(
+            Pattern::plan(&s, at(&seq, &s), 8_000., &Survey::default()).leg,
+            Leg::Intercept
+        );
+    }
+
+    #[test]
+    fn the_pattern_side_and_height_avoid_terrain_and_threats() {
+        use pattern::*;
+        let seq = landing();
+        let s = placed(
+            &seq,
+            on_final(&seq, 40_000., 1_500., 300.),
+            10_000.,
+            -30_000.,
+            3_000.,
+            90.,
+        );
+        let plan = |survey: Survey| Pattern::plan(&s, at(&seq, &s), 8_000., &survey);
+        let clear = Survey {
+            ground_ft: [0.0, 0.0],
+            threat: [false, false],
+        };
+        assert_eq!(plan(clear).side, -1.0);
+        // High ground on the left only: right-hand, at the usual height.
+        let p = plan(Survey {
+            ground_ft: [2_000.0, 0.0],
+            ..clear
+        });
+        assert_eq!((p.side, p.height_ft), (1.0, 1_500.0));
+        // A known threat on the left only: right-hand.
+        assert_eq!(
+            plan(Survey {
+                threat: [true, false],
+                ..clear
+            })
+            .side,
+            1.0
+        );
+        // Both sides high: the lower, raised 1,000 ft over its ground.
+        let p = plan(Survey {
+            ground_ft: [2_000.0, 1_200.0],
+            ..clear
+        });
+        assert_eq!((p.side, p.height_ft), (1.0, 2_200.0));
+        // A threat on both: left, over its ground.
+        assert_eq!(
+            plan(Survey {
+                ground_ft: [800.0, 0.0],
+                threat: [true, true]
+            })
+            .side,
+            1.0
+        );
+        assert_eq!(
+            plan(Survey {
+                threat: [true, true],
+                ..clear
+            })
+            .side,
+            -1.0
+        );
+    }
+
+    #[test]
+    fn the_pattern_rolls_out_on_its_legs_and_extends_the_downwind_for_traffic() {
+        use pattern::*;
+        // The roll-out heading: perpendicular a radius out, along the leg on it.
+        // Perpendicular a radius out (the close-in law caps it at 81).
+        assert!(intercept_deg(4_000., 4_000.) > 80.0);
+        assert!((intercept_deg(40_000., 4_000.) - 89.1).abs() < 0.1);
+        assert_eq!(intercept_deg(0., 4_000.), 0.0);
+        assert!(intercept_deg(-1_000., 4_000.) < 0.0);
+        assert!(intercept_deg(100., 4_000.) < 10.0);
+        let seq = landing();
+        let base = on_final(&seq, 40_000., 1_500., 300.);
+        let s = placed(&seq, base, 10_000., -30_000., 1_500., 90.);
+        let mut p = Pattern::plan(&s, at(&seq, &s), 8_000., &Survey::default());
+        p.leg = Leg::Downwind;
+        // At the base turn with traffic ahead: the downwind goes on.
+        let turn = placed(
+            &seq,
+            base,
+            p.base_along_ft + p.radius_ft,
+            -p.offset_ft,
+            1_000.,
+            180.,
+        );
+        assert_eq!(p.advance(&turn, at(&seq, &turn), false), Event::None);
+        assert_eq!(p.leg, Leg::Downwind);
+        assert!(p.turn_along_ft < p.base_along_ft);
+        // Clear: base.
+        let later = placed(
+            &seq,
+            base,
+            p.turn_along_ft + p.radius_ft,
+            -p.offset_ft,
+            900.,
+            180.,
+        );
+        assert_eq!(p.advance(&later, at(&seq, &later), true), Event::None);
+        assert_eq!(p.leg, Leg::Base);
+        // Too far out for traffic: back to the marshal.
+        let mut q = Pattern::plan(&s, at(&seq, &s), 8_000., &Survey::default());
+        q.leg = Leg::Downwind;
+        let far = placed(
+            &seq,
+            base,
+            q.base_along_ft - MAX_EXTENSION_FT,
+            -q.offset_ft,
+            1_000.,
+            180.,
+        );
+        assert_eq!(q.advance(&far, at(&seq, &far), false), Event::Overflow);
+        // The track distance left shrinks leg by leg.
+        let mut r = Pattern::plan(&s, at(&seq, &s), 8_000., &Survey::default());
+        r.leg = Leg::Downwind;
+        let w = at(&seq, &placed(&seq, s, 0., -r.offset_ft, 1_500., 180.));
+        let downwind = r.remaining_ft(w);
+        r.leg = Leg::Base;
+        let w = at(
+            &seq,
+            &placed(&seq, s, r.base_along_ft, -r.offset_ft / 2., 1_000., 90.),
+        );
+        assert!(r.remaining_ft(w) < downwind);
     }
 
     #[test]
@@ -2624,34 +2981,38 @@ mod tests {
         assert!(!step.go_around);
     }
 
+    /// `seq` on the approach with its pattern planned for `s` and on `leg`.
+    fn on_leg(seq: &mut Sequence, s: &Situation, leg: pattern::Leg) {
+        seq.phase = Phase::Approach;
+        let mut p =
+            pattern::Pattern::plan(s, seq.pattern_where(s), 8_000., &pattern::Survey::default());
+        p.leg = leg;
+        seq.pattern = Some(p);
+    }
+
     #[test]
-    fn the_approach_minds_only_the_ground_on_the_way_to_its_gate() {
+    fn the_approach_minds_only_the_ground_on_the_way_to_its_leg() {
         // 2026-09-29: holding the heading over hills beyond the gate flew a
-        // pair away from its gates for 700 s at NSK 6.
-        let guide = |to_gate: f64, ahead: f64| {
+        // pair away from its gates for 700 s at NSK 6. The pattern
+        // (2026-12-27) keeps the rule for the end of the leg it flies.
+        let guide = |to_leg_end: f64, ahead: f64| {
             let mut seq = landing();
-            seq.phase = Phase::Approach;
-            seq.leg = 1;
-            let gate = seq.gate(1);
-            // 20,000 ft short of the gate, abeam to the west, heading north.
-            let mut s = on_final(&seq, 40_000., 1_500., 360.);
-            s.position[0] = gate[0] - 20_000.;
-            s.heading_deg = 0.;
+            let s0 = on_final(&seq, 40_000., 1_500., 300.);
+            on_leg(&mut seq, &s0, pattern::Leg::Downwind);
+            let offset = seq.pattern.unwrap().offset_ft;
+            // On the downwind, abeam the far end, 300 ft inside it.
+            let mut s = placed(&seq, s0, 6_000., -(offset - 300.), 1_500., 180.);
             s.terrain_ahead_ft = ahead;
-            s.terrain_to_gate_ft = to_gate;
+            s.terrain_to_gate_ft = to_leg_end;
             match seq.step(&s).command.control {
                 Control::Air(g) => (g.heading_deg, g.flight_path_pitch_deg, g.wings_level),
                 other => panic!("{other:?}"),
             }
         };
         let (free_heading, _, _) = guide(0., 0.);
-        assert!(
-            free_heading.abs() > 10.,
-            "steers for the gate: {free_heading}"
-        );
-        // Hills beyond the gate change nothing.
+        // Hills beyond the leg's end change nothing.
         assert_eq!(guide(0., 1_400.), guide(0., 0.));
-        // Hills on the way: no descent, but still steering for the gate.
+        // Hills on the way: no descent, but still steering along the leg.
         let (heading, pitch, level) = guide(1_000., 0.);
         assert_eq!(heading, free_heading);
         assert!(pitch >= 0. && !level);
@@ -2661,30 +3022,33 @@ mod tests {
     }
 
     #[test]
-    fn past_the_first_gate_the_path_over_rising_ground_is_flown_down() {
+    fn on_the_line_up_the_path_over_rising_ground_is_flown_down() {
         // 2026-10-20: at VLA Petrovka the 3 degree path runs 150 to 500 ft
         // above rising ground under the gates; the terrain hold kept an
         // F/A-18D 1,000 ft above it and it crossed the threshold 579 ft up.
-        let path = |out: f64| out * APPROACH_PATH_DEG.to_radians().tan();
-        let guide = |leg: usize, above_path: f64| {
+        // The pattern's line-up onto the final keeps the rule (2026-12-27).
+        let path = |out: f64| crate::airport::glide_path_height_ft(out - 1_000.);
+        let guide = |leg: pattern::Leg, above_path: f64| {
             let mut seq = landing();
-            seq.phase = Phase::Approach;
-            seq.leg = leg;
             let out = 16_000.;
             let height = path(out) + above_path;
-            let mut s = on_final(&seq, out, height, 360.);
-            // Ground 300 ft under the aircraft on the way to the gate, more
-            // than 300 ft above the runway: inside the hold and the climb.
+            let s0 = on_final(&seq, out, height, 300.);
+            on_leg(&mut seq, &s0, leg);
+            // 400 ft off the centre line, closing on it: not yet established.
+            let mut s = placed(&seq, s0, -out, 400., height, -20.);
+            // Ground 300 ft under the aircraft on the way to the leg's end,
+            // more than 300 ft above the runway: inside the hold and the
+            // climb.
             s.terrain_to_gate_ft = s.position[1] - 300.;
             match seq.step(&s).command.control {
                 Control::Air(g) => (g.flight_path_pitch_deg, g.wings_level),
                 other => panic!("{other:?}"),
             }
         };
-        // On the centreline legs, above the path or a little below it, the
-        // aircraft keeps descending toward its gate on the path.
+        // On the line-up, above the path or a little below it, the aircraft
+        // keeps descending on the path.
         for above in [300., 0., -PATH_LOST_FT + 10.] {
-            let (pitch, level) = guide(2, above);
+            let (pitch, level) = guide(pattern::Leg::Intercept, above);
             if above > 0. {
                 assert!(pitch < 0., "{above} ft above the path: {pitch}");
             }
@@ -2694,10 +3058,10 @@ mod tests {
             );
         }
         // Well below the path the terrain climb still applies.
-        let (pitch, level) = guide(2, -PATH_LOST_FT - 50.);
+        let (pitch, level) = guide(pattern::Leg::Intercept, -PATH_LOST_FT - 50.);
         assert!(pitch >= TERRAIN_CLIMB_DEG && level);
-        // On the way to the first gate, off the centerline, it applies too.
-        let (pitch, level) = guide(0, 300.);
+        // On the way into the pattern it applies too.
+        let (pitch, level) = guide(pattern::Leg::Join, 300.);
         assert!(pitch >= TERRAIN_CLIMB_DEG && level);
     }
 
@@ -2884,6 +3248,8 @@ mod tests {
             survey: pattern::Survey::default(),
             straight_in_clear: true,
             base_clear: true,
+            pattern_open: true,
+            runway_occupied: false,
         };
         let step = s.step(&situation);
         assert_eq!(step.command.activity, Activity::Waiting);
@@ -3235,12 +3601,14 @@ mod tests {
     /// stuck up it landed at its clean minimum, 224 kt for the F-117.
     #[test]
     fn the_flaps_come_down_at_200_kt_unless_the_clean_minimum_is_higher() {
+        // On the pattern's downwind (2026-12-27; the gates before it).
         let down = |clean_minimum_fps: f64, speed_fps: f64| {
             let mut seq = landing();
-            seq.phase = Phase::Approach;
-            seq.leg = 2;
             let mut s = on_final(&seq, 20_000., 2_000., speed_fps);
             s.clean_minimum_fps = clean_minimum_fps;
+            on_leg(&mut seq, &s, pattern::Leg::Downwind);
+            let offset = seq.pattern.unwrap().offset_ft;
+            let s = placed(&seq, s, 6_000., -offset, 1_500., 180.);
             seq.step(&s).command.flaps_down
         };
         let kt = |knots: f64| knots * KNOT;

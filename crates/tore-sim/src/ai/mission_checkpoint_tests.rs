@@ -538,6 +538,60 @@ fn a_landing_restores_in_every_phase_of_the_approach() {
     }
 }
 
+/// The traffic pattern (2026-12-27) restores on every leg it flies.
+#[test]
+fn a_landing_restores_on_every_leg_of_the_traffic_pattern() {
+    use crate::ai::airfield::pattern::Leg;
+    let runway = anchored_runway();
+    let mut mission = AiMission::new();
+    let mut actor = hornet(1, 1, [20_000., 4_000., 30_000.], 3.6);
+    actor.set_home_runway(Some(runway));
+    mission.push(actor);
+    mission
+        .order(
+            1,
+            WingRequest::Land(LandingOrder {
+                runway,
+                reason: LandingReason::Ordered,
+            }),
+        )
+        .unwrap()
+        .unwrap();
+    let mut host = |m: &mut AiMission| {
+        let world: Vec<WorldObject> = m
+            .actors()
+            .iter()
+            .map(|a| {
+                let mut o = object(a, 1);
+                o.on_ground = a.flight().research.as_ref().is_some_and(|r| r.on_ground);
+                o
+            })
+            .collect();
+        m.step_with_surface(&world, &|x, z| surface(x, z).height, &surface, TimeOfDay(0))
+            .expect("the mission steps")
+    };
+    let mut met: Vec<Leg> = Vec::new();
+    while mission.tick() < 120_000
+        && mission.actor(1).unwrap().airfield_phase() != Some(Phase::Final)
+    {
+        let leg = mission
+            .actor(1)
+            .unwrap()
+            .airfield()
+            .filter(|s| s.phase() == Phase::Approach)
+            .and_then(|s| s.pattern())
+            .map(|p| p.leg);
+        if let Some(leg) = leg.filter(|l| !met.contains(l)) {
+            met.push(leg);
+            step_on(&mut mission.clone(), &mut host, 300);
+        }
+        host(&mut mission);
+    }
+    for leg in [Leg::Downwind, Leg::Base, Leg::Intercept] {
+        assert!(met.contains(&leg), "{leg:?} never met: {met:?}");
+    }
+}
+
 /// A wounded aircraft returning to land, a gun carrier, a ground start, a
 /// dummy and a lost aircraft restore and step on together; the runway views
 /// of all of them, and the gun record of both guns, are one shared record
