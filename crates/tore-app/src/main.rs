@@ -7745,6 +7745,9 @@ struct ProbeScript {
     /// internal fuel (slice H3), so a return on low fuel can be probed
     /// without a half-hour mission.
     fuel_lbs: Option<f64>,
+    /// `--probe-runway-ft FEET`: every AI aircraft takes its home runway to
+    /// be this long, the ground unchanged (B10/B11). Test harness only.
+    runway_ft: Option<f64>,
     /// `--probe-lose-player TICK`: the player's aircraft crashes at this tick,
     /// so that a probe can test what the wing does without its human leader.
     /// Test harness only.
@@ -8507,6 +8510,13 @@ struct ProbeLanding {
     /// Ticks spent in the marshal and in the pattern.
     marshal_ticks: u64,
     pattern_ticks: u64,
+    /// B10: the landing distance the aircraft works out at its touchdown
+    /// fuel, ft past the threshold (margin included).
+    predicted: Option<f64>,
+    /// The same at a tenth of its internal capacity (the landing reserve).
+    predicted_reserve: Option<f64>,
+    /// B10: ticks in the fuel hold.
+    hold_ticks: u64,
 }
 
 /// Aircraft on the ground closer than this are reported as touching.
@@ -8736,6 +8746,9 @@ impl ProbeWatch {
                     });
                 entry.fuel.0.get_or_insert(f.fuel);
                 entry.go_arounds = sequence.go_arounds();
+                if sequence.fuel_hold().is_some() {
+                    entry.hold_ticks += 1;
+                }
                 let [x, y, z] = f.position;
                 let agl = y - world.surface(x, z).height;
                 let bank = f.bank.to_degrees().abs();
@@ -8772,6 +8785,9 @@ impl ProbeWatch {
                             sequence.runway().length_ft,
                         ));
                         entry.fuel.1 = Some(f.fuel);
+                        entry.predicted = Some(actor.landing_distance_ft(f.fuel));
+                        let reserve = 0.1 * f.model().configuration().mass.internal_fuel_lbs;
+                        entry.predicted_reserve = Some(actor.landing_distance_ft(reserve));
                     }
                     Phase::TaxiClear if entry.runway_left.is_none() => {
                         if let Some((_, _, _, length)) = entry.touchdown {
@@ -8897,11 +8913,13 @@ impl ProbeWatch {
                     "-".into()
                 }
             };
-            let (kt, cross, past) = l.touchdown.map_or((None, None, None), |(k, c, p, _)| {
-                (Some(k), Some(c), Some(p))
-            });
+            let (kt, cross, past, length) = l
+                .touchdown
+                .map_or((None, None, None, None), |(k, c, p, n)| {
+                    (Some(k), Some(c), Some(p), Some(n))
+                });
             println!(
-                "AI probe landing: {} {} bank_pattern={:.0} bank_final={:.0} lowest_agl_pattern={} lowest_final_out={} go_arounds={} touchdown_kt={} cross_ft={} past_threshold_ft={} runway_left_ft={} fuel_start={} fuel_touchdown={} marshal_s={:.0} pattern_s={:.0}",
+                "AI probe landing: {} {} bank_pattern={:.0} bank_final={:.0} lowest_agl_pattern={} lowest_final_out={} go_arounds={} touchdown_kt={} cross_ft={} past_threshold_ft={} runway_left_ft={} runway_ft={} predicted_ft={} predicted_reserve_ft={} fuel_start={} fuel_touchdown={} marshal_s={:.0} pattern_s={:.0} hold_s={:.0}",
                 l.label,
                 l.aircraft,
                 l.bank_pattern,
@@ -8913,10 +8931,14 @@ impl ProbeWatch {
                 opt(cross),
                 opt(past),
                 opt(l.runway_left),
+                opt(length),
+                opt(l.predicted),
+                opt(l.predicted_reserve),
                 opt(l.fuel.0),
                 opt(l.fuel.1),
                 l.marshal_ticks as f64 / 120.,
                 l.pattern_ticks as f64 / 120.,
+                l.hold_ticks as f64 / 120.,
             );
         }
         let mut climbs = Vec::new();
@@ -9998,6 +10020,9 @@ fn ai_probe_run(
     };
     if let Some(pounds) = script.fuel_lbs {
         bridge.set_internal_fuel_all(pounds);
+    }
+    if let Some(feet) = script.runway_ft {
+        bridge.set_home_runway_length_all(feet);
     }
     bridge.configure_probe(script.researched, enemy_heading, world.wind())?;
     bridge.set_flight_model(script.ai_flight_model)?;
@@ -12775,6 +12800,17 @@ fn run(event_loop: &mut Option<EventLoop<()>>, session: Session) -> AppResult<Ou
                     return Err("--probe-fuel needs 0..400000 pounds".into());
                 }
                 probe_script.fuel_lbs = Some(pounds);
+            }
+            "--probe-runway-ft" => {
+                let feet: f64 = args
+                    .next()
+                    .ok_or("--probe-runway-ft needs feet")?
+                    .parse()
+                    .map_err(|e| bad_number(&arg, &e))?;
+                if !(feet.is_finite() && (1_000. ..=30_000.).contains(&feet)) {
+                    return Err("--probe-runway-ft needs 1000..30000 feet".into());
+                }
+                probe_script.runway_ft = Some(feet);
             }
             "--probe-lose-player" => {
                 let tick = args.next().ok_or("--probe-lose-player needs a tick")?;

@@ -233,6 +233,7 @@ impl Checkpoint for AiActor {
             wing_slot,
             home_airport,
             home_runway,
+            alternate_runways,
             ground_start,
             landing_order,
             bugged_out,
@@ -291,6 +292,10 @@ impl Checkpoint for AiActor {
         wing_slot.save(s, None)?;
         home_airport.save(s, None)?;
         save_runway(s, home_runway)?;
+        s.writer().write_varint(alternate_runways.len() as u64);
+        for runway in alternate_runways {
+            s.shared(runway)?;
+        }
         ground_start.save(s, None)?;
         save_landing_order(s, landing_order)?;
         bugged_out.save(s, None)?;
@@ -374,6 +379,10 @@ impl Checkpoint for AiActor {
             wing_slot: Checkpoint::load(l, None)?,
             home_airport: Checkpoint::load(l, None)?,
             home_runway: load_runway(l)?,
+            alternate_runways: {
+                let count = l.reader().read_varint()?;
+                (0..count).map(|_| l.shared()).collect::<Result<_, _>>()?
+            },
             ground_start: Checkpoint::load(l, None)?,
             landing_order: load_landing_order(l)?,
             bugged_out: Checkpoint::load(l, None)?,

@@ -1203,6 +1203,16 @@ fn airfield_reason(look: &Look) -> Option<String> {
         return Some(format!("joining its leader's landing ({:?})", order.reason).to_lowercase());
     }
     let sequence = act.airfield?;
+    if let Some(object) = sequence.diverted_to {
+        return Some(format!(
+            "too heavy to stop on its runway: diverting to the longer runway {object}"
+        ));
+    }
+    if let Some(fuel) = sequence.fuel_hold_began {
+        return Some(format!(
+            "too heavy to stop on its runway: holding until {fuel:.0} lb of fuel"
+        ));
+    }
     if let Some(exit) = sequence.left {
         return Some(match exit {
             tore_sim::ai::thought::AirfieldExit::WingAbort => {

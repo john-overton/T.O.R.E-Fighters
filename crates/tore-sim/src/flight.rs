@@ -916,6 +916,41 @@ impl State {
         {
             return;
         }
+        self.install_stall_scale(target);
+    }
+    /// [`Self::update_stall_scale`] without the quarter-percent rule: the
+    /// polygons scaled for exactly this weight. For a copy whose answer must
+    /// depend on its weight alone (B10's landing roll, 2026-12-27), never
+    /// for a flying aircraft.
+    pub fn rescale_stall_exactly(&mut self) {
+        let target = self.target_stall_scale();
+        self.install_stall_scale(target);
+    }
+    /// A fresh aircraft for working out a landing roll (B10, 2026-12-27):
+    /// this one's model, imported polygons, stores, systems and cheats, at
+    /// `fuel_lbs`, standing on a flat runway at `elevation_ft` with the
+    /// researched model seeded with `seed`, its stall speeds scaled for
+    /// exactly that weight. None of this flight's own state is carried, so
+    /// the roll depends on the weight and the runway alone.
+    pub fn landing_roll_copy(
+        &self,
+        fuel_lbs: f64,
+        elevation_ft: f64,
+        seed: i32,
+    ) -> tore_formats::Result<Self> {
+        let at = [0.0, elevation_ft, 0.0];
+        let mut copy = Self::from_model(self.model.clone(), at);
+        copy.raw_envelopes = self.raw_envelopes.clone();
+        copy.payload_lbs = self.payload_lbs;
+        copy.systems = self.systems.clone();
+        copy.cheats = self.cheats;
+        copy.fuel = fuel_lbs.max(0.0);
+        copy.enable_research(seed)?;
+        copy.start_on_runway(at, 0.0)?;
+        copy.rescale_stall_exactly();
+        Ok(copy)
+    }
+    fn install_stall_scale(&mut self, target: f64) {
         let raw = self
             .raw_envelopes
             .get_or_insert_with(|| {

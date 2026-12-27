@@ -779,7 +779,35 @@ pub struct Situation {
     /// B8: another aircraft is on the runway (a landing roll, a departure
     /// lining up or rolling, a player rolling): a final goes around.
     pub runway_occupied: bool,
+    /// B10 (2026-12-27): internal fuel, lb.
+    pub fuel_lbs: f64,
+    /// B10: the most fuel this heavy can land with on this runway and stop
+    /// with the margin, lb, when the mission worked it out this tick
+    /// ([`Sequence::wants_runway_check`]); infinite when it always fits or
+    /// never will.
+    pub landing_fuel_lbs: Option<f64>,
+    /// B10: where the mission would put the hold, world feet (`y` its
+    /// altitude), when it worked out the landing fuel this tick.
+    pub hold_centre: Option<[f64; 3]>,
 }
+
+/// B10 (opinionated, John 2026-12-27: a heavy too heavy for its runway
+/// "burn[s] fuel at a medium altitude pattern until they hit the threshold
+/// to land (say 10-15k feet at a 20 nm distance band)"; B11 dumps it
+/// there instead): the hold a heavy flies until it is light enough.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FuelHold {
+    /// Land at or under this internal fuel, lb.
+    pub landing_fuel_lbs: f64,
+    /// The orbit's centre, world feet; `y` its altitude.
+    pub centre: [f64; 3],
+}
+
+/// B10 (fitted, agent): the hold's orbit radius, ft (5 nm).
+pub const HOLD_RADIUS_FT: f64 = 30_380.0;
+/// B10 (fitted, agent): the runway check repeats this often in the marshal
+/// and the hold, ticks (60 s).
+pub const RUNWAY_CHECK_TICKS: u64 = 60 * 120;
 
 /// Direct inputs for a supported aircraft, or guidance for an airborne one.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -893,6 +921,12 @@ pub struct Sequence {
     /// The traffic pattern of a conventional landing (2026-12-27), planned as
     /// it leaves the marshal; kept on the final for its stability gate.
     pattern: Option<pattern::Pattern>,
+    /// B10: the most fuel it can land with, lb, once worked out.
+    landing_fuel: Option<f64>,
+    /// B10: the next tick the runway check is due.
+    next_runway_check: u64,
+    /// B10: holding until light enough to stop on the runway.
+    fuel_hold: Option<FuelHold>,
 }
 
 impl Sequence {
@@ -1006,6 +1040,9 @@ impl Sequence {
             lift: Lift::Conventional,
             hover_heading: 0.0,
             pattern: None,
+            landing_fuel: None,
+            next_runway_check: 0,
+            fuel_hold: None,
         }
     }
 
@@ -1107,6 +1144,19 @@ impl Sequence {
 
     pub fn go_arounds(&self) -> u32 {
         self.go_arounds
+    }
+
+    /// B10: the mission works out the landing fuel this tick (a heavy's
+    /// conventional landing in its marshal or hold, once a minute).
+    pub fn wants_runway_check(&self, tick: u64) -> bool {
+        self.uses_pattern()
+            && matches!(self.phase, Phase::Inbound | Phase::Marshal)
+            && tick >= self.next_runway_check
+    }
+
+    /// B10: the hold, while too heavy to stop on the runway.
+    pub fn fuel_hold(&self) -> Option<&FuelHold> {
+        self.fuel_hold.as_ref()
     }
 
     /// The traffic pattern, once planned (2026-12-27).
@@ -1492,6 +1542,31 @@ impl Sequence {
         {
             self.climb_away = None;
         }
+        // B10: a heavy too heavy for the runway holds, once it reaches the
+        // marshal, until light enough (B11 dumps the fuel there). Worked
+        // out from the inbound on, as a landing can pass through the marshal
+        // in one tick.
+        if matches!(self.phase, Phase::Inbound | Phase::Marshal) {
+            if let Some(limit) = s.landing_fuel_lbs {
+                self.landing_fuel = Some(limit);
+                self.next_runway_check = s.tick + RUNWAY_CHECK_TICKS;
+                if self.fuel_hold.is_none() && s.fuel_lbs > limit {
+                    self.fuel_hold = s.hold_centre.map(|centre| FuelHold {
+                        landing_fuel_lbs: limit,
+                        centre,
+                    });
+                }
+                if let Some(h) = self.fuel_hold.as_mut() {
+                    h.landing_fuel_lbs = limit;
+                }
+            }
+            if self
+                .fuel_hold
+                .is_some_and(|h| s.fuel_lbs <= h.landing_fuel_lbs + 1.0)
+            {
+                self.fuel_hold = None;
+            }
+        }
         // Phase transitions first, so the command matches the new phase.
         match self.phase {
             Phase::Waiting if self.lift == Lift::Rotor => {
@@ -1630,7 +1705,7 @@ impl Sequence {
                 if aborting && self.climb_away.is_none() {
                     self.climb_away = Some(s.tick);
                 }
-                if due && self.climb_away.is_none() {
+                if due && self.climb_away.is_none() && self.fuel_hold.is_none() {
                     self.marshal_target = Some(self.marshal_corner(s.position, s.wing_position));
                     let slot = self.slot.or(s.free_slot);
                     // A conventional landing joins the traffic pattern when
@@ -2180,11 +2255,24 @@ impl Sequence {
                 command.flaps_down = s.speed_fps < flaps_speed(s);
                 command.brakes = false;
             }
+            Phase::Marshal if self.fuel_hold.is_some() && self.climb_away.is_none() => {
+                let hold = self.fuel_hold.expect("checked above");
+                command.control = Control::Air(hold_guidance(s, &hold));
+                command.gear_down = false;
+                command.flaps_down = false;
+            }
             Phase::Marshal => {
                 let target = self
                     .marshal_target
                     .unwrap_or_else(|| self.marshal_corner(s.position, s.wing_position));
-                command.control = Control::Air(fly_to(s, target, self.marshal_speed(s)));
+                let mut guidance = fly_to(s, target, self.marshal_speed(s));
+                // A conventional marshal turns at the pattern's bank
+                // (2026-12-27): a light heavy's speed alone allowed 49
+                // degrees after its B10 hold.
+                if !self.lift.vertical() {
+                    guidance.bank_limit_deg = pattern::pattern_bank_deg(s);
+                }
+                command.control = Control::Air(guidance);
                 command.gear_down = false;
                 command.flaps_down = false;
             }
@@ -2461,6 +2549,36 @@ fn too_slow_for_flaps_up(s: &Situation) -> bool {
 }
 
 /// Final speed: the fitted multiple of minimum speed under the retail cap.
+/// B10: a clockwise orbit of [`HOLD_RADIUS_FT`] round the hold's centre at
+/// its altitude, at the pattern's heavy bank, at 250 kt or the clean pattern
+/// speed if faster.
+fn hold_guidance(s: &Situation, hold: &FuelHold) -> AirGuidance {
+    let (dx, dz) = (
+        s.position[0] - hold.centre[0],
+        s.position[2] - hold.centre[2],
+    );
+    let distance = dx.hypot(dz);
+    let bearing = dx.atan2(dz).to_degrees();
+    let turn = pattern::turn_radius_ft(s.speed_fps, 0.0, pattern::HEAVY_PATTERN_BANK_DEG);
+    // Outside the circle the track is on the right: turn toward it.
+    let heading = bearing + 90.0 + pattern::intercept_deg(distance - HOLD_RADIUS_FT, turn);
+    let pitch = (hold.centre[1] - s.position[1])
+        .atan2(8_000.0)
+        .to_degrees()
+        .clamp(-6.0, 6.0);
+    AirGuidance {
+        heading_deg: heading,
+        flight_path_pitch_deg: pitch,
+        speed_fps: pattern::clean_pattern_speed(s)
+            .max(pattern::JOIN_SPEED_FPS.min(s.maximum_speed_fps)),
+        wings_level: false,
+        terrain_floor: true,
+        full_power: false,
+        landing: None,
+        bank_limit_deg: pattern::HEAVY_PATTERN_BANK_DEG,
+    }
+}
+
 /// The final's speed: 1.1 times the minimum, with the approach lift margin.
 /// B9 (opinionated, John 2026-12-27): the retail 293 ft/s cap no longer
 /// applies; it only ever bound an aircraft whose safe final is faster (a
@@ -2741,6 +2859,9 @@ mod tests {
             base_clear: true,
             pattern_open: true,
             runway_occupied: false,
+            fuel_lbs: 10_000.0,
+            landing_fuel_lbs: None,
+            hold_centre: None,
         }
     }
 
@@ -2983,6 +3104,91 @@ mod tests {
         // Under the floor the ordinary flare and landing rules apply instead.
         let (step, _) = final_step(PATH_LOST_FLOOR_FT - 20., 240.);
         assert!(!step.go_around);
+    }
+
+    #[test]
+    fn a_heavy_too_heavy_for_its_runway_holds_until_light_enough() {
+        // B10 (John 2026-12-27): it holds at 10,000 to 15,000 ft in a 20 nm
+        // band until it can stop.
+        let mut seq = landing();
+        seq.phase = Phase::Marshal;
+        let centre = [0., 12_000., -121_520.];
+        let mut s = on_final(&seq, 30_000., 4_000., 400.);
+        s.max_takeoff_lbs = 488_000.;
+        s.fuel_lbs = 280_000.;
+        s.landing_fuel_lbs = Some(150_000.);
+        s.hold_centre = Some(centre);
+        assert!(seq.wants_runway_check(s.tick));
+        let step = seq.step(&s);
+        assert_eq!(seq.phase(), Phase::Marshal);
+        let hold = *seq.fuel_hold().expect("too heavy: it holds");
+        assert_eq!((hold.landing_fuel_lbs, hold.centre), (150_000., centre));
+        let Control::Air(g) = step.command.control else {
+            panic!("the hold is flown")
+        };
+        assert_eq!(g.bank_limit_deg, pattern::HEAVY_PATTERN_BANK_DEG);
+        assert!(g.flight_path_pitch_deg > 0., "it climbs to the hold");
+        // Not again until a minute on; every tick it stays in the marshal.
+        assert!(!seq.wants_runway_check(s.tick + 1));
+        s.landing_fuel_lbs = None;
+        for tick in [700, 1_300, 1_900] {
+            s.tick = tick;
+            seq.step(&s);
+            assert_eq!(seq.phase(), Phase::Marshal, "held at tick {tick}");
+        }
+        // Light enough: the hold ends and the landing joins the pattern.
+        s.fuel_lbs = 149_000.;
+        s.tick = 2_500;
+        seq.step(&s);
+        assert!(seq.fuel_hold().is_none());
+        s.tick = 3_200;
+        seq.step(&s);
+        assert_eq!(seq.phase(), Phase::Approach);
+    }
+
+    #[test]
+    fn a_heavy_that_fits_or_is_damaged_does_not_hold() {
+        let mut seq = landing();
+        seq.phase = Phase::Marshal;
+        let mut s = on_final(&seq, 30_000., 4_000., 400.);
+        s.fuel_lbs = 280_000.;
+        s.hold_centre = Some([0., 12_000., -121_520.]);
+        // Fits (or never will, or damaged: the mission passes infinity).
+        s.landing_fuel_lbs = Some(f64::INFINITY);
+        seq.step(&s);
+        assert!(seq.fuel_hold().is_none());
+        assert_eq!(seq.phase(), Phase::Approach);
+        // A hold in progress ends at once when damage overrides it.
+        let mut seq = landing();
+        seq.phase = Phase::Marshal;
+        s.landing_fuel_lbs = Some(150_000.);
+        seq.step(&s);
+        assert!(seq.fuel_hold().is_some());
+        s.landing_fuel_lbs = Some(f64::INFINITY);
+        s.tick += 1;
+        seq.step(&s);
+        assert!(seq.fuel_hold().is_none());
+    }
+
+    #[test]
+    fn the_hold_is_an_orbit_round_its_centre() {
+        let hold = FuelHold {
+            landing_fuel_lbs: 1.,
+            centre: [0., 12_000., 0.],
+        };
+        let mut s = on_final(&landing(), 0., 12_000., 420.);
+        // On the circle due north of the centre: fly east (clockwise).
+        s.position = [0., 12_000., HOLD_RADIUS_FT];
+        let g = hold_guidance(&s, &hold);
+        assert!((g.heading_deg.rem_euclid(360.) - 90.).abs() < 1.);
+        assert!(g.flight_path_pitch_deg.abs() < 0.1);
+        // Far outside: turn in toward the circle; inside: out to it.
+        s.position = [0., 12_000., 3. * HOLD_RADIUS_FT];
+        let outside = hold_guidance(&s, &hold).heading_deg.rem_euclid(360.);
+        s.position = [0., 12_000., 0.3 * HOLD_RADIUS_FT];
+        let inside = hold_guidance(&s, &hold).heading_deg.rem_euclid(360.);
+        assert!(outside > 90. && outside <= 180., "outside {outside}");
+        assert!((0. ..90.).contains(&inside), "inside {inside}");
     }
 
     /// `seq` on the approach with its pattern planned for `s` and on `leg`.
@@ -3256,6 +3462,9 @@ mod tests {
             base_clear: true,
             pattern_open: true,
             runway_occupied: false,
+            fuel_lbs: 10_000.0,
+            landing_fuel_lbs: None,
+            hold_centre: None,
         };
         let step = s.step(&situation);
         assert_eq!(step.command.activity, Activity::Waiting);

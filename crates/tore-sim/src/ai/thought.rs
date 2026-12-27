@@ -605,6 +605,12 @@ pub struct AirfieldTrace {
     /// What it commanded. The controls it produced are in the actor
     /// trace's `fly` record.
     pub step: Option<Step>,
+    /// B10 (2026-12-27): too heavy for its runway, it diverted to this
+    /// longer one (its object id).
+    pub diverted_to: Option<u32>,
+    /// B10: too heavy for its runway, it began to hold this tick, to land at
+    /// or under this internal fuel, lb.
+    pub fuel_hold_began: Option<f64>,
 }
 
 /// Why an aircraft left a landing sequence.

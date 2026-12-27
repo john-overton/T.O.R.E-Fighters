@@ -277,15 +277,21 @@ impl Default for Survey {
     }
 }
 
+/// The pattern's bank for this aircraft: 25 degrees for a heavy, else 30.
+/// The marshal and B10's hold fly it too.
+pub fn pattern_bank_deg(s: &Situation) -> f64 {
+    if s.max_takeoff_lbs >= HEAVY_TAKEOFF_LBS {
+        HEAVY_PATTERN_BANK_DEG
+    } else {
+        PATTERN_BANK_DEG
+    }
+}
+
 impl Pattern {
     /// The pattern's geometry for one side, before the entry is chosen.
     pub fn geometry(s: &Situation, side: f64, runway_ft: f64, base_height_ft: f64) -> Self {
         let heavy = s.max_takeoff_lbs >= HEAVY_TAKEOFF_LBS;
-        let bank = if heavy {
-            HEAVY_PATTERN_BANK_DEG
-        } else {
-            PATTERN_BANK_DEG
-        };
+        let bank = pattern_bank_deg(s);
         let speed = pattern_speed(s);
         let wind = (s.wind[0].hypot(s.wind[2])).min(60.0);
         let radius = turn_radius_ft(speed, wind, bank);

@@ -10,7 +10,7 @@
 //! outputs of `Sequence::step`, never held between ticks.
 
 use super::pattern::{Leg, Pattern};
-use super::{GroundStart, Kind, Lift, Sequence};
+use super::{FuelHold, GroundStart, Kind, Lift, Sequence};
 use crate::checkpoint::{Checkpoint, CheckpointError, Loader, Saver, invalid};
 
 crate::checkpoint_struct!(GroundStart { end, order } shared { runway });
@@ -60,7 +60,15 @@ crate::checkpoint_struct!(Sequence {
     lift,
     hover_heading,
     pattern,
+    landing_fuel,
+    next_runway_check,
+    fuel_hold,
 } shared { runway });
+
+crate::checkpoint_struct!(FuelHold {
+    landing_fuel_lbs,
+    centre,
+});
 
 crate::checkpoint_struct!(Pattern {
     leg,

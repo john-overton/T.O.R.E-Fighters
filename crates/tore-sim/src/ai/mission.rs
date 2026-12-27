@@ -403,6 +403,9 @@ pub struct AiActor {
     home_airport: Option<super::route::Position>,
     /// The runway this aircraft returns to, when the host knows one.
     home_runway: Option<super::airfield::RunwayView>,
+    /// B10 (2026-12-27): the other runways its side may land on, for a heavy
+    /// too heavy for the one it is landing on; set by the host.
+    alternate_runways: Vec<super::airfield::RunwayView>,
     /// Set when the aircraft begins the mission parked on a runway.
     ground_start: Option<super::airfield::GroundStart>,
     /// The landing this aircraft is flying or will resume, if any.
@@ -505,6 +508,37 @@ struct JournalMemory {
 /// touchdown rule's own "gear down").
 const GEAR_DOWN_FOR_LANDING_RUDDER: f64 = 0.99;
 
+/// B10 (fitted, agent, 2026-12-27; measured in docs/spec/ai-airfield.md
+/// "Too heavy to stop"): the touchdown is at this share of the final speed,
+/// lands this far past the aim point, and the roll needs this margin.
+const TOUCHDOWN_SPEED_FACTOR: f64 = 0.95;
+const LANDING_FLOAT_FT: f64 = 400.0;
+const LANDING_ROLL_MARGIN: f64 = 1.15;
+/// B10 (fitted, agent): the landing roll is flown for at most this long, and
+/// counts as stopped under this speed.
+const ROLL_LIMIT_TICKS: u32 = 180 * 120;
+const ROLL_STOPPED_FPS: f64 = 3.0;
+/// B10: the flight model seed of the landing roll worked out (any fixed one).
+const ROLL_SEED: i32 = 1;
+/// B10 (fitted, agent): bisection steps for the landing fuel (a 64th of the
+/// fuel over the reserve).
+const LANDING_FUEL_STEPS: u32 = 6;
+/// B10 (opinionated, John 2026-12-27: "10-15k feet at a 20 nm distance
+/// band"; the exact values fitted, agent): the hold's centre is 20 nm out,
+/// at 12,000 ft over the field, and at least 6,000 ft over the ground
+/// under its orbit (B11 dumps only 5,000 ft or more over it).
+const HOLD_DISTANCE_FT: f64 = 121_520.0;
+const HOLD_HEIGHT_FT: f64 = 12_000.0;
+const HOLD_ABOVE_GROUND_FT: f64 = 6_000.0;
+/// B10 (fitted, agent): the landing reserve, this share of the internal
+/// capacity: the lightest a heavy plans to land.
+const LANDING_RESERVE_FRACTION: f64 = 0.10;
+/// B10 (fitted, agent): a heavy begins a hold only when more than this
+/// share of its internal capacity over its landing fuel.
+const HOLD_MARGIN_FRACTION: f64 = 0.01;
+/// B10 (fitted, agent): a longer runway counts as in reach within 150 nm.
+const DIVERT_REACH_FT: f64 = 911_400.0;
+
 /// The rudder's use for a step the controller flew (opinionated, T.O.R.E,
 /// John, 2026-12-21; the split is an agent decision): a striker's attack
 /// steer keeps the use its handling names, so a bomb's dive stays centred
@@ -578,6 +612,7 @@ impl AiActor {
             wing_slot: setup.wing_slot,
             home_airport: setup.home_airport,
             home_runway: None,
+            alternate_runways: Vec::new(),
             ground_start: None,
             landing_order: None,
             bugged_out: false,
@@ -682,6 +717,16 @@ impl AiActor {
 
     pub fn home_runway(&self) -> Option<&super::airfield::RunwayView> {
         self.home_runway.as_ref()
+    }
+
+    /// B10: the runways its side may land on, home included or not; a heavy
+    /// too heavy for its runway diverts to a longer one of these in reach.
+    pub fn set_alternate_runways(&mut self, runways: Vec<super::airfield::RunwayView>) {
+        self.alternate_runways = runways;
+    }
+
+    pub fn alternate_runways(&self) -> &[super::airfield::RunwayView] {
+        &self.alternate_runways
     }
 
     /// The landing this aircraft is flying, or will resume after a missile
@@ -1539,6 +1584,9 @@ impl AiActor {
             base_clear: clearance.base_clear,
             pattern_open: clearance.pattern_open,
             runway_occupied: clearance.runway_occupied,
+            fuel_lbs: self.flight.fuel,
+            landing_fuel_lbs: None,
+            hold_centre: None,
         };
         let mut situation = situation;
         if self
@@ -1548,8 +1596,64 @@ impl AiActor {
         {
             situation.survey = self.pattern_survey(&situation, ground);
         }
+        // B10 (2026-12-27): a heavy works out once whether it can stop on
+        // the runway at its weight, and where it would hold if not; damage
+        // overrides the hold.
+        let damaged = self.damage_return.is_some()
+            || self
+                .landing_order
+                .is_some_and(|o| o.reason == LandingReason::Damage);
+        if damaged {
+            situation.landing_fuel_lbs = Some(f64::INFINITY);
+        } else if self
+            .airfield
+            .as_ref()
+            .is_some_and(|s| s.wants_runway_check(tick))
+            && (situation.max_takeoff_lbs >= super::airfield::pattern::HEAVY_TAKEOFF_LBS
+                || situation.heavy_airfield)
+        {
+            let runway = *self.airfield.as_ref().expect("checked").runway();
+            let limit = self.landing_fuel_limit(&runway);
+            // A longer runway in reach first: the nearest that fits now, or
+            // the longest when this one never fits even nearly empty.
+            let divert = match limit {
+                Some(l) if l.is_finite() => self.divert_runway(&runway, false),
+                Some(_) => None,
+                None => self.divert_runway(&runway, true),
+            };
+            if let (Some(alternate), Some(order)) = (divert, self.landing_order) {
+                self.landing_order = Some(super::airfield::LandingOrder {
+                    runway: alternate,
+                    ..order
+                });
+                self.airfield = None;
+                trace.diverted_to = Some(alternate.object);
+                self.trace.airfield = Some(trace);
+                return Ok(false);
+            }
+            // A heavy within the margin of its landing fuel does not begin
+            // a hold; one holding stays until it is there.
+            let capacity = self.flight.model().configuration().mass.internal_fuel_lbs;
+            let holding = self
+                .airfield
+                .as_ref()
+                .is_some_and(|s| s.fuel_hold().is_some());
+            let limit = limit.unwrap_or(f64::INFINITY);
+            situation.landing_fuel_lbs = Some(
+                if !holding && self.flight.fuel <= limit + HOLD_MARGIN_FRACTION * capacity {
+                    f64::INFINITY
+                } else {
+                    limit
+                },
+            );
+            situation.hold_centre = Some(self.hold_centre(&runway, ground));
+        }
         let sequence = self.airfield.as_mut().expect("phase read above");
+        let held = sequence.fuel_hold().is_some();
         let mut step = sequence.step(&situation);
+        if !held && let Some(hold) = sequence.fuel_hold() {
+            trace.fuel_hold_began = Some(hold.landing_fuel_lbs);
+        }
         // A hover law starting afresh (a liftoff, a landing's hover, the air
         // taxi off the ground) forgets its memory of the last one (slice H2).
         let hovering = |p: Phase| {
@@ -1687,7 +1791,12 @@ impl AiActor {
                     let final_cap = self.airfield.as_ref().and_then(|s| {
                         let wheels = self.flight.position[1]
                             - s.runway().elevation_ft
-                            - config.equipment.ground_clearance_ft;
+                            - self
+                                .flight
+                                .model()
+                                .configuration()
+                                .equipment
+                                .ground_clearance_ft;
                         (!s.lift().vertical()
                             && s.phase() == Phase::Final
                             && wheels > super::airfield::FINAL_BANK_CAP_ABOVE_FT)
@@ -5524,6 +5633,152 @@ impl AiActor {
     /// still [`super::airfield::BANK_SPEED_MARGIN`] times the slowest speed
     /// that holds the turn's load factor, `1 / cos(bank)`, in the present
     /// flaps and weight. Zero when even a level turn has not that margin.
+    /// B10: the most internal fuel this aircraft can land with on `runway`
+    /// and stop with the margin, lb; infinite when it fits now, or never
+    /// will even nearly empty (then it lands as it is).
+    fn landing_fuel_limit(&self, runway: &super::airfield::RunwayView) -> Option<f64> {
+        let fits = |fuel: f64| self.landing_distance_ft(fuel) <= runway.length_ft;
+        let now = self.flight.fuel;
+        let reserve =
+            LANDING_RESERVE_FRACTION * self.flight.model().configuration().mass.internal_fuel_lbs;
+        if fits(now) {
+            return Some(f64::INFINITY);
+        }
+        if !fits(reserve.min(now)) {
+            return None;
+        }
+        let (mut light, mut heavy) = (reserve.min(now), now);
+        for _ in 0..LANDING_FUEL_STEPS {
+            let mid = 0.5 * (light + heavy);
+            if fits(mid) {
+                light = mid;
+            } else {
+                heavy = mid;
+            }
+        }
+        Some(light)
+    }
+
+    /// B10: a longer runway its side may use within [`DIVERT_REACH_FT`]: the
+    /// nearest one it can stop on at its present fuel, or (`never`, when
+    /// its own runway is too short even nearly empty) the longest. Ties go to
+    /// the lower runway id. The landing distance is worked out at this
+    /// runway's elevation.
+    fn divert_runway(
+        &self,
+        runway: &super::airfield::RunwayView,
+        never: bool,
+    ) -> Option<super::airfield::RunwayView> {
+        let [x, _, z] = self.flight.position;
+        let distance = |r: &super::airfield::RunwayView| (r.center[0] - x).hypot(r.center[2] - z);
+        let longer = self.alternate_runways.iter().filter(|r| {
+            r.object != runway.object
+                && r.length_ft > runway.length_ft
+                && distance(r) <= DIVERT_REACH_FT
+        });
+        if never {
+            return longer
+                .max_by(|a, b| {
+                    a.length_ft
+                        .total_cmp(&b.length_ft)
+                        .then(b.object.cmp(&a.object))
+                })
+                .copied();
+        }
+        let needed = self.landing_distance_ft(self.flight.fuel);
+        longer
+            .filter(|r| r.length_ft >= needed)
+            .min_by(|a, b| {
+                distance(a)
+                    .total_cmp(&distance(b))
+                    .then(a.object.cmp(&b.object))
+            })
+            .copied()
+    }
+
+    /// B10: the runway this aircraft needs at `fuel_lbs` of internal fuel,
+    /// ft past the threshold: the aim point, the float, and its own landing
+    /// roll from its touchdown speed at that weight with the margin. The
+    /// roll is flown by the flight model itself, on a copy of the aircraft
+    /// on a flat runway with the brakes on and the throttle closed, as the
+    /// AI's rollout flies it.
+    pub fn landing_distance_ft(&self, fuel_lbs: f64) -> f64 {
+        let elevation = self
+            .airfield
+            .as_ref()
+            .map_or(0.0, |s| s.runway().elevation_ft);
+        let Ok(mut copy) = self
+            .flight
+            .landing_roll_copy(fuel_lbs, elevation, ROLL_SEED)
+        else {
+            return 0.0;
+        };
+        let minimum = speed_limits_with_flaps(&copy, 1.0).minimum.0;
+        let final_fps =
+            (super::airfield::APPROACH_SPEED_FACTOR * minimum).max(approach_minimum_of(&copy));
+        let touchdown = TOUCHDOWN_SPEED_FACTOR * final_fps;
+        copy.speed = touchdown;
+        copy.velocity = [0.0, 0.0, touchdown];
+        let input = tore_input::PilotInput {
+            throttle: Some(0.0),
+            ..Default::default()
+        };
+        let surface = |_: f64, _: f64| crate::research::Surface::runway(elevation);
+        for _ in 0..ROLL_LIMIT_TICKS {
+            copy.step_surface(&input, surface);
+            if copy.velocity[0].hypot(copy.velocity[2]) < ROLL_STOPPED_FPS {
+                break;
+            }
+        }
+        crate::airport::AIM_PAST_THRESHOLD_FT
+            + LANDING_FLOAT_FT
+            + LANDING_ROLL_MARGIN * copy.position[2]
+    }
+
+    /// B10: the hold's centre, 20 nm from the field on the clearest of eight
+    /// bearings (no known threat ring over its orbit, then the lowest
+    /// ground), at 12,000 ft over the field or 6,000 ft over the ground
+    /// under the orbit if higher.
+    fn hold_centre(
+        &self,
+        runway: &super::airfield::RunwayView,
+        ground: &dyn Fn(f64, f64) -> f64,
+    ) -> [f64; 3] {
+        let rings = self
+            .ground
+            .as_deref()
+            .map(|picture| super::helicopter_threat::jet_rings(picture, self.identity.side))
+            .unwrap_or_default();
+        let mut best: Option<(bool, f64, [f64; 3])> = None;
+        for k in 0..8 {
+            let bearing = f64::from(k) * std::f64::consts::FRAC_PI_4;
+            let centre = [
+                runway.center[0] + HOLD_DISTANCE_FT * bearing.sin(),
+                0.0,
+                runway.center[2] + HOLD_DISTANCE_FT * bearing.cos(),
+            ];
+            let mut high = f64::MIN;
+            let mut threat = false;
+            for j in 0..16 {
+                let a = f64::from(j) * std::f64::consts::PI / 8.0;
+                let (x, z) = (
+                    centre[0] + super::airfield::HOLD_RADIUS_FT * a.sin(),
+                    centre[2] + super::airfield::HOLD_RADIUS_FT * a.cos(),
+                );
+                high = high.max(ground(x, z));
+                threat |= rings
+                    .iter()
+                    .any(|r| (x - r.centre[0]).hypot(z - r.centre[2]) <= r.radius_ft);
+            }
+            let altitude = (runway.elevation_ft + HOLD_HEIGHT_FT).max(high + HOLD_ABOVE_GROUND_FT);
+            let candidate = (threat, high, [centre[0], altitude, centre[2]]);
+            if best.is_none_or(|b| (candidate.0, candidate.1) < (b.0, b.1)) {
+                best = Some(candidate);
+            }
+        }
+        best.expect("eight bearings").2
+    }
+
     fn airfield_bank_limit_deg(&self) -> f64 {
         self.airfield_bank_limit_at(super::airfield::BANK_SPEED_MARGIN)
     }

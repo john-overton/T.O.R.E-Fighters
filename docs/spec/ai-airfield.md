@@ -852,3 +852,66 @@ level speed with the approach lift margin (1.15 G in hand), as before, but
 no longer capped at 293 ft/s. The cap only ever bound an aircraft whose
 safe final was faster, such as a fully fuelled B-52, and held it below its
 safe speed. Every other aircraft is unchanged.
+
+### Too heavy to stop (B10)
+
+**Opinionated** (John, 2026-12-27: "Heavies should calculate runway required
+for how much fuel they have, if would cause the plane to go off the runway
+they burn fuel at a medium altitude pattern until they hit the threshold to
+land. (say 10-15k feet at a 20 nm distance band)"). The numbers are
+**fitted** (agent) unless quoted.
+
+- Who: a conventional landing of an aircraft of 300,000 lb maximum takeoff
+  weight or more, or one of the heavy airfield types (B-52, Tu-26, Tu-95).
+  It checks from the inbound on and in the marshal, once a minute.
+- The distance it needs at a given fuel: the 1,000 ft aim point, 400 ft of
+  float, and 1.15 times its own landing roll. The roll is flown by the flight
+  model itself, on a fresh copy of the aircraft at that weight on a flat
+  runway at the runway's elevation, flaps and gear down, brakes on, throttle
+  closed, from 0.95 times the final speed at that weight. The roll is calm; wind is not counted (an
+  agent decision: see the findings below).
+- Its landing fuel: the most fuel at which that distance fits the runway,
+  found by six halvings between the landing reserve (10 percent of internal
+  capacity) and its present fuel.
+- A longer runway first: if it does not fit now, it diverts to the nearest
+  longer runway its side may use within 150 nm on which it fits at its
+  present fuel. If it never fits its runway even at the reserve, it diverts
+  to the longest such runway, or lands where it is when there is none.
+- Otherwise it holds, once in the marshal, until its fuel is at or under the
+  landing fuel (it does not begin one for less than 1 percent of its internal capacity). The hold is a
+  clockwise 5 nm orbit 20 nm from the field, on the clearest of eight
+  bearings (no known threat ring over the orbit first, then the lowest
+  ground), at 12,000 ft over the field or 6,000 ft over the ground under the
+  orbit if that is higher. It flies at 250 kt, or its clean pattern speed if
+  faster, with the heavy pattern's 25 degree bank, gear and flaps up.
+- Damage overrides it: a damaged return never holds, and a hold in progress
+  ends. A missile defence breaks off the marshal as before (B47); the hold
+  goes on once the climb away is over.
+- Recorded: the thought tree gives "holding until N lb of fuel" and
+  "diverting to the longer runway N". The probe prints `predicted_ft`,
+  `runway_ft` and `hold_s` per landing, and `--probe-runway-ft` gives the AI
+  a notional runway length.
+
+Measured (2026-12-27, UKR, calm). The distance a B-52 needs, with its
+16,588 lb of stores aboard: 4,934 ft with 5,000 lb of fuel, 5,335 ft at its
+10 percent reserve, 6,261 ft at 80,000 lb, 7,040 ft at 200,000 lb and 7,671
+ft full (284,000 lb). The landing speed falls with weight because the flight
+model scales its stall speeds to the weight every step. The roll is flown on
+a fresh aircraft built from the model (`flight::State::landing_roll_copy`):
+its stall speeds scaled for exactly the weight asked about, its flight model
+state new, so the answer depends on the weight and the runway alone. (A copy
+of the flying aircraft kept its present weight's stall speeds and random
+state, and said a light B-52 needed 6,800 ft: wrong.) Against the flight
+model's own landings it is conservative: a B-52 landing with 39,109 lb was
+predicted a 3,574 ft roll (5,510 ft with the margin) and rolled about 3,120
+ft from a 112 kt touchdown; one with 191,317 lb was predicted 4,839 ft and
+rolled about 4,600 ft from 147 kt (rolls measured to taxi speed).
+
+Until B11 the hold burns the fuel off at hold speed. The plan's estimate for
+100,000 lb was 1.4 to 3.4 hours; B11 replaces it.
+
+### Marshal bank (2026-12-27)
+
+**Fitted** (agent). A conventional marshal turns at the pattern's bank, 25
+degrees for a heavy and 30 otherwise, under B6's speed limit. Speed alone let
+a light B-52 bank 49 degrees in the marshal after its B10 hold.
