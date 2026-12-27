@@ -1387,6 +1387,10 @@ Work:
 - Carrier operations: launch, recovery, deck.
 - Remaining aircraft imported and validated in batches.  Coverage table shows what is flyable per title.
 - Encyclopedia and video playback where media is complete.
+- Player fuel dump, after v0.2.3 (John, 2026-12-27): a control that dumps fuel
+  quickly to reach a safe landing weight, with a key, a cockpit indication and
+  multiplayer support. It is to share the AI heavies' fuel dump, planned for
+  v0.2.3. Not started.
 
 Deliverable: every retail campaign playable start to finish, with multiplayer
 support for campaigns and single missions.
