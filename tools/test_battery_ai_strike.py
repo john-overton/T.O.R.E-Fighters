@@ -1458,7 +1458,7 @@ class Tu160Tests(unittest.TestCase):
         cells = [(c, 0.72, f) for f in s.TU160_AFT_ROWS for c in s.TU160_AFT_COLUMNS][:6]
         return b2_run(cells, station=1, **kwargs).replace("aircraft=B2", "aircraft=Tu160")
 
-    def as16(self, target="0x50000003", hp="150/500", kills=0, rights=(-1.59,), bay="1.00", range_ft=27509):
+    def as16(self, target="0x50000003", hp="0/500", kills=1, rights=(-1.59, -1.59), bay="1.00", range_ft=27509):
         lines = [
             f"ai-strike: setup aircraft=Tu160 load=AS16.JT station=0 count=6 rounds=6 target={target} name=Krivak "
             "target_at=1,2,3 hp=500 skill=1 profile=none handback=none order=none mode=none",
@@ -1471,10 +1471,11 @@ class Tu160Tests(unittest.TestCase):
             lines.append(f"ai-strike: RELEASE t=92.850 n={n} weapon=AS16.JT station=0 alt_ft=20000 speed_kt=366 "
                          f"range_ft={range_ft} pass=1 aim_ft=0 inside=yes lead_ft=0 dive_deg=-0 bay={bay}")
         lines.append("ai-strike: BAY t=94.800 state=shut bay=0.04")
-        lines.append("ai-strike: IMPACT t=109.025 n=1 miss_ft=47.3 at=1,2,3")
+        for n in range(len(rights)):
+            lines.append(f"ai-strike: IMPACT t=109.025 n={n + 1} miss_ft=47.3 at=1,2,3")
         if kills:
             lines.append(f"ai-strike: KILL t=109.025 victim={target} category=0x2000 target=yes")
-        lines.append(f"ai-strike: summary t=115.000 ran_s=115.0 profile=level releases={len(rights)} impacts=1 kills={kills} "
+        lines.append(f"ai-strike: summary t=115.000 ran_s=115.0 profile=level releases={len(rights)} impacts={len(rights)} kills={kills} "
                      f"egress=no lost=no activity=Defending target_hp={hp} closest_ft=14198 store_rounds_left=5 min_agl_ft=19142")
         lines.append("ai-strike: done")
         return "\n".join(lines)
@@ -1492,15 +1493,19 @@ class Tu160Tests(unittest.TestCase):
         wrong = self.aft().replace("up=0.72", "up=-1.95", 1)
         self.assertTrue(any("grid's place" in p for p in s.tu160_aft_problems(wrong)))
 
-    def test_the_as16_shot_wants_one_missile_a_stand_off_range_and_a_hurt_target(self):
+    def test_the_as16_shot_wants_the_missiles_the_ship_needs_a_stand_off_range_and_a_kill(self):
+        # Since FOLLOW-THROUGH (2026-12-27): two AS-16, what the Krivak needs, and it is destroyed.
         self.assertEqual(s.tu160_antiship_problems(self.as16()), [])
-        self.assertTrue(any("unhurt" in p for p in s.tu160_antiship_problems(self.as16(hp="500/500"))))
-        self.assertTrue(any("one AS16.JT" in p for p in s.tu160_antiship_problems(self.as16(rights=(-1.59, 1.59)))))
+        self.assertTrue(any("unhurt" in p for p in s.tu160_antiship_problems(self.as16(hp="500/500", kills=0))))
+        self.assertTrue(any("not destroyed" in p for p in s.tu160_antiship_problems(self.as16(hp="150/500", kills=0))))
+        self.assertTrue(any("want 2 AS16.JT" in p for p in s.tu160_antiship_problems(self.as16(rights=(-1.59,)))))
+        self.assertTrue(any("want 2 AS16.JT" in p for p in s.tu160_antiship_problems(self.as16(rights=(-1.59,) * 3))))
         self.assertTrue(any("stand-off" in p for p in s.tu160_antiship_problems(self.as16(range_ft=9000))))
         self.assertTrue(any("doors" in p for p in s.tu160_antiship_problems(self.as16(bay="0.20"))))
-        tank = self.as16(target="0x50000001", hp="0/200", kills=1)
+        tank = self.as16(target="0x50000001", hp="0/200", kills=1, rights=(-1.59,))
         self.assertEqual(s.tu160_as16_tank_problems(tank), [])
-        self.assertTrue(any("not destroyed" in p for p in s.tu160_as16_tank_problems(self.as16(target="0x50000001", hp="1/200"))))
+        alive = self.as16(target="0x50000001", hp="1/200", kills=0, rights=(-1.59,))
+        self.assertTrue(any("not destroyed" in p for p in s.tu160_as16_tank_problems(alive)))
 
 
 def f111_run(station, *, bay=False, releases=1, kill=True, laser=False, load="MK82.JT", cell=None, alt=5001,
@@ -1738,8 +1743,9 @@ class Tu95Tests(unittest.TestCase):
         self.assertTrue(any("Tu95" in p for p in s.tu95_stick_problems(b2_run(cells, station=3))))
 
     def test_the_antiship_runs_want_a_radar_missile_pick_a_stand_off_release_and_a_hit(self):
-        def run(station="3", aircraft="Tu95", release=True, bay=None, lost=False, kind="RadarAgm", hp="150/500",
-                range_ft=27488, cell=None, impacts=1):
+        # Since FOLLOW-THROUGH (2026-12-27): two AS-16 (what the Krivak needs) and the Krivak destroyed.
+        def run(station="3", aircraft="Tu95", release=True, bay=None, lost=False, kind="RadarAgm", hp="0/500",
+                range_ft=27488, cell=None, impacts=2, rounds=2):
             bay = station == "3" if bay is None and aircraft == "Tu95" else bool(bay)
             cell = cell or {"3": (-1.59, -2.12, 8.64), "4": (-12.00, -0.58, 9.00)}.get(station, (-6.33, -4.91, 9.67))
             lines = [
@@ -1752,18 +1758,21 @@ class Tu95Tests(unittest.TestCase):
             ]
             if bay:
                 lines.append("ai-strike: BAY t=107.492 state=open bay=0.96")
-            if release:
-                lines.append(f"ai-strike: ORIGIN t=108.375 n=1 station={station} right={cell[0]} up={cell[1]} forward={cell[2]}")
-                lines.append(f"ai-strike: RELEASE t=108.375 n=1 weapon=AS16.JT station={station} alt_ft=20000 speed_kt=279 "
+            for n in range(rounds if release else 0):
+                lines.append(f"ai-strike: ORIGIN t=108.375 n={n + 1} station={station} right={cell[0]} up={cell[1]} forward={cell[2]}")
+                lines.append(f"ai-strike: RELEASE t=108.375 n={n + 1} weapon=AS16.JT station={station} alt_ft=20000 speed_kt=279 "
                              f"range_ft={range_ft} pass=1 aim_ft=0 inside=yes lead_ft=0 dive_deg=-0 bay={'1.00' if bay else '0.00'}")
             if bay:
                 lines.append("ai-strike: BAY t=110.325 state=shut bay=0.04")
             for n in range(impacts):
                 lines.append(f"ai-strike: IMPACT t=124.867 n={n + 1} miss_ft=47.7 at=1,2,3")
+            kills = int(hp.startswith("0/"))
+            if kills:
+                lines.append("ai-strike: KILL t=124.867 victim=0x50000003 category=0x2000 target=yes")
             if lost:
                 lines.append("ai-strike: LOST t=130.000 reason=destroyed crashed=yes")
-            lines.append(f"ai-strike: summary t=135.000 ran_s=135.0 profile=level releases={int(release)} impacts={impacts} "
-                         f"kills=0 egress=no lost={'yes' if lost else 'no'} activity=Defending target_hp={hp} closest_ft=13507 "
+            lines.append(f"ai-strike: summary t=135.000 ran_s=135.0 profile=level releases={rounds if release else 0} impacts={impacts} "
+                         f"kills={kills} egress=no lost={'yes' if lost else 'no'} activity=Defending target_hp={hp} closest_ft=13507 "
                          "store_rounds_left=1")
             lines.append("ai-strike: done")
             return "\n".join(lines)
@@ -1779,6 +1788,8 @@ class Tu95Tests(unittest.TestCase):
         self.assertTrue(any("station 4" in p for p in check2(run("3"))))
         self.assertTrue(any("stand-off" in p for p in check1(run(range_ft=9000))))
         self.assertTrue(any("unhurt" in p for p in check1(run(hp="500/500"))))
+        self.assertTrue(any("not destroyed" in p for p in check1(run(hp="150/500"))))
+        self.assertTrue(any("want 2 AS16.JT" in p for p in check1(run(rounds=1, impacts=1, hp="150/500"))))
         self.assertTrue(any("cell is" in p for p in check1(run(cell=(0.0, 0.0, 0.0)))))
         # The Tu-26's own AS-16 (intake row, no doors).
         self.assertEqual(s.tu26_as16_problems(run("1", aircraft="Tu26", cell=(-6.33, -4.91, 9.67))), [])
@@ -1922,7 +1933,7 @@ class StealthRingTests(unittest.TestCase):
         lines.append("ai-strike: done")
         return "\n".join(lines) + "\n"
 
-    def sa6_output(self, b2_near=28649, f117_near=1618, controls_release=False, plan_for_b52=False,
+    def sa6_output(self, b2_near=28649, f117_near=21000, controls_release=False, plan_for_b52=False,
                    b52_lost=False, threat=(35.258, "threat_home", "0x5000000f"), shot=40.25):
         # Update SA6-ABORT (2026-12-19): the B-52 and F-15E call the target defended before the SA-6's
         # first launch; the B-52 comes home, the F-15E may be lost.
@@ -1969,8 +1980,10 @@ class StealthRingTests(unittest.TestCase):
         self.assertTrue(any("full-size" in p for p in s.stealth_sa6_problems(self.sa6_output(plan_for_b52=True))))
         self.assertTrue(any("released" in p for p in s.stealth_sa6_problems(self.sa6_output(controls_release=True))))
 
-    def test_a_stealth_aircraft_that_is_lost_or_a_f117_that_never_gets_over_the_site_fails(self):
-        out = self.sa6_output().replace("name=SA-6 closest_ft=1618", "name=SA-6 closest_ft=30000")
+    def test_a_stealth_aircraft_that_is_lost_or_a_f117_inside_its_ring_fails(self):
+        # Since FOLLOW-THROUGH (2026-12-27) the F-117 watches its round from outside the ring it plans with
+        # (before, it flew its exit on over the site).
+        out = self.sa6_output().replace("name=SA-6 closest_ft=21000", "name=SA-6 closest_ft=9000")
         self.assertTrue(any("F-117" in p for p in s.stealth_sa6_problems(out)))
         self.assertEqual(s.stealth_sa6_problems(self.run_text("B2")), ["expected four strike runs, got 1"])
 
@@ -2181,3 +2194,41 @@ class StickMissTests(unittest.TestCase):
         self.assertTrue(any("600.0" in p for p in s.strike_problems(self.output(), want)))
         stick = [dict(want[0], stick=True)]
         self.assertFalse(any("from the target" in p for p in s.strike_problems(self.output(), stick)))
+
+
+class FollowThroughTests(unittest.TestCase):
+    """FOLLOW-THROUGH (0.2.3, John 2026-12-27): the salvo, the watch and the wing's way home."""
+
+    @staticmethod
+    def quick(targets, releases, kills, home=0.6, mate_home=0.6):
+        out = [
+            SETUP.format(skill=1, profile="none"),
+            "ai-strike: PROFILE t=0.000 name=none requested=none note=quick-wing",
+            "ai-strike: start t=0.000 plane=1 range_ft=45322 alt_ft=5000 speed_kt=450",
+        ]
+        for n, (t, target) in enumerate(zip(releases, targets), 1):
+            out.append(f"ai-strike: TARGET t={t - 0.001:.3f} target={target} phase=Attack")
+            out.append(f"ai-strike: RELEASE t={t:.3f} n={n} weapon=AGM84E.JT station=1 alt_ft=5000 speed_kt=267")
+        out.append(f"ai-strike: MATE t={mate_home:.3f} plane=2 phase=Home")
+        out.append(f"ai-strike: PHASE t={home:.3f} name=Home")
+        out += [f"ai-strike: KILL t={t:.3f} victim=0x5000000{n} category=0x0100 target=no" for n, t in enumerate(kills)]
+        out.append(
+            f"ai-strike: summary t=40.000 ran_s=40.0 profile=level releases={len(releases)} impacts=0 kills={len(kills)} "
+            "egress=no lost=no activity=Returning to base target_hp=0/100"
+        )
+        out.append("ai-strike: done")
+        return "\n".join(out)
+
+    def test_one_round_a_factory_at_the_cadence_passes(self):
+        out = self.quick(["0x50000005", "0x50000004"], [0.017, 0.283], [18.0, 18.3])
+        self.assertEqual(s.follow_quick_problems(out), [])
+
+    def test_the_replays_salvo_is_caught(self):
+        out = self.quick(["0x50000001"] * 3, [0.10, 0.117, 0.133], [18.0])
+        problems = s.follow_quick_problems(out)
+        self.assertTrue(any("more than one round at one factory" in p for p in problems), problems)
+        self.assertTrue(any("cadence" in p for p in problems), problems)
+
+    def test_a_mate_home_apart_is_caught(self):
+        out = self.quick(["0x50000005", "0x50000004"], [0.017, 0.283], [18.0, 18.3], home=0.6, mate_home=9.0)
+        self.assertTrue(any("not together" in p for p in s.follow_quick_problems(out)))
