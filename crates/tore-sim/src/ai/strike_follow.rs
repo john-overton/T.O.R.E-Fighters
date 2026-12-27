@@ -29,7 +29,13 @@
 //!   done while a wing mate is still on the strike waits for it outside the
 //!   rings, circling, and goes home with the last one.
 //!
-//! Helicopters, the gunship and a human's takeover keep their own rules.
+//! Helicopters fly the same rules with their own shapes
+//! ([`super::helicopter::follow`], 2026-12-27); the gunship and a human's
+//! takeover keep their own rules. A target a known SAM covers (the SAM check
+//! of 2026-12-27): the ingress chooses before a known ring over the target
+//! ([`Strike::ring_ahead`]), an unguided store's pass there is a defended
+//! target unless it can bomb from outside (`standoff`), and the watch's and
+//! the wait's circles bend round the rings ([`clear_of`]).
 use super::*;
 
 /// The watch is not judged over before this long (fitted, agent): a round
@@ -176,7 +182,12 @@ impl Strike {
         let rings = threat::jet_rings(cx.picture, cx.side);
         if threat::inside(&rings, own.position).is_none() {
             return Steer::plain(
-                wrap_deg(own.heading_deg - WAIT_TURN_DEG),
+                clear_of(
+                    &rings,
+                    own.position,
+                    wrap_deg(own.heading_deg - WAIT_TURN_DEG),
+                    ring_look_ft(cx),
+                ),
                 hold_pitch_deg(own.position[1], self.cruise_altitude(cx)),
                 level_speed(cx),
                 false,
@@ -312,8 +323,69 @@ impl Strike {
             let off = (90. - 45. * (distance - radius) / radius).clamp(45., 135.);
             wrap_deg(inward + off)
         };
+        // The circle bends round a ring it would run into (SAM check of
+        // 2026-12-27: it does not enter a ring after a stand-off release).
+        let heading = clear_of(&rings, own.position, heading, ring_look_ft(cx));
         Steer::plain(heading, pitch, level_speed(cx), false)
     }
+
+    /// In the ingress, the edge of a known land ring that covers the target
+    /// at `target` is within [`ring_look_ft`] (or it is inside it already):
+    /// the striker chooses now, before it flies in, so its stand-off plan
+    /// or the defended-target rule decides outside the ring (SAM check of
+    /// 2026-12-27, John: "If something can't be attacked due to SAM
+    /// coverage and the bomber is aware of it, it should try to escape at a
+    /// safe distance"). Otherwise the choice waits for
+    /// [`CHOICE_DISTANCE_FT`], inside a ring that outreaches it.
+    pub(super) fn ring_ahead(&self, cx: &Context<'_>, target: Vector) -> bool {
+        if !self.follows_through(cx) {
+            return false;
+        }
+        let look = ring_look_ft(cx);
+        let own = cx.own.position;
+        let ship = |id: u32| {
+            cx.picture
+                .threats()
+                .defenses
+                .iter()
+                .any(|d| d.id == id && d.facts.ship)
+        };
+        threat::jet_rings(cx.picture, cx.side).iter().any(|r| {
+            !ship(r.id)
+                && horizontal(r.centre, target) < r.radius_ft - threat::RING_MARGIN_FT
+                && horizontal(r.centre, own) - r.radius_ft <= look
+        })
+    }
+}
+
+/// How far ahead the watch's circle, the wait outside the rings and the
+/// ingress look for a ring: the stand-off plan's turn away, two turn radii
+/// at its speed (fitted, agent).
+pub fn ring_look_ft(cx: &Context<'_>) -> f64 {
+    standoff::ADVANCE_TURNS * turn_radius_ft(cx.own.speed.0, cx.own.g_limit)
+}
+
+/// The heading nearest `heading`, on an [`EGRESS_STEP_DEG`] grid either
+/// side (right first), whose next `look_ft` stays outside every ring;
+/// `heading` itself when it does, or when none does (agent).
+pub fn clear_of(rings: &[threat::Ring], own: Vector, heading: f64, look_ft: f64) -> f64 {
+    let ahead = |h: f64| {
+        let (s, c) = h.to_radians().sin_cos();
+        [own[0] + s * look_ft, own[1], own[2] + c * look_ft]
+    };
+    if threat::clear(rings, own, ahead(heading)) {
+        return heading;
+    }
+    let steps = (180. / EGRESS_STEP_DEG).round() as u32;
+    for k in 1..=steps {
+        for side in [1., -1.] {
+            let h = wrap_deg(heading + side * f64::from(k) * EGRESS_STEP_DEG);
+            if threat::clear(rings, own, ahead(h)) {
+                return h;
+            }
+        }
+    }
+    heading
 }
 
 /// The way out of the rings `rings` from `own` (John, 2026-12-27: "leave
@@ -367,3 +439,7 @@ pub fn escape_heading(
 #[cfg(test)]
 #[path = "strike_follow_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "strike_follow_sam_tests.rs"]
+mod sam_tests;

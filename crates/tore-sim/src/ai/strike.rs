@@ -1341,9 +1341,12 @@ impl Strike {
             Phase::Ingress | Phase::Wait => {
                 let point = target_at.or_else(|| objective_point(cx.picture));
                 let near = point.is_none_or(|p| horizontal(own.position, p) <= CHOICE_DISTANCE_FT);
+                // A known ring over the target is not flown into before the
+                // choice (2026-12-27).
+                let ringed = point.is_some_and(|p| self.ring_ahead(cx, p));
                 let waited =
                     self.phase != Phase::Wait || cx.tick.saturating_sub(self.since) >= WAIT_TICKS;
-                if near && waited {
+                if (near || ringed) && waited {
                     self.choose(cx);
                 }
             }
@@ -1912,8 +1915,9 @@ impl Strike {
             c.usable &= !self.denied(cx, c.id.0);
         }
         // Enough guided rounds already fly at it (its own and its wing
-        // mates'): no more are fired at it (John, 2026-12-27).
-        if self.follows_through(cx) {
+        // mates'): no more are fired at it (John, 2026-12-27), by a
+        // fixed-wing striker or a helicopter.
+        if self.follows_through(cx) || helicopter::follow::follows(self, cx) {
             for c in &mut candidates {
                 c.usable &= !cx.inputs.covered(c.id.0);
             }
