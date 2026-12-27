@@ -4725,12 +4725,14 @@ impl AiMission {
         // (2026-12-27, B8): the pattern's order spaces them.
         let follows_in_pattern = sequence.uses_pattern();
         let wing_landed = wingmates().all(|a| {
+            let still_to_land = |s: &super::airfield::Sequence| {
+                !s.is_departure() && s.runway().airport == airport && !s.landed()
+            };
+            let spaced = |s: &super::airfield::Sequence| follows_in_pattern && s.in_pattern();
             a.identity.member >= member
                 || !a.airfield.as_ref().is_some_and(|s| {
-                    !s.is_departure()
-                        && s.runway().airport == airport
-                        && !s.landed()
-                        && !(follows_in_pattern && s.in_pattern())
+                    still_to_land(s)
+                        && !spaced(s)
                         && !a.flight.research.as_ref().is_some_and(|r| r.on_ground)
                 })
         });
