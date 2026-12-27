@@ -159,8 +159,8 @@ fn restoring_the_ai_missions_mid_flight_changes_no_behaviour() {
         "a restored mission flew the airfield scenario differently"
     );
     // The engagement's 7,200 ticks, the departure's 18,000 and the
-    // landing's 48,000: 87, 198 and 507 restores.
-    let expected: usize = [7_200, 150 * 120, 400 * 120]
+    // landing's 84,000 (700 s since the traffic pattern, 2026-12-27).
+    let expected: usize = [7_200, 150 * 120, 700 * 120]
         .into_iter()
         .map(|ticks| (0..ticks).filter(|tick| due(*tick)).count())
         .sum();
