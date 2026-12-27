@@ -510,6 +510,17 @@ pub struct ActiveManeuverView {
 // ---------------------------------------------------------------------------
 // Actor trace
 
+/// B11: a fuel dump on this tick.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FuelDumpTrace {
+    /// Dumping down to this internal fuel, lb.
+    pub target_lbs: f64,
+    /// Dumped on this landing so far, lb.
+    pub dumped_lbs: f64,
+    /// The first tick of this landing's dump.
+    pub began: bool,
+}
+
 /// What the mission runtime decided for one actor on its latest step.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ActorTrace {
@@ -548,6 +559,8 @@ pub struct ActorTrace {
     pub stations: Vec<StationView>,
     /// A bingo landing order was issued this tick (B48).
     pub bingo_landing: Option<LandingOrder>,
+    /// B11 (2026-12-27): fuel was dumped this tick.
+    pub fuel_dump: Option<FuelDumpTrace>,
     pub fly: Option<FlyTrace>,
 }
 

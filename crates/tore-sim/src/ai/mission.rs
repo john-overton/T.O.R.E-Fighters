@@ -531,8 +531,11 @@ const HOLD_DISTANCE_FT: f64 = 121_520.0;
 const HOLD_HEIGHT_FT: f64 = 12_000.0;
 const HOLD_ABOVE_GROUND_FT: f64 = 6_000.0;
 /// B10 (fitted, agent): the landing reserve, this share of the internal
-/// capacity: the lightest a heavy plans to land.
+/// capacity: the lightest a heavy plans to land, and B11's dump floor.
 const LANDING_RESERVE_FRACTION: f64 = 0.10;
+/// B11 (opinionated, John 2026-12-27): fuel is dumped only at or above this
+/// height over the ground.
+const DUMP_MIN_AGL_FT: f64 = 5_000.0;
 /// B10 (fitted, agent): a heavy begins a hold only when more than this
 /// share of its internal capacity over its landing fuel.
 const HOLD_MARGIN_FRACTION: f64 = 0.01;
@@ -1648,11 +1651,44 @@ impl AiActor {
             );
             situation.hold_centre = Some(self.hold_centre(&runway, ground));
         }
+        let bingo = matches!(
+            self.controller.fuel_state(),
+            Some(
+                super::route::FuelState::Bingo
+                    | super::route::FuelState::Critical
+                    | super::route::FuelState::OutOfFuel
+            )
+        );
         let sequence = self.airfield.as_mut().expect("phase read above");
         let held = sequence.fuel_hold().is_some();
         let mut step = sequence.step(&situation);
         if !held && let Some(hold) = sequence.fuel_hold() {
             trace.fuel_hold_began = Some(hold.landing_fuel_lbs);
+        }
+        // B11 (opinionated, John 2026-12-27): a heavy in its hold dumps fuel
+        // down to its landing fuel, never under the landing reserve, only
+        // 5,000 ft or more over the ground, and never in a defence, a
+        // go-around's climb or a damaged return.
+        if let Some(target) = sequence.dump_target_lbs() {
+            let [x, y, z] = self.flight.position;
+            let reserve = LANDING_RESERVE_FRACTION
+                * self.flight.model().configuration().mass.internal_fuel_lbs;
+            let allowed = y - ground(x, z) >= DUMP_MIN_AGL_FT
+                && !damaged
+                && !defending
+                && !bingo
+                && !sequence.climbing_away();
+            if allowed {
+                let dumped = self.flight.dump_fuel(target.max(reserve));
+                if dumped > 0.0 {
+                    sequence.record_dump(dumped);
+                    self.trace.fuel_dump = Some(super::thought::FuelDumpTrace {
+                        target_lbs: target.max(reserve),
+                        dumped_lbs: sequence.dumped_lbs(),
+                        began: sequence.dumped_lbs() == dumped,
+                    });
+                }
+            }
         }
         // A hover law starting afresh (a liftoff, a landing's hover, the air
         // taxi off the ground) forgets its memory of the last one (slice H2).

@@ -8515,8 +8515,9 @@ struct ProbeLanding {
     predicted: Option<f64>,
     /// The same at a tenth of its internal capacity (the landing reserve).
     predicted_reserve: Option<f64>,
-    /// B10: ticks in the fuel hold.
+    /// B10/B11: ticks in the fuel hold, and fuel dumped, lb.
     hold_ticks: u64,
+    dumped: Option<f64>,
 }
 
 /// Aircraft on the ground closer than this are reported as touching.
@@ -8749,6 +8750,7 @@ impl ProbeWatch {
                 if sequence.fuel_hold().is_some() {
                     entry.hold_ticks += 1;
                 }
+                entry.dumped = Some(sequence.dumped_lbs()).filter(|d| *d > 0.);
                 let [x, y, z] = f.position;
                 let agl = y - world.surface(x, z).height;
                 let bank = f.bank.to_degrees().abs();
@@ -8919,7 +8921,7 @@ impl ProbeWatch {
                     (Some(k), Some(c), Some(p), Some(n))
                 });
             println!(
-                "AI probe landing: {} {} bank_pattern={:.0} bank_final={:.0} lowest_agl_pattern={} lowest_final_out={} go_arounds={} touchdown_kt={} cross_ft={} past_threshold_ft={} runway_left_ft={} runway_ft={} predicted_ft={} predicted_reserve_ft={} fuel_start={} fuel_touchdown={} marshal_s={:.0} pattern_s={:.0} hold_s={:.0}",
+                "AI probe landing: {} {} bank_pattern={:.0} bank_final={:.0} lowest_agl_pattern={} lowest_final_out={} go_arounds={} touchdown_kt={} cross_ft={} past_threshold_ft={} runway_left_ft={} runway_ft={} predicted_ft={} predicted_reserve_ft={} fuel_start={} fuel_touchdown={} marshal_s={:.0} pattern_s={:.0} dumped_lbs={} hold_s={:.0}",
                 l.label,
                 l.aircraft,
                 l.bank_pattern,
@@ -8938,6 +8940,7 @@ impl ProbeWatch {
                 opt(l.fuel.1),
                 l.marshal_ticks as f64 / 120.,
                 l.pattern_ticks as f64 / 120.,
+                opt(l.dumped),
                 l.hold_ticks as f64 / 120.,
             );
         }

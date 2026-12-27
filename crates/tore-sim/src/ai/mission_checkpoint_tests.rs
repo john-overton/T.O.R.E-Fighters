@@ -956,3 +956,102 @@ fn a_held_avoidance_heading_restores_with_the_aircraft_that_set_it() {
     assert!(held, "the head-on pair never took up an avoidance heading");
     step_on(&mut mission.clone(), &mut avoidance_host, 15 * 120);
 }
+
+#[test]
+fn a_heavy_too_heavy_to_stop_holds_dumps_and_restores_in_its_hold() {
+    use crate::models::FlightModel;
+    // B10 and B11 (John 2026-12-27): on a runway it fits only lighter, a
+    // heavy holds and dumps fuel down to its landing fuel, then lands. The
+    // synthetic B-52 carries 1,000 lb, so its dump is slow but the same rule.
+    let position = [0., 12_000., -100_000.];
+    let mut setup = setup(1, 1, 0, position, 0.);
+    let mut flight = flight::State::new(&synthetic_profile(AircraftId::B52), position).unwrap();
+    flight.velocity = [0., 0., flight.speed];
+    flight.enable_research(1).unwrap();
+    setup.identity.aircraft = AircraftId::B52;
+    setup.flight = flight;
+    setup.home_airport = None;
+    let actor = AiActor::new(setup).unwrap();
+    let capacity = actor
+        .flight()
+        .model()
+        .configuration()
+        .mass
+        .internal_fuel_lbs;
+    let (full, light) = (
+        actor.landing_distance_ft(capacity),
+        actor.landing_distance_ft(0.2 * capacity),
+    );
+    assert!(
+        full > light + 1.0,
+        "fuel lengthens the landing: {full} {light}"
+    );
+    let runway = RunwayView {
+        length_ft: 0.5 * (full + light),
+        ..anchored_runway()
+    };
+    let mut mission = AiMission::new();
+    mission.push(actor);
+    mission.actor_mut(1).unwrap().flight_mut().fuel = capacity;
+    mission.actor_mut(1).unwrap().set_home_runway(Some(runway));
+    mission
+        .order(
+            1,
+            WingRequest::Land(LandingOrder {
+                runway,
+                reason: LandingReason::Ordered,
+            }),
+        )
+        .unwrap()
+        .unwrap();
+    let mut host = |m: &mut AiMission| {
+        let world: Vec<WorldObject> = m.actors().iter().map(|a| object(a, 1)).collect();
+        m.step_with_surface(&world, &|x, z| surface(x, z).height, &surface, TimeOfDay(0))
+            .expect("the mission steps")
+    };
+    let mut restored_in_hold = false;
+    let mut limit = None;
+    let mut at_limit = 0.0;
+    while mission.tick() < 120 * 2_400 {
+        let actor = mission.actor(1).unwrap();
+        let Some(sequence) = actor.airfield() else {
+            host(&mut mission);
+            continue;
+        };
+        if sequence.phase() == Phase::Approach {
+            break;
+        }
+        if let Some(hold) = sequence.fuel_hold() {
+            if limit != Some(hold.landing_fuel_lbs) {
+                at_limit = actor.landing_distance_ft(hold.landing_fuel_lbs);
+            }
+            limit = Some(hold.landing_fuel_lbs);
+            if !restored_in_hold && sequence.dumped_lbs() > 1.0 {
+                restored_in_hold = true;
+                step_on(&mut mission.clone(), &mut host, 300);
+            }
+        }
+        host(&mut mission);
+    }
+    let actor = mission.actor(1).unwrap();
+    let limit = limit.expect("it held");
+    assert!(restored_in_hold, "it never dumped in its hold");
+    assert_eq!(
+        actor.airfield_phase(),
+        Some(Phase::Approach),
+        "it never left the hold"
+    );
+    // It leaves the hold once it fits, and never dumps past its landing
+    // fuel (it burns a little more on the way to the pattern).
+    let fuel = actor.flight().fuel;
+    let dumped = actor.airfield().unwrap().dumped_lbs();
+    // The distance is a function of the weight alone: the same in the hold
+    // and on the approach.
+    assert_eq!(actor.landing_distance_ft(limit), at_limit);
+    assert!(
+        actor.landing_distance_ft(fuel) <= runway.length_ft,
+        "{fuel} {limit}"
+    );
+    assert!(dumped <= capacity - limit + 1.0, "{dumped} {limit}");
+    assert!(dumped > 0.5 * (capacity - limit), "{dumped} {limit}");
+}

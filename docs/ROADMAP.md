@@ -769,6 +769,14 @@ unarmed transports or scenery must engage. Retail recordings may add evidence
 if available later; their absence is not a blocker and passing our tests is not
 a claim of demonstrated retail parity.
 
+#### Player fuel dump (after 0.2.3)
+
+**Opinionated** (John, 2026-12-27: "save the player fuel dump for after 0.2.3 -
+add that to the roadmap"). Since 0.2.3 AI heavies dump fuel in their landing
+hold ([fuel dump](spec/ai-airfield.md#fuel-dump-b11)). A player command for the
+same aircraft function, with its key, its HUD or cockpit cue and its multiplayer
+wire message, comes after 0.2.3. It is not scheduled yet.
+
 ### 1f. Sensors and weapons
 
 Current authorized slice: shared aircraft radar, requested 2026-09-16, independent

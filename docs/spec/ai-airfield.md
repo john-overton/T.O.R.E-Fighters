@@ -915,3 +915,42 @@ Until B11 the hold burns the fuel off at hold speed. The plan's estimate for
 **Fitted** (agent). A conventional marshal turns at the pattern's bank, 25
 degrees for a heavy and 30 otherwise, under B6's speed limit. Speed alone let
 a light B-52 bank 49 degrees in the marshal after its B10 hold.
+
+### Fuel dump (B11)
+
+**Opinionated** (John, 2026-12-27: "We could just add a "dump fuel" function
+as well, that allows a plane to quickly dump fuel in a long distance pattern
+to land safely"). A T.O.R.E change for every heavy, whatever the real aircraft
+could do. It replaces B10's burn-off as the way a heavy loses weight in its
+hold.
+
+- One flight model function (`flight::State::dump_fuel`): one tick dumps
+  internal fuel at the internal capacity over 1,800 s (**fitted**, coordinator:
+  a full load in 30 minutes, a B-52 about 170 lb/s), never under the floor it
+  is given and never on the unlimited fuel cheat. It is deterministic and
+  holds no state but the fuel itself, which the checkpoint already carries.
+  The AI calls it; a player command can call it later.
+- An AI heavy dumps while in its B10 hold, down to its landing fuel and never
+  under the landing reserve (10 percent of capacity). It dumps only at or
+  above 5,000 ft over the ground, and never in a missile defence, in a
+  go-around's climb away, on a damaged return or at bingo fuel or below.
+- Recorded: the thought tree gives "dumping fuel to N lb" on the first tick;
+  the actor trace carries the target and the total dumped every tick; the
+  probe prints `dumped_lbs`.
+- No player key, command or wire message in 0.2.3 (John, 2026-12-27: "save
+  the player fuel dump for after 0.2.3 - add that to the roadmap"; see the
+  [roadmap](../ROADMAP.md#player-fuel-dump-after-023)).
+
+Measured (2026-12-27, UKR, calm, a full B-52 of 283,926 lb fuel and its
+16,588 lb of stores). On the real 5,532 ft runway: it held and dumped for
+1,394 s, 239,646 lb at about 172 lb/s, joined the pattern from 12,000 ft with
+no go-around, touched down at 112 kt with 39,109 lb (predicted 5,510 ft
+needed) and stopped with 1,129 ft left; parked 2,312 s after its landing
+began (before B10 and B11 it touched down at 164 kt and overran by 1,172
+ft). With a 7,000 ft notional runway (`--probe-runway-ft 7000`): held 510 s,
+dumped 86,373 lb, touched down at 147 kt with 191,317 lb and stopped with
+1,081 ft left; parked at 1,789 s.
+
+Fuel model: the dump takes internal fuel only. External tanks are not dumped
+(the plan's floor is internal), and fuel burnt meanwhile counts toward the
+landing fuel as usual. No conflict was found with the fuel model.

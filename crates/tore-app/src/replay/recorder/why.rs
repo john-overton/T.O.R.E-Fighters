@@ -1202,6 +1202,12 @@ fn airfield_reason(look: &Look) -> Option<String> {
     if let Some(order) = act.join_landing {
         return Some(format!("joining its leader's landing ({:?})", order.reason).to_lowercase());
     }
+    if let Some(dump) = act.fuel_dump.filter(|d| d.began) {
+        return Some(format!(
+            "too heavy to stop: dumping fuel to {:.0} lb",
+            dump.target_lbs
+        ));
+    }
     let sequence = act.airfield?;
     if let Some(object) = sequence.diverted_to {
         return Some(format!(

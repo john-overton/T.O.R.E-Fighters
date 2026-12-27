@@ -63,6 +63,7 @@ crate::checkpoint_struct!(Sequence {
     landing_fuel,
     next_runway_check,
     fuel_hold,
+    dumped_lbs,
 } shared { runway });
 
 crate::checkpoint_struct!(FuelHold {

@@ -927,6 +927,8 @@ pub struct Sequence {
     next_runway_check: u64,
     /// B10: holding until light enough to stop on the runway.
     fuel_hold: Option<FuelHold>,
+    /// B11: fuel dumped on this landing, lb.
+    dumped_lbs: f64,
 }
 
 impl Sequence {
@@ -1043,6 +1045,7 @@ impl Sequence {
             landing_fuel: None,
             next_runway_check: 0,
             fuel_hold: None,
+            dumped_lbs: 0.0,
         }
     }
 
@@ -1157,6 +1160,24 @@ impl Sequence {
     /// B10: the hold, while too heavy to stop on the runway.
     pub fn fuel_hold(&self) -> Option<&FuelHold> {
         self.fuel_hold.as_ref()
+    }
+
+    /// B11: dump down to this internal fuel now, lb: holding, and level in
+    /// the hold's orbit. The mission adds the aircraft's own conditions.
+    pub fn dump_target_lbs(&self) -> Option<f64> {
+        self.fuel_hold
+            .filter(|_| self.phase == Phase::Marshal && self.climb_away.is_none())
+            .map(|h| h.landing_fuel_lbs)
+    }
+
+    /// B11: count fuel dumped on this landing.
+    pub fn record_dump(&mut self, pounds: f64) {
+        self.dumped_lbs += pounds;
+    }
+
+    /// B11: fuel dumped on this landing, lb.
+    pub fn dumped_lbs(&self) -> f64 {
+        self.dumped_lbs
     }
 
     /// The traffic pattern, once planned (2026-12-27).
@@ -3109,7 +3130,7 @@ mod tests {
     #[test]
     fn a_heavy_too_heavy_for_its_runway_holds_until_light_enough() {
         // B10 (John 2026-12-27): it holds at 10,000 to 15,000 ft in a 20 nm
-        // band until it can stop.
+        // band until it can stop; B11 dumps the fuel there.
         let mut seq = landing();
         seq.phase = Phase::Marshal;
         let centre = [0., 12_000., -121_520.];
@@ -3123,6 +3144,7 @@ mod tests {
         assert_eq!(seq.phase(), Phase::Marshal);
         let hold = *seq.fuel_hold().expect("too heavy: it holds");
         assert_eq!((hold.landing_fuel_lbs, hold.centre), (150_000., centre));
+        assert_eq!(seq.dump_target_lbs(), Some(150_000.));
         let Control::Air(g) = step.command.control else {
             panic!("the hold is flown")
         };
@@ -3140,7 +3162,7 @@ mod tests {
         s.fuel_lbs = 149_000.;
         s.tick = 2_500;
         seq.step(&s);
-        assert!(seq.fuel_hold().is_none());
+        assert!(seq.fuel_hold().is_none() && seq.dump_target_lbs().is_none());
         s.tick = 3_200;
         seq.step(&s);
         assert_eq!(seq.phase(), Phase::Approach);
