@@ -2232,3 +2232,111 @@ class FollowThroughTests(unittest.TestCase):
     def test_a_mate_home_apart_is_caught(self):
         out = self.quick(["0x50000005", "0x50000004"], [0.017, 0.283], [18.0, 18.3], home=0.6, mate_home=9.0)
         self.assertTrue(any("not together" in p for p in s.follow_quick_problems(out)))
+
+
+def strike_run(events, releases=0, impacts=0, kills=0, profile="popup"):
+    """One driver run: setup, start, the given `(t, line)` events in order, the summary and done."""
+    out = [SETUP.format(skill=1, profile="none"),
+           f"ai-strike: PROFILE t=0.000 name={profile} requested=none note=chosen",
+           "ai-strike: start t=0.000 plane=0 range_ft=24304 alt_ft=1500 speed_kt=120"]
+    out += [line.format(t=f"{t:.3f}") for t, line in events]
+    if not releases:
+        out.append("ai-strike: no release")
+    out.append(f"ai-strike: summary t=300.000 ran_s=300.0 profile={profile} releases={releases} impacts={impacts} "
+               f"kills={kills} egress=no lost=no activity=In formation target_hp=0/200")
+    out.append("ai-strike: done")
+    return "\n".join(out)
+
+
+REL = "ai-strike: RELEASE t={t} n=1 weapon=X.JT station=1 alt_ft=1500 speed_kt=120"
+IMP = "ai-strike: IMPACT t={t} n=1 miss_ft=7.5 at=1,2,3"
+KIL = "ai-strike: KILL t={t} victim=0x50000001 category=0x0400 target=yes"
+HOME = "ai-strike: ACTIVITY t={t} name=In formation"
+
+
+def phase(name):
+    return "ai-strike: PHASE t={t} name=" + name
+
+
+class HeliFollowThroughTests(unittest.TestCase):
+    """HELICOPTER FOLLOW-THROUGH (0.2.3, John 2026-12-27): `ai-strike-heli-follow`."""
+
+    AT2 = strike_run([(0.008, phase("Attack")), (57.4, REL), (72.5, phase("Exit")), (72.5, IMP),
+                      (162.7, HOME)], releases=1, impacts=1)
+    MAV = strike_run([(0.008, phase("Attack")), (57.4, REL), (57.7, phase("Exit")), (63.7, IMP), (63.7, KIL),
+                      (122.5, phase("TurnBack")), (134.2, HOME)], releases=1, impacts=1, kills=1)
+
+    def test_guided_to_impact_and_home_from_the_exit_passes(self):
+        self.assertEqual(s.heli_follow_problems(self.AT2 + "\n" + self.MAV), [])
+
+    def test_a_turn_back_winchester_is_caught(self):
+        at2 = strike_run([(0.008, phase("Attack")), (57.4, REL), (72.5, phase("Exit")), (72.5, IMP),
+                          (162.7, phase("TurnBack")), (173.9, HOME)], releases=1, impacts=1)
+        problems = s.heli_follow_problems(at2 + "\n" + self.MAV)
+        self.assertTrue(any("turned back winchester" in p for p in problems), problems)
+
+    def test_an_exit_before_the_at2_lands_is_caught(self):
+        at2 = strike_run([(0.008, phase("Attack")), (57.4, REL), (58.0, phase("Exit")), (72.5, IMP),
+                          (162.7, HOME)], releases=1, impacts=1)
+        self.assertTrue(any("not guided" in p for p in s.heli_follow_problems(at2 + "\n" + self.MAV)))
+
+    def test_a_second_round_at_a_destroyed_target_is_caught(self):
+        rel2 = REL.replace("n=1", "n=2")
+        mav = strike_run([(0.008, phase("Attack")), (57.4, REL), (57.7, rel2), (58.0, phase("Exit")), (63.7, IMP),
+                          (63.7, KIL), (134.2, HOME)], releases=2, impacts=1, kills=1)
+        problems = s.heli_follow_problems(self.AT2 + "\n" + mav)
+        self.assertTrue(any("2 releases" in p for p in problems), problems)
+
+
+class SamCheckTests(unittest.TestCase):
+    """The SAM check (0.2.3, John 2026-12-27): `ai-strike-b52-defended-mk82` and `ai-strike-defended`."""
+
+    SITE = "ai-strike: SITE id=0x5000000f name=SA-6 class=SAM hp=100 target_ft=4000 start_ft=125520"
+    CALL = 'ai-strike: THREAT t={t} decision=threat_home target=0x50000001 ring=0x5000000f words="target defended, RTB"'
+    SHOT = "ai-strike: SHOT t={t} site=0x5000000f range_ft=62635 known=yes"
+
+    def b52(self, events, releases=0):
+        out = strike_run(events, releases=releases, profile="level")
+        return out.replace("ai-strike: start", self.SITE + "\nai-strike: start", 1)
+
+    def test_the_abort_before_the_first_launch_passes(self):
+        out = self.b52([(0.008, phase("Attack")), (91.0, phase("Exit")), (91.0, self.CALL), (96.0, self.SHOT)])
+        self.assertEqual(s.b52_defended_mk82_problems(out), [])
+        self.assertEqual(s.defended_column_problems(out), [])
+
+    def test_pressing_on_is_caught(self):
+        out = self.b52([(0.008, phase("Attack")), (96.0, self.SHOT), (140.0, REL)], releases=1)
+        problems = s.b52_defended_mk82_problems(out)
+        self.assertTrue(any("no threat call" in p for p in problems), problems)
+        self.assertTrue(any("released under the SA-6" in p for p in problems), problems)
+        self.assertTrue(s.defended_column_problems(out))
+
+    def test_an_abort_after_the_launch_is_caught(self):
+        out = self.b52([(0.008, phase("Attack")), (96.0, self.SHOT), (97.0, self.CALL)])
+        self.assertTrue(any("after the first launch" in p for p in s.b52_defended_mk82_problems(out)))
+
+    S6 = "ai-strike: SITE id=0x5000000b name=2S6 class=SAM hp=100 target_ft=6827 start_ft=80634"
+    S6_CALL = 'ai-strike: THREAT t={t} decision=threat_home target=0x50000001 ring=0x5000000b words="target defended, RTB"'
+    PLAN = "ai-strike: PLAN t={t} range_ft=35000 seconds=20.6 advance_ft=9559"
+    MAV_REL = "ai-strike: RELEASE t={t} n=1 weapon=AGM65G.JT station=1 alt_ft=20054 speed_kt=371 range_ft=33491"
+
+    def pair(self, mav_events, mk82_events, mav_pass=24956, mk82_pass=46721, releases=(1, 0)):
+        def one(events, near, n, kills):
+            out = strike_run(events, releases=n, impacts=n, kills=kills, profile="level")
+            out = out.replace("ai-strike: start", self.S6 + "\nai-strike: start", 1)
+            return out.replace("ai-strike: summary",
+                               f"ai-strike: SITEPASS id=0x5000000b name=2S6 closest_ft={near}\nai-strike: summary", 1)
+        return (one(mav_events, mav_pass, releases[0], 1) + "\n"
+                + one(mk82_events, mk82_pass, releases[1], 0))
+
+    def test_the_b52_pair_outside_the_2s6_ring_passes(self):
+        out = self.pair([(50.25, self.PLAN), (72.5, self.MAV_REL), (90.0, IMP), (90.5, KIL)],
+                        [(50.0, phase("Exit")), (50.0, self.S6_CALL)])
+        self.assertEqual(s.b52_2s6_problems(out), [])
+
+    def test_the_b52_bombing_inside_the_2s6_ring_is_caught(self):
+        out = self.pair([(50.25, self.PLAN), (72.5, self.MAV_REL), (90.0, IMP), (90.5, KIL)],
+                        [(90.1, REL.replace("X.JT", "MK82.JT")), (120.0, IMP)], mk82_pass=3544, releases=(1, 1))
+        problems = s.b52_2s6_problems(out)
+        self.assertTrue(any("released under the 2S6" in p for p in problems), problems)
+        self.assertTrue(any("inside its 23600 ft ring" in p for p in problems), problems)

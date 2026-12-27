@@ -122,7 +122,9 @@
 //!   docs/spec/ai-strike.md, "Stand-off reach" and "Stealth against threat
 //!   rings", SAM-3). With `--site-pass`: `SITEPASS id= name= closest_ft=F`
 //!   at the end of the run, how near the striker came to each hostile SAM
-//!   site (horizontal, a quarter-second sample), and `sam_ft=` on `BAY`
+//!   site (horizontal, a quarter-second sample), `SITEHOME id= name=
+//!   closest_ft=F` the same for its way home once its strike is over (SAM
+//!   check, 2026-12-27), and `sam_ft=` on `BAY`
 //!   lines, how far it was from the nearest one when the doors moved; and
 //!   `SITERING t= id= name= clean_ft=C ring_ft=R jammer=yes|no` when the
 //!   striker's picture first holds a hostile SAM site's ring or it moves by
@@ -839,6 +841,9 @@ struct Watch {
     /// The nearest the striker came to each hostile SAM site, by id, feet
     /// (horizontal, a quarter-second sample): `SITEPASS` lines.
     site_closest: BTreeMap<u32, f64>,
+    /// The same once its strike is over (home, or the strike dropped): the
+    /// way home's `SITEHOME` lines (SAM check, 2026-12-27).
+    site_home: BTreeMap<u32, f64>,
     /// The stand-off release plan last reported (`PLAN` lines), by its
     /// range, whole hundreds of feet.
     plan_reported: Option<i64>,
@@ -932,6 +937,7 @@ impl Watch {
             site_pass: false,
             steer_trace: false,
             site_closest: BTreeMap::new(),
+            site_home: BTreeMap::new(),
             plan_reported: None,
             rings_reported: BTreeMap::new(),
             break_ticks: 0,
@@ -1269,6 +1275,20 @@ fn observe(scene: &mut Scene, w: &mut Watch) {
     // angle off it, what the terrain hid, the height, speed and bank.
     if alive && let Some(actor) = scene.actor(w.plane) {
         let f = actor.flight();
+        // The way home after the strike (SAM check, 2026-12-27): how near it
+        // flies to each hostile SAM site once its strike is over, when the
+        // ground picture may be gone.
+        if w.site_pass && tick.is_multiple_of(30) && actor.strike().is_none_or(|s| s.home()) {
+            for site in state
+                .targets
+                .iter()
+                .filter(|row| row.category & 0x1000 != 0 && row.aircraft.is_none() && row.hp > 0)
+            {
+                let distance = horizontal(f.position, site.position);
+                let nearest = w.site_home.entry(site.id).or_insert(f64::INFINITY);
+                *nearest = nearest.min(distance);
+            }
+        }
         w.min_agl_ft = w
             .min_agl_ft
             .min(f.position[1] - scene.ground(f.position[0], f.position[2]));
@@ -3060,6 +3080,19 @@ pub(super) fn run(o: &Options, resources: &BTreeMap<String, Vec<u8>>) -> AppResu
     }
     let t = scene.seconds();
     let hp_end = scene.target_row().map(|r| r.hp);
+    // The nearest the striker came to each hostile SAM site on its way home
+    // (SAM check, 2026-12-27).
+    for (id, feet) in watch.site_home.iter().filter(|_| watch.site_pass) {
+        println!(
+            "ai-strike: SITEHOME id={id:#010x} name={} closest_ft={feet:.0}",
+            scene
+                .world
+                .combat
+                .ground_name(*id)
+                .unwrap_or("unnamed")
+                .replace(' ', "_"),
+        );
+    }
     // The nearest the striker came to each hostile SAM site (SAM-3).
     for (id, feet) in watch.site_closest.iter().filter(|_| watch.site_pass) {
         println!(
