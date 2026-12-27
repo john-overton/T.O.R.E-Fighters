@@ -307,11 +307,16 @@ impl AiMission {
             .enumerate()
             .filter(|(at, a)| *at != index && a.identity.side == side && a.identity.wing == wing)
             .filter(|(_, a)| a.strikes())
-            .filter_map(|(_, a)| a.strike.as_deref())
         {
+            let Some(mate) = mate.1.strike.as_deref() else {
+                // Tasked, not yet stepped: still on the strike.
+                facts.busy = true;
+                continue;
+            };
             facts.designator |= mate.is_designator();
             facts.carriers |= mate.is_carrier();
             facts.escort = facts.escort.or(mate.needs_spot());
+            facts.busy |= mate.on_strike();
         }
         facts
     }

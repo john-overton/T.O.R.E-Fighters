@@ -110,7 +110,7 @@ impl Strike {
     }
 
     /// The selected store is one a stand-off release is planned for.
-    fn stand_off_store(&self, cx: &Context<'_>) -> bool {
+    pub(super) fn stand_off_store(&self, cx: &Context<'_>) -> bool {
         match self.kind {
             Some(kind) if kind.seeker() => true,
             Some(StoreKind::Coordinate) => true,

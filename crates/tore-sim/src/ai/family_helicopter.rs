@@ -298,7 +298,13 @@ pub(super) fn step(s: &mut Strike, cx: &Context<'_>) -> Order {
         handling: Handling::PLAIN,
     };
     match s.phase {
-        Phase::Home | Phase::Defend | Phase::Regain | Phase::Lase => order,
+        // The fixed-wing follow-through's phases are never a helicopter's.
+        Phase::Home
+        | Phase::Defend
+        | Phase::Regain
+        | Phase::Lase
+        | Phase::Assess
+        | Phase::Egress => order,
         Phase::HoldOff => Order {
             steer: s
                 .heli

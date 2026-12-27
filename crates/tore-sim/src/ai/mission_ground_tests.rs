@@ -850,6 +850,7 @@ fn strike_inputs() -> crate::ai::strike::Inputs {
         solution: None,
         lase: crate::ai::strike::LaseInputs::default(),
         shots: Default::default(),
+        in_flight: Vec::new(),
     }
 }
 

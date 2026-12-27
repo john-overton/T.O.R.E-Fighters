@@ -126,6 +126,10 @@ pub struct WingFacts {
     pub carriers: bool,
     /// The target of such a member that has chosen it.
     pub escort: Option<u32>,
+    /// A wing member is still on the strike (not done, not waiting for the
+    /// wing): one that is done waits for it before it goes home (John,
+    /// 2026-12-27).
+    pub busy: bool,
 }
 
 /// One lase in progress.
@@ -372,6 +376,18 @@ impl Strike {
         if done {
             self.lase = None;
             if own {
+                // Guided to impact with nothing left to attack with: out
+                // of the rings and home, not the exit and a turn back
+                // (John, 2026-12-27).
+                if self.follows_through(cx) && self.winchester(cx) {
+                    self.go_home(cx);
+                    let steer = (self.phase == Phase::Egress).then(|| self.egress_steer(cx));
+                    return Some(Order {
+                        steer,
+                        release: None,
+                        activity: Some(Activity::ReturningToBase),
+                    });
+                }
                 self.exit(cx);
                 let order = Order {
                     steer: Some(self.exit_steer(cx, target_at)),

@@ -174,6 +174,7 @@ impl World {
                 solution: None,
                 lase: LaseInputs::default(),
                 shots: Shots::default(),
+                in_flight: Vec::new(),
             },
         }
     }

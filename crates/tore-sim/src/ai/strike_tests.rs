@@ -142,6 +142,7 @@ pub(super) fn inputs(stores: Vec<Store>, solution: Option<Solution>) -> Inputs {
         solution,
         lase: LaseInputs::default(),
         shots: Shots::default(),
+        in_flight: Vec::new(),
     }
 }
 
@@ -1169,7 +1170,7 @@ fn the_hold_is_not_judged_finished_in_its_first_two_seconds() {
 }
 
 #[test]
-fn a_carrier_without_a_designator_exits_after_its_release() {
+fn a_carrier_without_a_designator_watches_its_round_after_its_release() {
     let mut world = lasing_world(None);
     world.inputs.lase.spot_targets = vec![TARGET];
     world.own = own([0., 8_000., 6_000.], 600.);
@@ -1179,9 +1180,19 @@ fn a_carrier_without_a_designator_exits_after_its_release() {
         ..solution(TARGET_AT, [0., 0., 0.], true)
     });
     let mut strike = Strike::new(9);
-    strike.step(&world.context(0));
-    strike.step(&world.context(1));
-    assert_eq!(strike.phase(), Phase::Exit);
+    let first = strike.step(&world.context(0)).release.is_some();
+    assert!(first || strike.step(&world.context(1)).release.is_some());
+    // A buddy's spot guides it: no hold. Since FOLLOW-THROUGH (John,
+    // 2026-12-27) the pass stays on for the store's cadence and then, with
+    // enough flying at the target, it watches the bomb land.
+    assert_eq!(strike.laser_target(), None);
+    world.inputs.in_flight = vec![InFlight {
+        target: TARGET,
+        own: 1,
+        covered: true,
+    }];
+    strike.step(&world.context(31));
+    assert_eq!(strike.phase(), Phase::Assess);
     assert_eq!(strike.laser_target(), None);
 }
 
@@ -1285,6 +1296,7 @@ fn a_designator_with_nothing_to_drop_lases_for_its_wings_carriers() {
         designator: false,
         carriers: true,
         escort: None,
+        busy: false,
     };
     // At the choice there is nothing to strike with: it waits for the
     // carriers rather than going home.
@@ -1296,6 +1308,7 @@ fn a_designator_with_nothing_to_drop_lases_for_its_wings_carriers() {
         designator: false,
         carriers: true,
         escort: Some(TARGET),
+        busy: false,
     };
     let order = strike.step(&cx);
     assert_eq!(strike.phase(), Phase::Lase);
@@ -1337,6 +1350,7 @@ fn a_designator_that_has_stores_of_its_own_strikes_with_them() {
         designator: false,
         carriers: true,
         escort: Some(TARGET),
+        busy: false,
     };
     strike.step(&cx);
     assert_eq!(strike.phase(), Phase::Attack);

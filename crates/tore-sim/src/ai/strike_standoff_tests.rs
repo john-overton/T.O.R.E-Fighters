@@ -84,18 +84,31 @@ fn a_seeker_leaves_from_outside_a_known_ring_covering_its_target() {
     let order = strike.step(&world.context(3));
     assert!(order.release.is_some());
     assert!(horizontal(world.own.position, SAM_AT) > SAM_REACH_FT + 2_000.);
-    // Then it turns away from the target, and opens past the plan's range,
-    // its turn and the stand-off exit before it turns back.
-    assert_eq!(strike.phase(), Phase::Exit);
-    assert!((strike.exit_heading_deg - 180.).abs() < 1e-9);
     assert!(strike.standoff_until.is_some_and(|t| t > 3 + 28 * 120));
-    let open = 28_500. + plan.advance_ft + STANDOFF_EXIT_FT;
-    at(&mut world, open - 100.);
-    strike.step(&world.context(4));
-    assert_eq!(strike.phase(), Phase::Exit, "not yet far enough");
-    at(&mut world, open + 100.);
-    strike.step(&world.context(5));
-    assert_eq!(strike.phase(), Phase::TurnBack);
+    // Since FOLLOW-THROUGH (John, 2026-12-27) the pass stays on for the
+    // store's cadence; with enough flying at the target it then watches the
+    // round land, turning away from the target and holding past the plan's
+    // range and its turn.
+    assert_eq!(strike.phase(), Phase::Attack);
+    let steer = watching(&mut world, &mut strike, 3);
+    assert!((steer.heading_deg - 180.).abs() < 1e-9);
+    assert_eq!(strike.assess_ft, Some(28_500. + plan.advance_ft));
+}
+
+/// The host says enough flies at the target once the store's cadence has
+/// passed since a release at `tick`: the striker watches. Its steer.
+fn watching(world: &mut World, strike: &mut Strike, tick: u64) -> super::super::Steer {
+    world.inputs.in_flight = vec![super::super::InFlight {
+        target: TARGET,
+        own: 1,
+        covered: true,
+    }];
+    let steer = strike
+        .step(&world.context(tick + 30))
+        .steer
+        .expect("a steer");
+    assert_eq!(strike.phase(), Phase::Assess);
+    steer
 }
 
 #[test]
@@ -132,9 +145,10 @@ fn with_no_defence_covering_the_target_the_pass_is_as_before() {
         s.due = true;
     }
     assert!(strike.step(&world.context(3)).release.is_some());
-    // The exit is straight on, as before.
-    assert_eq!(strike.phase(), Phase::Exit);
-    assert!(strike.exit_heading_deg.abs() < 1e-9);
+    // It watches the round land from where it released, circling (since
+    // FOLLOW-THROUGH, John, 2026-12-27; before, the exit straight on).
+    let steer = watching(&mut world, &mut strike, 3);
+    assert!((steer.heading_deg - 90.).abs() < 1e-9);
 }
 
 // Update SA6-ABORT (0.2.3; T.O.R.E opinionated change requested by John on
@@ -319,8 +333,8 @@ fn a_usual_release_outside_the_ring_keeps_its_point_and_turns_away_after_it() {
     assert_eq!(strike.step(&world.context(2)).release, None);
     at(&mut world, 8_600.);
     assert!(strike.step(&world.context(3)).release.is_some());
-    assert_eq!(strike.phase(), Phase::Exit);
-    assert!((strike.exit_heading_deg - 180.).abs() < 1e-9);
+    let steer = watching(&mut world, &mut strike, 3);
+    assert!((steer.heading_deg - 180.).abs() < 1e-9);
 }
 
 // Stealth against threat rings (SAM-3, 2026-11-16): the ring a radar site
@@ -429,7 +443,7 @@ fn a_stealth_striker_releases_at_its_plan_from_outside_the_smaller_ring() {
     assert!(
         d > BAND_FT * 0.2 + threat::RING_MARGIN_FT && d < SAM_REACH_FT + threat::RING_MARGIN_FT
     );
-    assert_eq!(strike.phase(), Phase::Exit);
+    watching(&mut world, &mut strike, 3);
 }
 
 #[test]
