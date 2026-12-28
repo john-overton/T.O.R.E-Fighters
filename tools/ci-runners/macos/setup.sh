@@ -2,7 +2,7 @@
 # Installs a GitHub Actions runner on an Apple Silicon Mac for one of the
 # macOS jobs (docs/CI-RUNNERS.md):
 #
-#   tools/ci-runners/macos/setup.sh arm64  <registration token>   # macos-14 jobs
+#   tools/ci-runners/macos/setup.sh arm64  <registration token>   # macos-15 jobs
 #   tools/ci-runners/macos/setup.sh x86_64 <registration token>   # macos-15-intel jobs
 #
 # arm64 runs natively. x86_64 is the Intel runner under Rosetta: its runner
@@ -22,7 +22,7 @@ python_version="${TORE_PYTHON:-3.14.9}"
 python_tag="${TORE_PYTHON_BUILD:-20261021}"
 
 case "$arch" in
-    arm64) runner_arch=arm64; rust_host=aarch64-apple-darwin; label=tore-macos-14; run=(env) ;;
+    arm64) runner_arch=arm64; rust_host=aarch64-apple-darwin; label=tore-macos-15; run=(env) ;;
     x86_64) runner_arch=x64; rust_host=x86_64-apple-darwin; label=tore-macos-15-intel; run=(arch -x86_64) ;;
     *) echo "arch must be arm64 or x86_64" >&2; exit 2 ;;
 esac

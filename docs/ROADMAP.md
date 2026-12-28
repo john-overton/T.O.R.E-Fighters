@@ -880,7 +880,7 @@ cap; and decide whether AI launch gates should use the speed-aware estimate.
 These are deferred decisions, not changes authorized by the cost optimization.
 
 A new model changes simulation results. Update the behaviour spec first, then
-review guard references and golden fingerprints, including [CI on `macos-14`](../.github/workflows/ci.yml#L23).
+review guard references and golden fingerprints, including [CI on `macos-15`](../.github/workflows/ci.yml#L23).
 Plan a protocol bump from the current **54**
 ([wire/mod.rs:255](../crates/tore-session/src/wire/mod.rs#L255)), and review the
 [missile checkpoint layout, missiles_checkpoint.rs:43](../crates/tore-sim/src/combat/missiles_checkpoint.rs#L43)
