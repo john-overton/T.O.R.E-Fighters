@@ -39,6 +39,11 @@ for example the MacBook while it travels; a job for an absent self-hosted
 runner waits in the queue rather than failing. The `release` job that publishes
 a tag's packages always runs on GitHub.
 
+Update (2026-12-28): everything runs on GitHub again (John: "Lets just run the
+jobs on github instead of on the local machine"), so the variable is deleted.
+GitHub had also dropped the Windows and Mac registrations, as it does for
+runners that stay away for a while: register them again before listing them.
+
 On a self-hosted runner the checkout keeps cargo's `target/` folder
 (`clean: false`, then `git clean -ffdx -e /target/`), so every other untracked
 file, `dist/` included, is gone before a job starts, as on a hosted runner.
