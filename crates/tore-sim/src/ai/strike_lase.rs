@@ -126,6 +126,17 @@ pub struct WingFacts {
     pub carriers: bool,
     /// The target of such a member that has chosen it.
     pub escort: Option<u32>,
+    /// A wing member is still on the strike (not done, not waiting for the
+    /// wing): one that is done waits for it before it goes home (John,
+    /// 2026-12-27).
+    pub busy: bool,
+    /// Where a striker whose strike is over flies when the mission flies
+    /// it by formation or its return to base rather than a landing
+    /// sequence: its AI leader's position, or for a leader its home point.
+    /// `None` when a landing sequence takes it (that routes round the rings
+    /// itself), a human leads its wing, or its strike is not over (SAM
+    /// check, 2026-12-27).
+    pub rejoin: Option<Vector>,
 }
 
 /// One lase in progress.
@@ -372,11 +383,25 @@ impl Strike {
         if done {
             self.lase = None;
             if own {
+                // Guided to impact with nothing left to attack with: out
+                // of the rings and home, not the exit and a turn back
+                // (John, 2026-12-27).
+                if self.follows_through(cx) && self.winchester(cx) {
+                    self.go_home(cx);
+                    let steer = (self.phase == Phase::Egress).then(|| self.egress_steer(cx));
+                    return Some(Order {
+                        steer,
+                        release: None,
+                        activity: Some(Activity::ReturningToBase),
+                        homeward: false,
+                    });
+                }
                 self.exit(cx);
                 let order = Order {
                     steer: Some(self.exit_steer(cx, target_at)),
                     release: None,
                     activity: Some(Activity::Attacking),
+                    homeward: false,
                 };
                 return Some(order);
             }
@@ -396,6 +421,7 @@ impl Strike {
                 steer: Some(self.exit_steer(cx, Some(target_at))),
                 release: None,
                 activity: Some(Activity::Attacking),
+                homeward: false,
             });
         }
         let steer = self.lase_steer(cx, target_at, sensor);
@@ -403,6 +429,7 @@ impl Strike {
             steer: Some(steer),
             release: None,
             activity: Some(Activity::Attacking),
+            homeward: false,
         })
     }
 

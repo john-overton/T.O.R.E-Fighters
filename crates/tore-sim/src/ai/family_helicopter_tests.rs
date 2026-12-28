@@ -357,14 +357,19 @@ fn aware_of_a_ring_it_holds_off_outside_it_and_resumes_once_sead_kills_the_site(
 #[test]
 fn after_three_minutes_with_nothing_outside_the_rings_it_goes_home() {
     use crate::ai::helicopter_threat::{Decision, HOLD_WAIT_TICKS};
-    let world = defended_world();
+    let mut world = defended_world();
     let mut strike = Strike::new(3);
     strike.step(&world.context(1));
     strike.step(&world.context(HOLD_WAIT_TICKS));
     assert_eq!(strike.phase(), Phase::HoldOff, "not quite three minutes");
     strike.step(&world.context(1 + HOLD_WAIT_TICKS));
-    assert_eq!(strike.phase(), Phase::Home);
     assert_eq!(call(&strike), Some(Decision::Home));
+    // Still inside the ring it knows (it never flew here): out of it first
+    // (the follow-through's egress, John 2026-12-27), then home.
+    assert_eq!(strike.phase(), Phase::Egress);
+    world.own.position = [-40_000., 1_500., 0.];
+    strike.step(&world.context(2 + HOLD_WAIT_TICKS));
+    assert_eq!(strike.phase(), Phase::Home);
 }
 
 #[test]

@@ -1796,3 +1796,218 @@ Update (SA6-ABORT, 2026-12-19) to the SAM-3 run notes above ("A B-52 and an F-15
 as before") and to the "As before" row of [Stand-off reach](#stand-off-reach) ("no reliable range within the store's
 reach that stands clear"): since 0.2.3 a land site's ring that leaves no such range makes the target defended, see this
 section.
+
+## Update FOLLOW-THROUGH (2026-12-27): watch the result, re-attack, winchester and the way home
+
+**T.O.R.E opinionated change requested by John on 2026-12-27**, from his replay of 2026-12-24 (Ukraine, a Gripen
+Quick Mission): a B-52 fired eleven AGM-84E at one factory in half a second and turned for home before it fell. John:
+"The plane should continue its attack monitoring success, and if it is safe to continue the attacking do so. If it is
+successful and doesn't have any other targets to destroy then head back to base." On winchester: "if they need to guide
+the weapon they stay in target, but if the weapon is fire and forget and the plane is winchester they egress then head
+home." The rules below are his; every number and every way of doing them is an agent decision (labelled). This adds
+to [Egress, re-attack and going home](#egress-re-attack-and-going-home) and [Stand-off reach](#stand-off-reach); the
+diagram there does not show the new `Assess` and `Egress` phases.
+
+**Retail.** No retail evidence was found for an AI that counts its rounds in flight or watches them land: retail's
+in-flight test is the per-weapon guided flag ([B45](../formats/ai.md#seeker-signature-and-store-selection-follow-through)).
+Nothing here is retail.
+
+**Why the B-52 fired eleven.** The strike's "a guided round of mine is in flight" test read the round's missile
+guidance, which only the `Rules::Spec` missile model sets. New worlds fly `Rules::Energy`, where the AI's seeker rounds
+carry their target and no guidance, so the test was always false. The B-52 released from 10 nm, already past a heavy's
+50,000 ft exit distance, so each release went Exit, Turn back, Attack and released again two ticks later. The first
+Harpoon killed the factory at 3:33.7; nine lost their target and one destroyed another factory.
+
+**The rules.**
+
+| Rule | Value | Label |
+| --- | --- | --- |
+| Who | Fixed-wing strikers flown by the AI's strike rules: fighter, attack and heavy classes. Not helicopters, the AC-130 or a human's takeover, which keep their own rules | opinionated (agent, from the brief) |
+| Rounds in flight | The host counts every guided round (seeker, radar and anti-radiation missiles, laser, coordinate and command stores) of the striker's wing flying at a ground target, by the target it was released at (the round's own target or the ledger's aim). It tells the striker how many are its own and whether, all hitting, they would destroy the target: their direct-hit damage against the target's class summed against its hit points left. A wing hears its mates' launches; nothing outside the wing is counted, and no hidden knowledge is used | rule opinionated (John, 2026-12-27); the wing's rounds and the direct-hit sum opinionated (agent) |
+| Only what the target needs | A guided round leaves only while the rounds already flying would not destroy the target. A pass with a fire-and-forget guided store (a seeker, a coordinate store, a laser store on another's spot) stays on after its release and fires again at the store's cadence until they would: a factory (100 hit points, an AGM-84E does 100) gets one, the Krivak (500) gets two. A target covered by rounds in flight is not chosen | opinionated (John, 2026-12-27; the cadence and the covered target agent) |
+| Watch (`Assess`) | With enough rounds away and stores left it holds off the target until they land: a level left-hand circle about the target at its cruise height, at least its release range plus its turn's advance and two turn radii out, outside every known ring (inside one, the shortest way out first). It waits for its own rounds' time of flight plus 5 s at most, and at least 2 s. Another target that still needs rounds may be attacked meanwhile | rule opinionated (John, 2026-12-27); the circle, the 5 s and the 2 s fitted (agent) |
+| Then | Target still standing and no round left at it: attack it again (a new pass). Target destroyed: the next target, with the usual choice. None left: home | opinionated (John, 2026-12-27) |
+| Safe to go on | Before a new pass, a re-attack at the exit distance or the next target: the [safe](#egress-re-attack-and-going-home) test's no warning in 10 s and no hostile fighter inside 15 nm, and no known land missile site covering the target unless the store in hand stands off (its pass plans a release outside the rings, [stand-off reach](#stand-off-reach)). Damage and bingo fuel already send it home first. Not safe: it leaves now | rule opinionated (John, 2026-12-27); the test reused (agent) |
+| Winchester, guided by itself | A laser store on its own spot (the [lasing](#lasing) hold) is guided to impact; then, with nothing left, the egress below instead of the exit and turn back | opinionated (John, 2026-12-27) |
+| Winchester, fire and forget | Its last round away, it turns out at once: the egress below. Its late hits are still credited | opinionated (John, 2026-12-27) |
+| Egress (`Egress`) | Inside a known threat ring it flies out by the shortest way: of 36 headings 10 degrees apart, the one whose straight line leaves every ring soonest (walked in 1,000 ft steps out to 300,000 ft, ties to the smallest turn), kept unless another is shorter by 2,000 ft, worked again every half second, at maximum speed, climbing as the exit does. Outside every ring it is home, and the mission's landing begins only then. No ring known: home at once | rule opinionated (John, 2026-12-27); the geometry fitted (agent) |
+| The wing goes home together | A member that is done waits while a wing mate is still on the strike: outside the rings, a level left-hand circle at its cruise speed. When the last is done they go home on the same step | plan A6 approved by John on 2026-12-27; the waiting opinionated (agent) |
+
+**Checkpoint.** The strike gains the watch's end tick and circle radius (`assess_until`, `assess_ft`) after `leaving`,
+and the phases `Assess` 10 and `Egress` 11. Rounds in flight are not stored: the host works them out each step from
+the projectiles and the ledger. No random draw and no tick order changed. `SIMULATION_VERSION` 12 and
+`PROTOCOL_VERSION` 84 do not move; the wire is unchanged.
+
+**Driver.** `--follow-through` keeps a run going until the striker's strike is over and no round of its flies;
+`--sole-store` empties every other station but the guns, so the fitted store is all the aircraft has;
+`--quick-wing-load` fits a Quick Mission wing mate with the striker's store; `MATE t= plane= phase=` reports a wing
+mate's strike phase when it changes ([driver](../testing/lane-flight.md#ai-strike-driver)).
+
+**What the B-52 does now** (`ai-strike-b52-quick-agm84`, the replay's Quick Mission factories with twelve AGM-84E):
+one Harpoon at factory 0x50000005 at 0.02 s, a watch, one at 0x50000004 at 0.28 s (the first still flying), each
+destroying its factory at 18.1 and 18.4 s. A missile warning then makes it unsafe to go on and it goes home at 0.54 s,
+its wing mate (waiting, winchester) with it. Before, it fired eleven at one factory.
+
+**Measured in the targeted battery** (every `ai-strike-*` and `surface-sam*` scenario, the strike determinism and the
+ground and A-G replays, against base 9d4ae9bf): before, 98 of 98 pass. After, 95 of 102 on the first run (the 98
+and four new scenarios); the seven that failed are the outcome changes below, and with their checks updated (and the
+quick wings given `--quick-wing-load`) a rerun of those, the changed `ai-strike-b52-quick-wing` and the new
+`ai-strike-wing-home-together` passes 9 of 9. The strike determinism and every replay scenario pass unchanged. The
+scenarios whose outcome changed:
+
+- AS-16 against the Krivak (`ai-strike-tu160-antiship`, `ai-strike-tu95-antiship`, `-antiship-beams`,
+  `ai-strike-tu26-as16`): two AS-16 now leave 0.25 s apart (350 of the Krivak's 500 hit points each) and the Krivak is
+  destroyed; before, one hit and left it with 150. The checks now want two and the kill.
+- Two-Harpoon antiship runs (`ai-strike-b52-antiship`, `-f111-antiship`, `-tu26-antiship`, `-su34-antiship`): the same
+  two releases and kill; winchester inside the fleet's rings, the striker now egresses and goes home instead of flying
+  on toward the fleet (the B-52 closes to 72,941 ft, before 54,949). Checks unchanged.
+- The Quick Mission heavy wings (`ai-strike-b52-quick-wing`, `-tu160-quick-wing`, `-tu95-quick-wing`): the second
+  aircraft's default stand-off load now puts one round on each factory, so the Mk 82 striker found nothing left and
+  released nothing. The Tu-160 then went home and was lost on its landing at 377.7 s (the landing, not this change, is
+  the other half of John's request of 2026-12-27). These runs now fit the mate with the same Mk 82
+  (`--quick-wing-load`) and pass unchanged; the default-load case is `ai-strike-wing-home-together`.
+- A stand-off round watched rather than flown over (`ai-strike-maverick`, `-f111-maverick`, `-jdam`, `-laser-buddy`,
+  `-tu160-as16-tank`, `-stealth-b2-bay`): the same release, impact and kill; the striker circles outside the target's
+  reach (closest 10,000 to 25,600 ft, before 500 to 24,200) and goes home after the kill instead of turning back.
+- `ai-strike-stealth-sa6`: the F-117 watches its Maverick and goes home; it no longer flies its exit over the SA-6
+  (closest 21,000 ft, before 1,303). The check now wants it outside the 18,000 ft ring it plans with.
+- Smaller: `ai-strike-f117` and `ai-strike-su34-quick-wing` report a different `fall_s` (the driver counts every laser
+  bomb of the run guiding, the wing mate's too, and the mate now flies differently); `ai-strike-tu26-quick-wing` and
+  `ai-strike-stealth-control-2s6` differ in timing and closest approach only.
+
+**Not changed, reported.** Helicopters use the same in-flight test (the round's guidance) and so do not see their own
+seeker rounds under the energy missile rules either; they were left alone (brief). The way home after the egress is the
+mission's (the landing sequence is another agent's work).
+
+## Update HELICOPTER FOLLOW-THROUGH and SAM CHECK (2026-12-27)
+
+**John's words (2026-12-27):** "Yes lets make the same changes for helicopters as well. As far as the standoff stuff,
+no lets keep the AI as is, it should preserve itself. If something can't be attacked due to SAM coverage and the bomber
+is aware of it, it should try to escape at a safe distance. If it can attack outside attack range that is fine." The
+rules below are his; every number and every way of doing them is an agent decision (labelled). Retail: as for the
+[follow-through](#update-follow-through-2026-12-27-watch-the-result-re-attack-winchester-and-the-way-home), nothing here
+is retail.
+
+**John's decision on a striker that is not safe (2026-12-27).** A fixed-wing striker that finds it is not safe to go on
+(a warning in the last 10 s, a hostile fighter inside 15 nm, or a known land missile site over the target for a store
+that cannot stand off) goes home for good, as the follow-through built it: there is no pause and resume. The Quick
+Mission B-52 that goes home at 0.54 s on a missile warning (`ai-strike-b52-quick-agm84`) stays. Label: opinionated (John,
+2026-12-27: "no lets keep the AI as is, it should preserve itself").
+
+This update supersedes two earlier notes: the follow-through's "Not changed, reported" note on helicopters (they now
+follow through, below) and the SA6-ABORT "Unchanged" row for unguided bombs, rockets and guns (a fixed-wing striker with
+them no longer presses into a known SAM's ring, below). Both earlier notes stand as the record of what was built then.
+
+### Helicopters
+
+Before this update a helicopter kept its own in-flight test: the host's guidance test (`guided_in_flight`), which under
+`Rules::Energy` never sees an AI seeker round (it carries a target and no guidance), so a helicopter with a seeker store
+could fire a second round at a target the first was about to destroy, and turned back over the target when winchester.
+Module `tore_sim::ai::strike::helicopter::follow`.
+
+| Rule | Value | Label |
+| --- | --- | --- |
+| Who | AI helicopters (the helicopter class), not a human's takeover. The AC-130 keeps its own rules | opinionated (John, 2026-12-27; the scope from the brief) |
+| Its own rounds | A round of its own is in flight when the host's guidance test says so or the host's count of the rounds flying at the target ([rounds in flight](#update-follow-through-2026-12-27-watch-the-result-re-attack-winchester-and-the-way-home)) has one of its own: the count sees a seeker round under the energy rules | fitted (agent) |
+| Only what the target needs | No guided round leaves while the rounds already flying at the target (its own and its wing mates') would destroy it if they hit, and a target so covered is not chosen. A store it guides (the AT-2's command link, a laser store on its own designator's spot) still leaves one round a pass and holds the line until it lands. A fire-and-forget store (a seeker, a radar missile, a laser store on another's spot) stays in the pass's release window after its release and fires again at the store's cadence until enough fly, then the pass ends; it no longer holds the guide segment for a round that needs nothing from it | rule opinionated (John, 2026-12-27); the split by store fitted (agent) |
+| Covered on the way in | Before its first release a pass whose target becomes covered (a wing mate's rounds) chooses again at once: another target, or the watch | opinionated (agent) |
+| Watch (`Assess`) | With stores left and every target it could attack covered by rounds in flight, it circles on the hold-off's circle (3,000 ft radius, masked 200 ft over the highest ground, its strike speed; the centre the hold-off's nearest point clear of every ring it knows) until they land: their time of flight from where it is (the store's table, else 1,000 ft/s) plus 5 s at most, 2 s at least. A target that needs a round is chosen at once | rule opinionated (John, 2026-12-27); the circle reused, the times fitted (agent) |
+| Then | Target standing and no round left at it: the choice again (a new pass). Destroyed: the next target. None left: home | opinionated (John, 2026-12-27) |
+| Safe to go on | Its own threat rules, unchanged: a warning or a threatening fighter sends it to its break and masked run, and once quiet it resumes at the ingress; a ring it knows decides the pass or the hold-off. The fighters' safe test is not added | opinionated (agent, the brief: "its existing resume after a threat stays") |
+| Winchester, a round it guides | The AT-2 is held to impact (the guide segment), then its own exit (away from the target, masked, round the rings); at the exit's end it goes home without turning back over the target | opinionated (John, 2026-12-27) |
+| Winchester, fire and forget | Its last round away, the pass ends at once and it flies its own exit; at the exit's end home, without turning back | opinionated (John, 2026-12-27) |
+| Home (`Egress`) | Done (winchester, nothing left, everything left inside rings after the three-minute hold-off, or the fighters' safe test failing at the exit's end): inside a ring it knows, straight out of it, masked at its strike speed; then home. A wing mate still on the strike: it waits on the hold-off's circle outside the rings and goes home with the last one | rule opinionated (John, 2026-12-27; the plan's A6 for the wing); the shapes reused (agent) |
+
+**Checkpoint.** No new field: the watch uses the strike's `assess_until` and the hold-off's centre (`heli.hold`), and
+the phases `Assess` 10 and `Egress` 11, all already checkpointed. `SIMULATION_VERSION` 12 and `PROTOCOL_VERSION` 84 do
+not move.
+
+### SAM-covered targets, fixed wing (the check of 2026-12-27)
+
+What was verified, and what was changed where a gap was found. Only the striker's own picture counts (briefed, seen by
+its sensors, remembered, a radar that locked it, a launch at it or at a friendly it sees); a site it does not know
+changes nothing (unit test `a_sam_it_does_not_know_changes_nothing`).
+
+**The margins.** A ring is the site's launch reach for the aircraft that plans (held to the range its radar sees that
+aircraft at, and to its jammer's burn-through), plus 2,000 ft (`RING_MARGIN_FT`). A target is covered when it lies inside
+the launch reach itself (2,000 ft inside the ring's edge). Leaving a defended target it flies straight away from the
+site until it is outside the ring, so 2,000 ft beyond the launch reach; the egress walks its way out in 1,000 ft steps
+and is outside every ring at 2,000 to 3,000 ft beyond the reach. The way home on the airfield sequence goes round the
+rings. No margin beyond the ring's edge is added after it is out. Label: fitted (agent), unchanged.
+
+| Point | Before | Now | Label |
+| --- | --- | --- | --- |
+| (a) A target a known SAM covers, no release from outside: stand-off stores | Not attacked ([SA6-ABORT](#update-sa6-abort-2026-12-19-defended-targets)): another target or out of the ring | Unchanged | opinionated (John, 2026-12-19) |
+| (a) The same, unguided stores (bombs, rockets, a gun) | Pressed into the ring on the first pass ([SA6-ABORT](#update-sa6-abort-2026-12-19-defended-targets), "Unchanged"); since the follow-through it went home only at the turn back | Not attacked: a known land site whose missiles reach the target makes it defended unless a level pass's release from here (the host's impact if released now: the bombs' throw ahead of it) and its turn away (two turn radii) stand outside every ring; any other pass releases over the target, inside the ring. Then the SA6-ABORT way: another target, or out of the ring, "Target defended, RTB". A gun's ring or a ship's does not count | rule opinionated (John, 2026-12-27); missiles only, ships out, the throw test opinionated (agent) |
+| (a) Choosing before the ring | The pass was chosen 10 nm from the target, so a ring wider than that was flown into first | In the ingress a striker also chooses once the edge of a known land ring over its target is within two turn radii (or it is inside already), so the stand-off plan or the defended target is decided outside the ring | fitted (agent) |
+| (a) Already inside when it learns the site | Straight away from the site (the shortest way out of one ring), then home | Unchanged; a defence it must fly first (a launch) still turns it, as before | opinionated (agent), unchanged |
+| (b) A target it can hit from outside: the release | Planned and released outside every ring ([stand-off reach](#stand-off-reach)), then the exit away from the target | Unchanged | opinionated (John, 2026-10-29) |
+| (b) Afterwards: the watch's circle | A circle about the target at the release range, which could cut into a ring that does not cover the target | The circle bends round a ring: the nearest heading (10 degree steps) whose next two turn radii stay outside every ring | fitted (agent) |
+| (b) Afterwards: waiting for the wing outside the rings | A level left-hand turn where it came out, which could carry it back in at the ring's edge | The same bend round the rings | fitted (agent) |
+| (c) Only its own picture | The rings come from its picture only | Unchanged | opinionated (John, 2026-10-29) |
+
+**Open, for John.**
+
+- Rings ignore height: a B-52 at 30,000 ft now leaves a target that a shoulder-fired team it knows covers, as the safe
+  test already did at the turn back. A height band on the rings is a design question.
+- Attack jets with bombs, rockets or the gun now leave SAM-covered targets too (the F/A-18D of `ai-strike-defended`):
+  John's words name the bomber; the coordinator's brief names fixed wing. The pop-up chosen under threat Missiles is now
+  flown only where the SAMs cover the release run but not the target.
+- With no home runway the mission puts a striker that is done in formation on its leader (or a leader holds at its
+  home point), and that flight does not read rings: in the B-52 Mk 82 run against the 2S6 it then flew within 4,691 ft
+  of the site (`SITEHOME`). With a runway the way home goes round the rings. Formation flying is the mission's, not
+  changed here.
+- 2,000 ft beyond the launch reach is the whole margin after leaving.
+
+## Update SAM CHECK CORRECTIONS (2026-12-27): heavies only, height, the way home
+
+The coordinator's corrections of the same day to the [SAM check](#sam-covered-targets-fixed-wing-the-check-of-2026-12-27),
+on John's words "keep the AI as is" and "the bomber", and "it should try to escape at a safe distance". This section
+supersedes the SAM check's rows and open items it names; they stand as the record of what was built first.
+
+**Heavies only.** The defended-target rule for unguided stores and the early choice at a known ring's edge apply to
+the heavy class only. Fighters and attack aircraft choose their pass as they did before the SAM check (6cf11584): the
+F/A-18D of `ai-strike-defended` flies its pop-up under the column's SAMs again. The watch and wait circles' bend round
+the rings stays for all fixed wing. Label: opinionated (the coordinator, 2026-12-27, on John's words).
+
+**Height.** A site's records give the highest above the launcher each weapon may engage: the launch zone's (`zone1`)
+maximum relative altitude, and the surface launch gate holds every launch to it, under the energy rules too (they lift
+only the range). Some values (spec-derived, the records): 2S6 9,500 ft (SA-19) and 9,000 ft (guns), SA-7 6,000,
+SA-13 10,000, SA-9 and SA-14 15,000, SA-15 18,000, SA-6 30,000, SA-3 36,000, SA-2 50,000; ship missiles such as the
+Sea Sparrow give none. The ground picture now carries, for each site it knows, its missiles' and its guns' highest
+ceiling (`DefenseFacts::missile_ceiling_ft`, `gun_ceiling_ft`; none when a record gives no limit).
+
+| Rule | Value | Label |
+| --- | --- | --- |
+| A heavy's unguided pass | A site whose missiles cannot be launched at the bomber's height over the site's ground, with 2,000 ft to spare, does not cover the target; a ring whose site can fire nothing that high does not block the release or the turn | rule opinionated (John, 2026-12-27: "If it can attack outside attack range that is fine"); the margin fitted (agent): the rings' own margin, for the launcher's height over its ground, the level pass's height keeping and a defence's sink |
+| A heavy's safe test at the turn back | The same: a site that cannot reach its height does not stop the next pass | opinionated (agent, to match) |
+| Not changed | The stand-off planner's rings, the helicopters' rings, the egress and the way home (they keep every ring), and fighters and attack aircraft | opinionated (the coordinator, 2026-12-27) |
+
+Checked in a run (`ai-strike-b52-2s6`): a B-52 with Mk 82 at 20,000 ft over the 2S6 bombs (eight Mk 82 from
+21,931 ft) and the 2S6 never fires at it; at 9,000 ft, inside the 2S6's height, it calls "target defended, RTB" and
+never enters the ring. `ai-strike-b52-defended-mk82` (the SA-6, 30,000 ft, at 20,000 ft) still aborts. In `ai-strike-b52-jammer` (the
+column's heavy defences) the B-52 at 20,000 ft no longer aborts at 78 s on the 2S6, which cannot reach it; it presses on
+until it learns the SA-6 on its lock at 112 s, inside the SA-6's ring, and leaves then (the SA-6 fires on it from
+48,267 ft at 117 s; it fired on it in the earlier builds too, after the abort).
+
+**The way home.** A striker whose strike is over and that the mission flies by formation or its return to base, not a
+landing sequence, goes round the rings it knows (`Strike::way_home`): the airfield sequence's own detour
+(`threat_route::detour`, 1,000 ft outside a ring), the shortest way out first when inside one.
+
+| Rule | Value | Label |
+| --- | --- | --- |
+| Who | A fixed-wing AI striker (fighter, attack, heavy) or AI helicopter whose strike is over, not a takeover or the gunship; not with a landing sequence or order (that routes round the rings itself), not with a human leading its wing, not with a human at its controls | opinionated (the coordinator, 2026-12-27) |
+| Where to | A wingman: its AI leader. A leader: its home point, only while the controller flies it home (its mission complete, or bingo fuel) | opinionated (agent) |
+| How | The way to it round the known rings; with the way clear, the mission flies it as before. With its leader (or home) inside a ring, it waits outside on a level left-hand circle that bends round the rings. A helicopter flies it masked at its strike speed | rule opinionated (the coordinator, 2026-12-27); the shapes reused (agent) |
+| Flown | As a strike steer, below a defence; flown while it recovers too (`Order::homeward`), when the controller flies no other strike steer | fitted (agent) |
+| A wingman that only had a lead's order | Keeps the order, and its picture of the rings, while its way home goes round a ring; then rejoins as before | opinionated (agent) |
+
+**What the SITEHOME runs showed.** The 4,691 and 4,734 ft passes over the 2S6, and the B-52 shot at after aborting in
+`ai-strike-b52-jammer`, are not a way home: the driver's striker leads its wing with an order the driver gives it. When
+its strike ends the order is cleared, and a leader whose order ended is not sent home, so it flies on with no task
+(shown "In formation", the activity a neutral aircraft with nothing to do reports). That is unchanged: sending such a
+leader home would change what an AI wing does after a human's order. Open for John: whether a wing leader whose
+ground order ends goes home, holds, or resumes its role.
+
+**Checkpoint.** `DefenseFacts` gains `missile_ceiling_ft` and `gun_ceiling_ft` (optional f64), the strike gains
+`homeward` (bool). Additive, same-build; `SIMULATION_VERSION` 12 and `PROTOCOL_VERSION` 84 stay.

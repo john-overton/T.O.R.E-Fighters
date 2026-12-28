@@ -93,6 +93,15 @@ pub struct DefenseFacts {
     pub working: bool,
     /// A ship (retail ignores ship threats beyond 40,000 ft).
     pub ship: bool,
+    /// The highest above its launcher any of its missiles may be launched
+    /// at an aircraft, feet: the launch zones' maximum relative altitude
+    /// (the record's `zone1` `maxAlt`, which the surface launch gate holds
+    /// to, spec-derived). `None` with no missiles, or when a record gives
+    /// no limit (SAM check, 2026-12-27).
+    pub missile_ceiling_ft: Option<f64>,
+    /// The same for its guns: the highest its guns fire at an aircraft
+    /// above it, feet.
+    pub gun_ceiling_ft: Option<f64>,
     /// Hull heading, degrees (0 north, clockwise): the nose of retail's
     /// threat geometry.
     pub heading_deg: f64,
@@ -212,6 +221,28 @@ impl KnownDefense {
         self.facts.working
             && self.facts.missile_reach_ft > 0.
             && distance(self.position, point) <= self.facts.missile_reach_ft
+    }
+    /// It can fire at an aircraft `height_ft` above it (sea-level feet)
+    /// with something it has, to within `margin_ft`: its missiles' or its
+    /// guns' launch ceiling over its own height, or a weapon with no known
+    /// ceiling (SAM check, 2026-12-27). A site with neither missiles nor
+    /// guns reaches nothing.
+    pub fn reaches_height(&self, height_ft: f64, margin_ft: f64) -> bool {
+        let above = height_ft - self.position[1];
+        let reaches = |reach_ft: f64, ceiling: Option<f64>| {
+            reach_ft > 0. && ceiling.is_none_or(|c| above <= c + margin_ft)
+        };
+        reaches(self.facts.missile_reach_ft, self.facts.missile_ceiling_ft)
+            || reaches(self.facts.gun_reach_ft, self.facts.gun_ceiling_ft)
+    }
+    /// Its missiles can be launched at an aircraft `height_ft` above it, to
+    /// within `margin_ft` ([`Self::reaches_height`] for its missiles).
+    pub fn missiles_reach_height(&self, height_ft: f64, margin_ft: f64) -> bool {
+        self.facts.missile_reach_ft > 0.
+            && self
+                .facts
+                .missile_ceiling_ft
+                .is_none_or(|c| height_ft - self.position[1] <= c + margin_ft)
     }
     /// A gun defence covers `point`: within its guns' reach.
     pub fn covers_with_guns(&self, point: Vector) -> bool {

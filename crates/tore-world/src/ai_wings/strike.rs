@@ -297,6 +297,7 @@ pub(super) fn step(
                 bar_ft: stand_off.1,
             })
         });
+        let in_flight = in_flight(wings, state, id);
         let inputs = Inputs {
             class: config.strike_class,
             stores,
@@ -305,6 +306,7 @@ pub(super) fn step(
             solution,
             lase,
             shots,
+            in_flight,
         };
         if let Some(actor) = wings.mission.actor_mut(id) {
             actor.set_radar_echo(echo);
@@ -364,6 +366,66 @@ pub(super) fn step(
         let ai_on = state.ownship(*id).is_none() && kept_lasers.contains(id);
         state.set_ai_laser_on(*id, ai_on);
     }
+}
+
+/// The guided rounds flying at ground targets that striker `id` knows of:
+/// its own and its wing mates' (one wing hears its mates' launches), one
+/// entry a target, ascending (docs/spec/ai-strike.md, "Update
+/// FOLLOW-THROUGH"; John, 2026-12-27). A round counts at the target it was
+/// released at (its seeker's target, else the release's aim) while it flies;
+/// it covers its share of the target's hit points by its record's damage
+/// against the target's class, as a direct hit does.
+fn in_flight(wings: &AiWings, state: &live::State, id: u32) -> Vec<strike::InFlight> {
+    let Some(actor) = wings.mission.actor(id) else {
+        return Vec::new();
+    };
+    let identity = actor.identity();
+    let wing: Vec<u32> = wings
+        .mission
+        .actors()
+        .iter()
+        .filter(|mate| {
+            mate.identity().side == identity.side && mate.identity().wing == identity.wing
+        })
+        .map(|mate| mate.id())
+        .collect();
+    // Target: (own rounds, expected damage of every round).
+    let mut flying: std::collections::BTreeMap<u32, (u32, i64)> = Default::default();
+    for p in &state.projectiles {
+        if !wing.contains(&p.owner) {
+            continue;
+        }
+        let Some(w) = p.weapon.as_ref() else {
+            continue;
+        };
+        if kind(w).is_none_or(StoreKind::unguided) {
+            continue;
+        }
+        let Some(aim) = p.target.or_else(|| state.ledger.aimed_at(p.id)) else {
+            continue;
+        };
+        let Some(target) = state.targets.iter().find(|t| t.id == aim) else {
+            continue;
+        };
+        let damage = i64::from(w.damage.by_class[live::damage_class(target.category)].max(0));
+        let entry = flying.entry(aim).or_default();
+        if p.owner == id {
+            entry.0 += 1;
+        }
+        entry.1 += damage;
+    }
+    flying
+        .into_iter()
+        .map(|(target, (own, damage))| strike::InFlight {
+            target,
+            own,
+            covered: state
+                .targets
+                .iter()
+                .find(|t| t.id == target)
+                .is_some_and(|t| t.hp > 0 && damage >= i64::from(t.hp)),
+        })
+        .collect()
 }
 
 /// A guided bomb or missile whose reach the cockpit's guided sight works out.

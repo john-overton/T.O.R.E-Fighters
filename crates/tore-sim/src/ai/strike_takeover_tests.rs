@@ -89,6 +89,8 @@ fn sam() -> GroundSubject {
             working: true,
             ship: false,
             heading_deg: 0.,
+            missile_ceiling_ft: None,
+            gun_ceiling_ft: None,
         }),
     )
 }
@@ -174,6 +176,7 @@ impl World {
                 solution: None,
                 lase: LaseInputs::default(),
                 shots: Shots::default(),
+                in_flight: Vec::new(),
             },
         }
     }

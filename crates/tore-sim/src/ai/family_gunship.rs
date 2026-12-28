@@ -266,6 +266,7 @@ pub(super) fn step(s: &mut Strike, cx: &Context<'_>) -> Order {
         steer: None,
         release: None,
         activity: None,
+        homeward: false,
     };
     // A defence the air logic flies; back to the orbit once quiet.
     if cx.defending || s.threatened(cx) {

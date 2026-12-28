@@ -21,6 +21,8 @@ fn defense(id: u32, at: Vector, missile: f64, gun: f64, working: bool) -> KnownD
             working,
             ship: false,
             heading_deg: 0.,
+            missile_ceiling_ft: None,
+            gun_ceiling_ft: None,
         },
         briefed: false,
     }

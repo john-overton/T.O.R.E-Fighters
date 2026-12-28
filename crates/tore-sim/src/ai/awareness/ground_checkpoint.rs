@@ -22,6 +22,8 @@ crate::checkpoint_struct!(DefenseFacts {
     working,
     ship,
     heading_deg,
+    missile_ceiling_ft,
+    gun_ceiling_ft,
 });
 
 crate::checkpoint_struct!(Channels {

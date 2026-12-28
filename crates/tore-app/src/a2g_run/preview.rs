@@ -256,6 +256,7 @@ fn options(shot: &Shot) -> Options {
         target: 2,
         station: None,
         count: Some(4),
+        sole_store: false,
         hold: 0.,
         repeat: 1,
         gap: 0.5,
