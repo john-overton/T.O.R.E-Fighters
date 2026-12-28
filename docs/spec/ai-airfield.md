@@ -278,7 +278,9 @@ its home airport at cruise speed.
   Hornet) above them.
 - **Parking slots** (spec-derived): nine per airport. A ground-started aircraft
   sitting on a slot holds it until its climb-out ends; a lander takes the lowest free slot
-  when it leaves the marshal and keeps it.
+  when it leaves the marshal and keeps it. (Update 2026-12-27: a conventional lander now takes its
+  slot as it stops on the runway, in landing order; see
+  [parking in landing order](#parking-in-landing-order-2026-12-27).)
 - **Go-around** (fitted safety; retail has none): within 6,000 ft of the landing
   point a final more than 300 ft off the centerline or 30 degrees off the
   landing heading, an aircraft still airborne 35% of the runway length past the
@@ -685,3 +687,435 @@ wheels is about as before. Every landing aircraft was alive at the end (178
 before: two of the Tu-26's go-arounds, in the 20 and 30 ft/s crosswinds, began
 180 ft up sinking 67 ft/s and hit the ground beside the runway). There are no AI
 carrier landings to compare: the airfield code and the battery have none.
+
+## The traffic pattern (2026-12-27)
+
+Requested by John on 2026-12-27 after a replay in which an AI B-52 with
+284,000 lb of fuel, ordered to land near Simferopol, reached the first
+approach gate pointing away from the runway, rolled to 57 degrees at about
+230 kt with its flaps up and sank to 131 ft: "All planes should work
+themselves into a pattern based on weight, and landing speed." The reference
+is the FAA's Airplane Flying Handbook, chapter 8 (airport traffic patterns).
+Labels: **opinionated** (John, 2026-12-27) for the rules he asked for,
+**fitted** (agent, 2026-12-27) for the numbers chosen to make them fly.
+
+### Bank protection
+
+**Opinionated** (John: aircraft must not bank beyond what their speed
+supports); the margin is the agent's, from the FAA's stall margin in a turn.
+
+- From the climb-out to the start of the final (the climb-out, the route
+  home, the marshal, a go-around's climb and every approach or pattern leg) a
+  conventional AI aircraft banks no further than leaves its speed 1.2 times
+  the slowest speed that holds the turn's load factor (`1 / cos(bank)`) in
+  its present flaps and weight, read from the same envelope and low-speed
+  lift ramp the flight model flies (`BANK_SPEED_MARGIN`).
+- Slower than 1.2 times its minimum level speed it flies wings level. Slower
+  than 1.05 times the minimum level speed of the flaps as commanded it also
+  adds full power until the speed is back (`POWER_SPEED_MARGIN`, fitted: at
+  1.2 the full power held a clean, heavy B-52 at 267 kt, above the speed its
+  flaps come down at, so it could never slow for them).
+- The cap reaches the steering's own roll controller, not only its
+  reference model (in the first measurement it reached only the reference,
+  and a pattern leg asking for 25 degrees banked to 60).
+- The cap is a per-step limit on the steering adapter
+  (`ControlAdapter::set_bank_cap`), set only for these airfield phases, so
+  fights, strikes and formation flying are flown exactly as before.
+- Not on the final: the final flies at 1.1 times its minimum by design
+  (with 1.15 G of lift in hand), so the 1.2 margin would leave it no bank at
+  all. The final keeps its tuned laws (wings level below 50 ft, the
+  landing's rudder, the go-around rules); the pattern hands over to it
+  established on the centre line.
+- Helicopters, the V-22 and hovering jets are not affected.
+
+Measured (the replay's state, B-52 at 470,000 lb, 232 kt, flaps up, clean
+minimum about 229 kt): the protection allows no bank, where the old
+`acos(1 / G limit)` allowed all the lift there was. With the flaps down at
+203 kt the model has the lift for about 60 degrees with the margin, so the
+protection alone does not stop a heavy banking steeply; the pattern's own
+25 degree bank does (below).
+
+### The pattern (B1 to B5)
+
+**Opinionated** (John, 2026-12-27: "All planes should work themselves into a
+pattern based on weight, and landing speed", after FAA ch. 8); the numbers
+are **fitted** (agent, 2026-12-27) unless marked. The pattern replaces the
+three straight approach gates for every conventional landing. Helicopters,
+the V-22 and hovering jets keep their gates and hover.
+
+- **Planned once**, as the aircraft leaves the marshal (or the first tick of
+  an approach without a plan), from its present weight and speeds, and kept
+  in the checkpoint (`Sequence::pattern`). The phase stays `Approach`, so the
+  B47 missile warning still breaks off a pattern as it broke off the gates.
+- **Speed** (`pattern_speed`): 1.3 times the flaps-down minimum level speed
+  at the present weight, and never under 1.2 times the approach minimum.
+  Before the flaps are down it flies at the flaps' speed less 5 kt.
+- **Flaps on the entry**, not abeam midfield as the FAA has it: the sim has
+  one flap setting, and flown clean the entry and downwind turns were far
+  faster and wider than the plan (a full B-52 turned at 300 kt on a
+  17,000 ft radius). Gear down from the downwind on.
+- **Bank** 30 degrees; 25 for a heavy, an aircraft of at least 300,000 lb
+  maximum takeoff weight (the ICAO wake class). Every turn is flown at no
+  more than this, and the bank protection still applies.
+- **Size**: turn radius `(speed + wind)^2 / (g tan bank)`; downwind offset at
+  least half a nautical mile and at least 2.3 radii (two turns and a 15
+  percent margin); the base leg far enough out that the turn onto final ends
+  on the 3 degree path at or above the stability gate's height. A full
+  B-52 (about 205 kt) flies a 20,000 ft downwind offset, an F/A-18D about
+  7,000 ft.
+- **Height** (B2): 1,500 ft over the runway for jets and heavies (FAA: jets
+  and heavies higher than the usual 1,000 ft; the 1,500 is the agent's), 1,000
+  ft for an aircraft whose pattern speed is 140 kt or less (the records do not
+  say which aircraft have propellers). Raised to 1,000 ft over the highest
+  ground under the circuit.
+- **Side** (B3): left-hand unless the ground or a threat ring the aircraft
+  knows lies under the left circuit and the right one is clearer.
+- **Entry** (B4): lined up within 30 degrees, outside the final fix and at or
+  under the path plus 100 ft, with no traffic: straight in. More than half the
+  downwind offset on the far side: over midfield 500 ft above the pattern (a
+  heavy at least 2,000 ft over the field), out past the downwind, then the 45
+  degree entry. On the pattern side between the base turn and midfield:
+  onto the downwind (FAA ch. 8 allows it). Otherwise, the centre line
+  included: the 45 degree entry to midfield downwind. (An aircraft lined up
+  40,000 ft out but 2,000 ft over the path and at 450 kt could not get down
+  to it before the go-around gate when it was sent straight to the line-up.)
+- **Tracking** (B5): each leg is a line; the aircraft heads for it along a
+  circle of the radius it turns at now (its present speed and the pattern's
+  bank), from where it will be 2 s ahead, and crabs into the wind on every
+  leg.
+- **Profile** (B5): pattern height to abeam the threshold, then a straight
+  descent by track distance to the path's height where the turn onto final
+  ends, then the path. More than 150 ft off it, a leg flies to its height by
+  its end, no steeper than 6 degrees. No descent below the planned height in
+  a turn. The terrain rules apply to the ground on the way to the leg's end;
+  on the line-up onto the final they stand down as they did on the gates
+  past the first.
+- **Hand-over**: to the final, unchanged (its flare, decrab, heavy
+  lookahead and go-around rules), once within 150 ft of the centre line and
+  15 degrees of the course after the crab, and between 75 ft below and 150
+  ft above the 3 degree path. A long line-up flies level at pattern height
+  until the path comes down to it, as an ILS is intercepted from below (a
+  final handed over below the path was at once "path lost"; one handed
+  over 1,900 ft above it floated past its touchdown). A line-up that
+  reaches the go-around gate without that goes around.
+- The turn onto final ends 300 ft above the stability gate on the path, so
+  the line-up has settled before the gate judges it; leg changes use the
+  turn radius flown now, capped at 1.5 times the plan's, so an aircraft
+  still slowing from a fast arrival does not turn base from miles out.
+- **Final bank**: on the final above 50 ft the bank is capped at the
+  pattern's bank and at what the lift holds at the present speed with no
+  margin (`FINAL_BANK_CAP_ABOVE_FT`). The final's one-second heading lead
+  had asked for up to 52 degrees on a few degrees of error.
+
+### Stability gate and go-arounds (B7)
+
+**Opinionated** (John, 2026-12-27); limits **fitted** (agent) after the FAA's
+stabilized-approach criteria. Judged once per final, as it passes 1,000 ft
+(a heavy) or 500 ft over the runway: within 200 ft of the centre line (a
+heavy 300), within 15 degrees of the course after the crab (a heavy 20), no
+more than 20 kt over its pattern speed nor 10 kt under its final speed, and
+sinking no more than 15 ft/s faster than the 3 degree path. Otherwise it
+goes around. A conventional go-around now goes around into the pattern:
+straight ahead climbing on full power to within 300 ft of the pattern
+height and past the runway's far end, then crosswind and downwind. Wings
+near level for its first 400 ft. Vertical types still go around to the
+marshal.
+
+### Traffic (B8)
+
+**Opinionated** (John, 2026-12-27: an orderly queue, never two aircraft on
+the runway); the numbers **fitted** (agent).
+
+- **Order**: a damaged aircraft first, then the aircraft on final, then the
+  soonest to land by its track distance left over its speed, then the
+  lowest id.
+- **Spacing**: an aircraft turns base only when it will arrive at least the
+  runway occupancy after the aircraft ahead of it (40 s, a heavy 60 s), and
+  that long after anything on the runway now. Otherwise it extends its
+  downwind, by up to 30,000 ft, then leaves for the marshal.
+- **Capacity**: four conventional landings fly one field's pattern and final
+  at once; the rest hold at the marshal. A straight-in needs an empty
+  pattern and runway.
+- **Runway**: a departure is held off the runway by a landing on its base,
+  line-up, final or roll (not, as before, by one anywhere on its approach).
+  A final that finds the runway taken (a landing roll, a departure on it, a
+  player rolling) inside the go-around gate goes around.
+- **Wing order**: a later wing member may join the pattern once the earlier
+  ones are in it or down; the order and spacing keep them apart.
+- **Player priority** (docs/spec/airports.md) holds AI at the marshal as
+  before, and stops AI in the pattern turning base (extend, then the
+  marshal).
+
+### Final speed (B9)
+
+**Opinionated** (John, 2026-12-27: the 173 kt final cap is lifted only for
+aircraft whose safe final is faster). The final flies 1.1 times its minimum
+level speed with the approach lift margin (1.15 G in hand), as before, but
+no longer capped at 293 ft/s. The cap only ever bound an aircraft whose
+safe final was faster, such as a fully fuelled B-52, and held it below its
+safe speed. Every other aircraft is unchanged.
+
+### Too heavy to stop (B10)
+
+**Opinionated** (John, 2026-12-27: "Heavies should calculate runway required
+for how much fuel they have, if would cause the plane to go off the runway
+they burn fuel at a medium altitude pattern until they hit the threshold to
+land. (say 10-15k feet at a 20 nm distance band)"). The numbers are
+**fitted** (agent) unless quoted.
+
+- Who: a conventional landing of an aircraft of 300,000 lb maximum takeoff
+  weight or more, or one of the heavy airfield types (B-52, Tu-26, Tu-95).
+  It checks from the inbound on and in the marshal, once a minute.
+- The distance it needs at a given fuel: the 1,000 ft aim point, 400 ft of
+  float, and 1.15 times its own landing roll (revised the same day: see
+  [stopping distance, measured](#stopping-distance-measured-2026-12-27)). The roll is flown by the flight
+  model itself, on a fresh copy of the aircraft at that weight on a flat
+  runway at the runway's elevation, flaps and gear down, brakes on, throttle
+  closed, from 0.95 times the final speed at that weight. The roll is calm; wind is not counted (an
+  agent decision: see the findings below).
+- Its landing fuel: the most fuel at which that distance fits the runway,
+  found by six halvings between the landing reserve (10 percent of internal
+  capacity) and its present fuel.
+- A longer runway first: if it does not fit now, it diverts to the nearest
+  longer runway its side may use within 150 nm on which it fits at its
+  present fuel. If it never fits its runway even at the reserve, it diverts
+  to the longest such runway, or lands where it is when there is none.
+- Otherwise it holds, once in the marshal, until its fuel is at or under the
+  landing fuel (it does not begin one for less than 1 percent of its internal capacity). The hold is a
+  clockwise 5 nm orbit 20 nm from the field, on the clearest of eight
+  bearings (no known threat ring over the orbit first, then the lowest
+  ground), at 12,000 ft over the field or 6,000 ft over the ground under the
+  orbit if that is higher. It flies at 250 kt, or its clean pattern speed if
+  faster, with the heavy pattern's 25 degree bank, gear and flaps up.
+- Damage overrides it: a damaged return never holds, and a hold in progress
+  ends. A missile defence breaks off the marshal as before (B47); the hold
+  goes on once the climb away is over.
+- Recorded: the thought tree gives "holding until N lb of fuel" and
+  "diverting to the longer runway N". The probe prints `predicted_ft`,
+  `runway_ft` and `hold_s` per landing, and `--probe-runway-ft` gives the AI
+  a notional runway length.
+
+Measured (2026-12-27, UKR, calm). The distance a B-52 needs, with its
+16,588 lb of stores aboard: 4,934 ft with 5,000 lb of fuel, 5,335 ft at its
+10 percent reserve, 6,261 ft at 80,000 lb, 7,040 ft at 200,000 lb and 7,671
+ft full (284,000 lb). The landing speed falls with weight because the flight
+model scales its stall speeds to the weight every step. The roll is flown on
+a fresh aircraft built from the model (`flight::State::landing_roll_copy`):
+its stall speeds scaled for exactly the weight asked about, its flight model
+state new, so the answer depends on the weight and the runway alone. (A copy
+of the flying aircraft kept its present weight's stall speeds and random
+state, and said a light B-52 needed 6,800 ft: wrong.) Against the flight
+model's own landings it is conservative: a B-52 landing with 39,109 lb was
+predicted a 3,574 ft roll (5,510 ft with the margin) and rolled about 3,120
+ft from a 112 kt touchdown; one with 191,317 lb was predicted 4,839 ft and
+rolled about 4,600 ft from 147 kt (rolls measured to taxi speed).
+
+Until B11 the hold burns the fuel off at hold speed. The plan's estimate for
+100,000 lb was 1.4 to 3.4 hours; B11 replaces it.
+
+### Marshal bank (2026-12-27)
+
+**Fitted** (agent). A conventional marshal turns at the pattern's bank, 25
+degrees for a heavy and 30 otherwise, under B6's speed limit. Speed alone let
+a light B-52 bank 49 degrees in the marshal after its B10 hold.
+
+### Fuel dump (B11)
+
+**Opinionated** (John, 2026-12-27: "We could just add a "dump fuel" function
+as well, that allows a plane to quickly dump fuel in a long distance pattern
+to land safely"). A T.O.R.E change for every heavy, whatever the real aircraft
+could do. It replaces B10's burn-off as the way a heavy loses weight in its
+hold.
+
+- One flight model function (`flight::State::dump_fuel`): one tick dumps
+  internal fuel at the internal capacity over 1,800 s (**fitted**, coordinator:
+  a full load in 30 minutes, a B-52 about 170 lb/s), never under the floor it
+  is given and never on the unlimited fuel cheat. It is deterministic and
+  holds no state but the fuel itself, which the checkpoint already carries.
+  The AI calls it; a player command can call it later.
+- An AI heavy dumps while in its B10 hold, down to its landing fuel and never
+  under the landing reserve (10 percent of capacity). It dumps only at or
+  above 5,000 ft over the ground, and never in a missile defence, in a
+  go-around's climb away, on a damaged return or at bingo fuel or below.
+- Recorded: the thought tree gives "dumping fuel to N lb" on the first tick;
+  the actor trace carries the target and the total dumped every tick; the
+  probe prints `dumped_lbs`.
+- No player key, command or wire message in 0.2.3 (John, 2026-12-27: "save
+  the player fuel dump for after 0.2.3 - add that to the roadmap"; see the
+  [roadmap](../ROADMAP.md#player-fuel-dump-after-023)).
+
+Measured (2026-12-27, UKR, calm, a full B-52 of 283,926 lb fuel and its
+16,588 lb of stores). On the real 5,532 ft runway: it held and dumped for
+1,394 s, 239,646 lb at about 172 lb/s, joined the pattern from 12,000 ft with
+no go-around, touched down at 112 kt with 39,109 lb (predicted 5,510 ft
+needed) and stopped with 1,129 ft left; parked 2,312 s after its landing
+began (before B10 and B11 it touched down at 164 kt and overran by 1,172
+ft). With a 7,000 ft notional runway (`--probe-runway-ft 7000`): held 510 s,
+dumped 86,373 lb, touched down at 147 kt with 191,317 lb and stopped with
+1,081 ft left; parked at 1,789 s.
+
+Fuel model: the dump takes internal fuel only. External tanks are not dumped
+(the plan's floor is internal), and fuel burnt meanwhile counts toward the
+landing fuel as usual. No conflict was found with the fuel model.
+
+### Runway taken (2026-12-27, revised)
+
+**Fitted** (agent). A final now goes around for a taken runway only inside
+3,000 ft of its landing point (2,000 ft before the threshold, about 160 ft up
+the path), not inside the 6,000 ft go-around gate. At 6,000 ft a wingman
+spaced 25 s behind its leader went round while the leader, rolling out, was
+about to clear (the world checkpoint scenario "AI landing at an airport").
+
+### Pattern speed for the bank, and the flaps-down final (2026-12-27)
+
+**Fitted** (agent), found by the before/after landing roster at Simferopol
+(5,532 ft), where the F-117, the F-111F and the Tu-26 no longer landed.
+
+- **The pattern speed leaves the pattern bank.** The F-117's pattern speed
+  (228 kt, 1.3 times a minimum its flaps do not lower) is over the speed its
+  flaps come down at, so it flew its whole pattern clean, where the bank
+  protection allowed no bank at all: it flew its downwind straight on, never
+  turned base and flew away from the field. `pattern_speed` is now never
+  under the slowest speed at which the bank protection still allows the
+  pattern bank (`Situation::turn_minimum_fps`, read from the same envelope
+  rows and lift ramp as the protection, the clean 1 G stall raised in 2 %
+  steps): the flaps-down one when the pattern is flown with the flaps down,
+  the clean one when it is flown too fast for them. A fighter, the B-52 and
+  the other aircraft whose pattern already left them the bank are unchanged.
+- **The final aims at its flaps-down speed.** With the 293 ft/s cap gone
+  (B9) the Tu-26's final (1.1 times its clean minimum, 221 kt) was over the
+  speed its flaps come down at, so it kept them up all the way down, touched
+  down at 211 kt and ran 1,774 ft off the runway; the cap used to slow it
+  through the flaps' speed. A conventional final now aims at its flaps-down
+  final speed (1.1 times the flaps-down minimum, never under the approach
+  minimum) whenever that is under the flaps' speed, so it slows through it
+  and lowers them; a final whose flaps-down speed is still over the flaps'
+  speed keeps its clean final as before, and once the flaps are down the law
+  is the old one. The stability gate's "10 kt under the final speed" reads
+  the same speed. Vertical types are unchanged.
+
+Measured, calm, before (base 9d4ae9bf) and after: F-117 at 7,000 lb, 174 and
+182 kt at touchdown, 1,822 and 1,496 ft of runway left; Tu-26 at 70,000 lb,
+167 and 169 kt, 37 ft left and 110 ft past the end. The Tu-26 is a B10 heavy
+that cannot stop on this runway at any fuel by the calculation (7,673 ft
+now, 5,796 ft at the reserve), with no longer runway in reach, so it lands as
+it is (John: "land heavies as they are").
+
+### Final speed (B9), measured effect (2026-12-27)
+
+**Fitted** (agent), correcting the B9 note above: "every other aircraft is
+unchanged" was wrong. The cap also bound aircraft whose 1.1 times their
+minimum is over 173 kt, and these now touch down faster: the F-117 (its
+minimum is its lowest envelope row, which the flaps do not lower; 192 kt on
+its final at 7,000 lb, 182 kt at the touchdown against 174 kt before, and
+207 kt at full fuel against 195 kt) and the F-111F at full fuel (184 kt
+against under 180 kt). The battery's touchdown bounds for the two at
+Southampton (12,000 ft, about 7,000 ft left) are raised to 215 and 190 kt.
+The fighters, the transports, the B-2, the B-52 and the Tu-95 are unchanged
+or slower.
+
+### Parking in landing order (2026-12-27)
+
+**Fitted** (agent). A conventional landing takes its parking slot as it stops
+on the runway, in landing order, not as it leaves the marshal. The slot it
+reserved leaving the marshal still counts against the airport's nine, so the
+marshal cannot release more aircraft than there are slots. As it stops it
+takes the free slot whose leg from the taxi-in's last anchor passes no held
+slot (within 100 ft), choosing among those the one that blocks the fewest
+free slots, then the lowest number. Its slot is saved in the checkpoint as
+before; no new state. Helicopters and hovering jets keep the slot they hold.
+
+Why: in `ai-merged-airfield-f18-wing4` (Southampton, FRA 24) wingmen 1-3 and
+1-4 left the marshal a second apart and were given slots 1 and 2; 1-4 landed
+first, parked in slot 2, and 1-3 taxied to slot 1 through it (a collision at
+1,397 s). Southampton's slots stand in a lane south of the apron's entry,
+slot 2 nearest. The rule makes no wingmate wait for another.
+
+`--airfield-audit` checks the rule at every airport: filling each apron in
+landing order from empty, no landing's leg passes a held slot at any of the
+1,028 airfields (`parking_order_blocked=0`). An apron that starts with a slot
+held in the middle of its line (a ground-started aircraft sitting on it) can
+still leave slots behind it reachable only past it; that count is reported
+(`parking_past_held`) but not checked.
+
+### Stopping distance, measured (2026-12-27)
+
+**Fitted** (agent), correcting the distance in
+[too heavy to stop](#too-heavy-to-stop-b10). The copy's roll ran long
+against the flight model's own landings for two reasons, both fixed:
+
+- It started at 0.95 times the final speed. The AI's flare closes the
+  throttle for the minimum level speed with the flaps down, and the heavies
+  touch down 0 to 5 percent above it: a B-52 at 39,000 lb at 112 kt, where
+  the copy started at 117.6. The copy now starts at that minimum.
+- It rolled with the elevator free, so its nose rose 1.8 degrees and its
+  wheels carried less of its weight. It now holds the rollout's elevator
+  (`ROLLOUT_ELEVATOR`), as the AI does.
+
+Together these took the B-52's copy from 3,573 ft to 3,047 ft against the
+3,116 ft it rolled, and the Tu-26's from about 5,000 ft (its share of the
+old 7,673 ft) to 4,138 ft against 4,239 ft. What is left, measured over the
+heavies of the roster in calm air (Simferopol, 5,532 ft):
+
+| Aircraft, fuel | Touchdown | Copy's roll | Rolled | Rolled / copy | Past the threshold |
+|---|---|---|---|---|---|
+| B-1B, 80,000 lb | 153 kt | 1,738 ft | 1,901 ft | 1.094 | 1,305 ft |
+| B-2, 60,000 lb | 132 kt | 1,339 ft | 1,380 ft | 1.031 | 1,302 ft |
+| B-52, 80,000 lb | 130 kt | 3,674 ft | 3,844 ft | 1.046 | 1,338 ft |
+| B-52, full, after its hold | 147 kt | 4,441 ft | 4,604 ft | 1.037 | 1,321 ft |
+| Tu-160, 67,000 lb | 98 kt | 2,123 ft | 2,124 ft | 1.000 | 1,307 ft |
+| Tu-26, 70,000 lb | 169 kt | 4,138 ft | 4,239 ft | 1.024 | 1,403 ft |
+| Tu-95, 60,000 lb | 121 kt | 4,067 ft | 4,074 ft | 1.002 | 1,345 ft |
+
+In the 20 ft/s crosswind every roll was the same or shorter. The distance a
+landing needs is now the 1,000 ft aim point, 400 ft of float (the wheels met
+the runway 302 to 409 ft past the aim), 1.05 times the copy's roll, and 300
+ft kept in hand at the end (it was 1,000 + 400 + 1.15 times the roll). The
+residual 0 to 9 percent is the touchdown speed above the minimum; 1.05 with
+300 ft puts every heavy that holds 330 to 580 ft short of the end. (With
+250 ft the full B-52 stopped 204 ft short in the battery's default wind; with 300 ft, 248 ft.)
+
+Measured after the change (calm / 20 ft/s crosswind):
+
+| Aircraft, fuel | Before: hold, dumped, left | After: hold, dumped, left | Parked |
+|---|---|---|---|
+| B-52, 284,000 lb | 1,394 s, 239,646 lb, 1,119 / 1,262 ft | 934 / 934 s, 159,916 / 160,044 lb, 332 / 471 ft | 1,958 / 1,981 s (2,347 / 2,386 before) |
+| B-52, 80,000 lb | about 232 s, 37,815 lb, 1,095 ft | no hold, 350 / 469 ft | 600 / 602 s |
+| B-1B, 80,000 lb | 260 s, 36,629 lb, 2,753 ft | no hold, 2,326 / 2,347 ft | 666 / 695 s |
+| Tu-26, 70,000 lb | no hold, 110 / 60 ft past the end | 238 / 238 s, 13,883 / 13,882 lb, 339 / 412 ft | 1,087 / 1,105 s |
+| Tu-95, 60,000 lb | no hold, 113 / 287 ft | 470 / 469 s, 37,502 / 37,558 lb, 368 / 574 ft | 1,655 / 1,661 s |
+| B-2, 60,000 lb | no hold, 2,850 ft | no hold, 2,850 / 2,873 ft | 625 / 635 s |
+| Tu-160, 67,000 lb | no hold, 2,101 ft | no hold, 2,101 / 2,218 ft | 714 / 716 s |
+
+The Tu-26's final (agent decision): since B9 it flies 1.1 times its
+flaps-down minimum, 184 kt at 68,500 lb, where the retail 173 kt cap held it
+before; it touches down at 169 kt (167 before) and 85 ft further on, and ran
+past the end. The final speed rule is kept (it is every aircraft's lift
+margin on the final); with the corrected distance the Tu-26 now knows it
+does not fit at 70,000 lb and dumps 13,900 lb first. The Tu-95 now holds
+too: it stopped 113 ft from the end before, inside the 300 ft kept in hand.
+Its roll hardly shortens with weight (5,449 ft needed even at its 10 percent
+reserve), so it dumps down to about 20,700 lb.
+
+### The way out to the hold (2026-12-27)
+
+**Fitted** (agent). A heavy that finds on its inbound that it must hold goes
+to its hold from there, not first to the marshal 60,000 ft from the field,
+and on the way out it flies round the known rings it would cross, by the
+way-home rule ([the way home](ai-strike.md#update-sam-check-corrections-2026-12-27-heavies-only-height-the-way-home)): out of a ring by the
+shortest way, then round. The orbit was already chosen clear of every known
+ring.
+
+Measured: a Tu-160 Quick Mission wing at the Ukraine column with a lone
+SA-6 48,000 ft from its home runway (`ai-strike-*` setup with the SA-6
+placed 4,000 ft beyond the column, run to 3,600 s): it calls "target
+defended, RTB" and leaves the ring, then holds and dumps from 314,000 to
+224,000 lb and lands. Before, both aircraft flew on to the marshal and out
+to the hold through the ring, 20,900 and 14,600 ft inside it; now neither
+comes closer than 4,000 ft outside it until the hold ends. The way from the
+hold into the pattern, and the pattern and runway themselves, lie inside
+that ring here (the runway is 21,600 ft inside it); a ring round the field
+is not flown round, as on the way home. One aircraft joined over the field
+from the hold's far side and crossed 35,500 ft inside the ring on the way.
+The strike's way home and the hold do not both steer: the way home is the
+inbound's, the hold's the marshal's.

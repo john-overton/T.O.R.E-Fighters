@@ -159,8 +159,8 @@ fn restoring_the_ai_missions_mid_flight_changes_no_behaviour() {
         "a restored mission flew the airfield scenario differently"
     );
     // The engagement's 7,200 ticks, the departure's 18,000 and the
-    // landing's 48,000: 87, 198 and 507 restores.
-    let expected: usize = [7_200, 150 * 120, 400 * 120]
+    // landing's 84,000 (700 s since the traffic pattern, 2026-12-27).
+    let expected: usize = [7_200, 150 * 120, 700 * 120]
         .into_iter()
         .map(|ticks| (0..ticks).filter(|tick| due(*tick)).count())
         .sum();
@@ -2505,6 +2505,8 @@ fn airfield_observed(
     // rollout and the taxi to a parking slot. 400 s since the 3 degree ILS
     // path (2026-09-29): the shallower approach takes longer than the 340 s
     // the 6 degree path needed, and the coverage check wants the parked slot.
+    // 700 s since the traffic pattern (2026-12-27): the pattern is longer
+    // than the three straight gates were.
     let runway = anchored_runway();
     let mut mission = AiMission::new();
     mission.push(actor_at(
@@ -2523,7 +2525,7 @@ fn airfield_observed(
     );
     record_order_result(&mut fp, outcome);
     mission.set_priority_landing(HUMAN_LEADER, Some(AIRPORT));
-    for tick in 0..(400 * 120u64) {
+    for tick in 0..(700 * 120u64) {
         before(tick, &mut mission);
         if tick == 20 * 120 {
             mission.set_priority_landing(HUMAN_LEADER, None);

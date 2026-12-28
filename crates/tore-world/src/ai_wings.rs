@@ -1113,6 +1113,22 @@ impl Airfields {
     }
 }
 
+impl Airfields {
+    /// B10 (2026-12-27): every runway `side` may use, by object id, for a
+    /// heavy too heavy for its own to divert to.
+    pub fn usable(&self, side: launch::Side) -> Vec<RunwayView> {
+        let enemy = side.is_enemy();
+        let mut views: Vec<RunwayView> = self
+            .runways
+            .iter()
+            .filter(|r| if enemy { r.enemy } else { r.friendly })
+            .map(|r| r.view)
+            .collect();
+        views.sort_by_key(|v| v.object);
+        views
+    }
+}
+
 impl AiWings {
     /// Build the bridge from a resolved launch payload and the targets the
     /// existing spawner has already placed.
@@ -1477,6 +1493,7 @@ impl AiWings {
                     actor.start_on_ground(start);
                 }
                 actor.set_home_runway(home);
+                actor.set_alternate_runways(airfields.usable(wing.wing.side));
                 mission.push(actor);
                 slots.push(Slot {
                     id: target.id,
@@ -1681,6 +1698,7 @@ impl AiWings {
             enter_hybrid(actor.flight_mut(), 1 + insert.id as i32)?;
         }
         actor.set_home_runway(home);
+        actor.set_alternate_runways(self.airfields.usable(insert.side));
         if let Some(warnings) = insert.warnings {
             actor.set_missile_threats(warnings);
         }
@@ -1984,6 +2002,19 @@ impl AiWings {
     pub fn set_internal_fuel_all(&mut self, pounds: f64) {
         for actor in self.mission.actors_mut() {
             actor.set_internal_fuel(pounds);
+        }
+    }
+
+    /// Tells every AI aircraft its home runway is `feet` long, the ground
+    /// unchanged (the probe's `--probe-runway-ft`, B10/B11 2026-12-27: a
+    /// heavy's hold and fuel dump probed against a notional length). Test
+    /// harness only.
+    pub fn set_home_runway_length_all(&mut self, feet: f64) {
+        for actor in self.mission.actors_mut() {
+            if let Some(mut runway) = actor.home_runway().copied() {
+                runway.length_ft = feet;
+                actor.set_home_runway(Some(runway));
+            }
         }
     }
 

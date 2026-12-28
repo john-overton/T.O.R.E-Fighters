@@ -9,6 +9,9 @@ use tore_formats::aircraft::Aircraft;
 pub use tore_input::{FlightAxis, PilotCommand, PilotInput, Switch};
 pub use trace::FlightTrace;
 pub const DT: f64 = 1.0 / 120.0;
+/// B11 (fitted, coordinator, 2026-12-27): a full internal load dumps in
+/// this many seconds (30 min; a B-52 about 170 lb/s).
+pub const FUEL_DUMP_SECONDS: f64 = 1_800.0;
 /// The message shown when the gear key is pressed with weight on the wheels.
 pub const GROUND_SENSOR_MESSAGE: &str = "Ground sensor preventing gear retraction";
 /// Hover hold's announcements (VTOL overhaul design 5.4).
@@ -838,6 +841,24 @@ impl State {
             self.payload_lbs
         }
     }
+    /// Fuel dump (B11; opinionated, John 2026-12-27: "a "dump fuel" function
+    /// ... that allows a plane to quickly dump fuel in a long distance
+    /// pattern to land safely"; a T.O.R.E change for every aircraft whatever
+    /// the real one could do; rate fitted): one tick's dump of internal fuel
+    /// at the full internal capacity over [`FUEL_DUMP_SECONDS`], never under
+    /// `down_to_lbs`. Returns the pounds dumped. Deterministic, and nothing
+    /// to checkpoint but the fuel itself; the AI calls it in its heavy hold,
+    /// and a player command could call it later.
+    pub fn dump_fuel(&mut self, down_to_lbs: f64) -> f64 {
+        if self.cheats.unlimited_fuel {
+            return 0.0;
+        }
+        let rate = self.model.configuration().mass.internal_fuel_lbs / FUEL_DUMP_SECONDS;
+        let pounds = (self.fuel - down_to_lbs.max(0.0)).clamp(0.0, rate * DT);
+        self.fuel -= pounds;
+        pounds
+    }
+
     /// Runtime fuel debit, with external fuel mass removed from payload as consumed.
     pub(crate) fn consume_fuel(&mut self, pounds: f64) {
         if self.cheats.unlimited_fuel {
@@ -916,6 +937,41 @@ impl State {
         {
             return;
         }
+        self.install_stall_scale(target);
+    }
+    /// [`Self::update_stall_scale`] without the quarter-percent rule: the
+    /// polygons scaled for exactly this weight. For a copy whose answer must
+    /// depend on its weight alone (B10's landing roll, 2026-12-27), never
+    /// for a flying aircraft.
+    pub fn rescale_stall_exactly(&mut self) {
+        let target = self.target_stall_scale();
+        self.install_stall_scale(target);
+    }
+    /// A fresh aircraft for working out a landing roll (B10, 2026-12-27):
+    /// this one's model, imported polygons, stores, systems and cheats, at
+    /// `fuel_lbs`, standing on a flat runway at `elevation_ft` with the
+    /// researched model seeded with `seed`, its stall speeds scaled for
+    /// exactly that weight. None of this flight's own state is carried, so
+    /// the roll depends on the weight and the runway alone.
+    pub fn landing_roll_copy(
+        &self,
+        fuel_lbs: f64,
+        elevation_ft: f64,
+        seed: i32,
+    ) -> tore_formats::Result<Self> {
+        let at = [0.0, elevation_ft, 0.0];
+        let mut copy = Self::from_model(self.model.clone(), at);
+        copy.raw_envelopes = self.raw_envelopes.clone();
+        copy.payload_lbs = self.payload_lbs;
+        copy.systems = self.systems.clone();
+        copy.cheats = self.cheats;
+        copy.fuel = fuel_lbs.max(0.0);
+        copy.enable_research(seed)?;
+        copy.start_on_runway(at, 0.0)?;
+        copy.rescale_stall_exactly();
+        Ok(copy)
+    }
+    fn install_stall_scale(&mut self, target: f64) {
         let raw = self
             .raw_envelopes
             .get_or_insert_with(|| {
@@ -2431,6 +2487,30 @@ mod tests {
         }
         assert!(checked > 10 && moved > 5, "{checked} {moved}");
     }
+    #[test]
+    fn a_fuel_dump_takes_a_full_load_in_thirty_minutes_and_stops_at_its_floor() {
+        // B11 (John 2026-12-27; rate fitted, coordinator): capacity / 1,800 s.
+        let mut s = State::new(&profile(), [0., 5000., 0.]).unwrap();
+        let capacity = s.model().configuration().mass.internal_fuel_lbs;
+        s.fuel = capacity;
+        let per_tick = capacity / FUEL_DUMP_SECONDS * DT;
+        assert!((s.dump_fuel(0.) - per_tick).abs() < 1e-9);
+        let mut ticks = 1;
+        while s.dump_fuel(0.25 * capacity) > 0. {
+            ticks += 1;
+        }
+        assert!(
+            (s.fuel - 0.25 * capacity).abs() < 1e-9,
+            "stops at its floor"
+        );
+        assert_eq!(ticks, (0.75 * FUEL_DUMP_SECONDS / DT).ceil() as u32);
+        // Never under the floor, never above what there is; none on the
+        // unlimited fuel cheat.
+        assert_eq!(s.dump_fuel(0.5 * capacity), 0.);
+        s.cheats.unlimited_fuel = true;
+        assert_eq!(s.dump_fuel(0.), 0.);
+    }
+
     #[test]
     fn a_ported_fighters_airborne_start_speed_ignores_the_altitude() {
         let mut s = State::new(&profile(), [0., 5000., 0.]).unwrap();

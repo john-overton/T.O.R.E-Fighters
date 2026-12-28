@@ -7745,6 +7745,9 @@ struct ProbeScript {
     /// internal fuel (slice H3), so a return on low fuel can be probed
     /// without a half-hour mission.
     fuel_lbs: Option<f64>,
+    /// `--probe-runway-ft FEET`: every AI aircraft takes its home runway to
+    /// be this long, the ground unchanged (B10/B11). Test harness only.
+    runway_ft: Option<f64>,
     /// `--probe-lose-player TICK`: the player's aircraft crashes at this tick,
     /// so that a probe can test what the wing does without its human leader.
     /// Test harness only.
@@ -8475,6 +8478,46 @@ struct ProbeWatch {
     /// `--probe-redfor`: the player's wing is Enemy Wing 1 and the player
     /// flies this plane, not plane 0.
     redfor: Option<u32>,
+    /// A conventional landing's numbers (2026-12-27, the traffic pattern),
+    /// for its `AI probe landing:` line.
+    landings: std::collections::BTreeMap<u32, ProbeLanding>,
+}
+
+/// One conventional AI landing as the probe saw it (2026-12-27): measured
+/// for the traffic pattern's before and after table, read only.
+#[derive(Default)]
+struct ProbeLanding {
+    label: String,
+    aircraft: String,
+    /// Largest bank, degrees, in the marshal and pattern (before final).
+    bank_pattern: f64,
+    /// Largest bank, degrees, on final above 50 ft.
+    bank_final: f64,
+    /// Lowest height over the ground, ft, in the marshal and pattern.
+    lowest_agl: f64,
+    /// Lowest wheel height over the runway, ft, on final more than 6,000 ft
+    /// out (the go-around gate).
+    lowest_final_out: f64,
+    seen_pattern: bool,
+    go_arounds: u32,
+    /// Touchdown: knots, feet right of the centre line, feet past the
+    /// threshold, and runway length.
+    touchdown: Option<(f64, f64, f64, f64)>,
+    /// Feet of runway left past the stop.
+    runway_left: Option<f64>,
+    /// Internal fuel at the start of the landing and at the touchdown, lb.
+    fuel: (Option<f64>, Option<f64>),
+    /// Ticks spent in the marshal and in the pattern.
+    marshal_ticks: u64,
+    pattern_ticks: u64,
+    /// B10: the landing distance the aircraft works out at its touchdown
+    /// fuel, ft past the threshold (margin included).
+    predicted: Option<f64>,
+    /// The same at a tenth of its internal capacity (the landing reserve).
+    predicted_reserve: Option<f64>,
+    /// B10/B11: ticks in the fuel hold, and fuel dumped, lb.
+    hold_ticks: u64,
+    dumped: Option<f64>,
 }
 
 /// Aircraft on the ground closer than this are reported as touching.
@@ -8542,13 +8585,25 @@ impl ProbeWatch {
             let own_wing = slot.side == own_side && slot.wing_number == 1;
             if own_wing && self.trace > 0 && tick.is_multiple_of(self.trace) {
                 println!(
-                    "t={tick} ({seconds:.1}s) trace {}: {:?} leg={:?} {} thr={:.2} brake={}",
+                    "t={tick} ({seconds:.1}s) trace {}: {:?} leg={:?} pattern={:?} {} thr={:.2} brake={} bank={:.0} gear={:.1} flaps={:.1} vs={:.0} fuel={:.0}",
                     slot.label(),
                     phase,
                     actor.airfield().map(|s| s.leg()),
+                    actor.airfield().and_then(|s| s.pattern()).map(|p| (
+                        p.leg,
+                        p.height_ft as i32,
+                        p.offset_ft as i32,
+                        p.radius_ft as i32,
+                        p.turn_along_ft as i32
+                    )),
                     line(f),
                     f.throttle,
-                    f.brake_out
+                    f.brake_out,
+                    f.bank.to_degrees(),
+                    f.gear,
+                    f.flaps,
+                    f.velocity[1],
+                    f.fuel
                 );
             }
             let key = if own_wing {
@@ -8676,6 +8731,75 @@ impl ProbeWatch {
             } else {
                 self.wheels.remove(&slot.id);
             }
+            // A conventional landing's numbers (2026-12-27).
+            if let Some(sequence) = actor.airfield().filter(|s| {
+                s.lift() == tore_sim::ai::airfield::Lift::Conventional && !s.is_departure()
+            }) {
+                let entry = self
+                    .landings
+                    .entry(slot.id)
+                    .or_insert_with(|| ProbeLanding {
+                        label: slot.label(),
+                        aircraft: format!("{:?}", slot.aircraft),
+                        lowest_agl: f64::INFINITY,
+                        lowest_final_out: f64::INFINITY,
+                        ..ProbeLanding::default()
+                    });
+                entry.fuel.0.get_or_insert(f.fuel);
+                entry.go_arounds = sequence.go_arounds();
+                if sequence.fuel_hold().is_some() {
+                    entry.hold_ticks += 1;
+                }
+                entry.dumped = Some(sequence.dumped_lbs()).filter(|d| *d > 0.);
+                let [x, y, z] = f.position;
+                let agl = y - world.surface(x, z).height;
+                let bank = f.bank.to_degrees().abs();
+                let clearance = f.model().configuration().equipment.ground_clearance_ft;
+                let point = sequence.landing_point();
+                let (along, cross) = sequence.landing_frame(f.position);
+                let wheels = f.research.as_ref().is_some_and(|r| r.on_ground);
+                match sequence.phase() {
+                    Phase::Marshal | Phase::Approach if actor.alive() && !wheels => {
+                        entry.seen_pattern = true;
+                        entry.bank_pattern = entry.bank_pattern.max(bank);
+                        entry.lowest_agl = entry.lowest_agl.min(agl);
+                        if sequence.phase() == Phase::Marshal {
+                            entry.marshal_ticks += 1;
+                        } else {
+                            entry.pattern_ticks += 1;
+                        }
+                    }
+                    Phase::Final if actor.alive() && !wheels => {
+                        let height = y - clearance - point[1];
+                        if height > 50. {
+                            entry.bank_final = entry.bank_final.max(bank);
+                        }
+                        if along < -tore_sim::ai::airfield::GO_AROUND_GATE_FT {
+                            entry.lowest_final_out = entry.lowest_final_out.min(height);
+                        }
+                    }
+                    Phase::Final | Phase::Rollout if wheels && entry.touchdown.is_none() => {
+                        let threshold = along + tore_sim::airport::AIM_PAST_THRESHOLD_FT;
+                        entry.touchdown = Some((
+                            f.speed / 1.68781,
+                            cross,
+                            threshold,
+                            sequence.runway().length_ft,
+                        ));
+                        entry.fuel.1 = Some(f.fuel);
+                        entry.predicted = Some(actor.landing_distance_ft(f.fuel));
+                        let reserve = 0.1 * f.model().configuration().mass.internal_fuel_lbs;
+                        entry.predicted_reserve = Some(actor.landing_distance_ft(reserve));
+                    }
+                    Phase::TaxiClear if entry.runway_left.is_none() => {
+                        if let Some((_, _, _, length)) = entry.touchdown {
+                            let threshold = along + tore_sim::airport::AIM_PAST_THRESHOLD_FT;
+                            entry.runway_left = Some(length - threshold);
+                        }
+                    }
+                    _ => {}
+                }
+            }
             // A conventional landing's touchdown (2026-12-21): how well the
             // wheels met the runway, from the last tick before they touched
             // (the tyres straighten the path at once). Heading and track
@@ -8782,6 +8906,44 @@ impl ProbeWatch {
     }
 
     fn summary(&self) {
+        for l in self.landings.values() {
+            let opt = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:.0}"));
+            let low = |v: f64| {
+                if v.is_finite() {
+                    format!("{v:.0}")
+                } else {
+                    "-".into()
+                }
+            };
+            let (kt, cross, past, length) = l
+                .touchdown
+                .map_or((None, None, None, None), |(k, c, p, n)| {
+                    (Some(k), Some(c), Some(p), Some(n))
+                });
+            println!(
+                "AI probe landing: {} {} bank_pattern={:.0} bank_final={:.0} lowest_agl_pattern={} lowest_final_out={} go_arounds={} touchdown_kt={} cross_ft={} past_threshold_ft={} runway_left_ft={} runway_ft={} predicted_ft={} predicted_reserve_ft={} fuel_start={} fuel_touchdown={} marshal_s={:.0} pattern_s={:.0} dumped_lbs={} hold_s={:.0}",
+                l.label,
+                l.aircraft,
+                l.bank_pattern,
+                l.bank_final,
+                low(l.lowest_agl),
+                low(l.lowest_final_out),
+                l.go_arounds,
+                opt(kt),
+                opt(cross),
+                opt(past),
+                opt(l.runway_left),
+                opt(length),
+                opt(l.predicted),
+                opt(l.predicted_reserve),
+                opt(l.fuel.0),
+                opt(l.fuel.1),
+                l.marshal_ticks as f64 / 120.,
+                l.pattern_ticks as f64 / 120.,
+                opt(l.dumped),
+                l.hold_ticks as f64 / 120.,
+            );
+        }
         let mut climbs = Vec::new();
         for (label, phases) in self.firsts.values() {
             let text: Vec<_> = phases
@@ -9861,6 +10023,9 @@ fn ai_probe_run(
     };
     if let Some(pounds) = script.fuel_lbs {
         bridge.set_internal_fuel_all(pounds);
+    }
+    if let Some(feet) = script.runway_ft {
+        bridge.set_home_runway_length_all(feet);
     }
     bridge.configure_probe(script.researched, enemy_heading, world.wind())?;
     bridge.set_flight_model(script.ai_flight_model)?;
@@ -12634,10 +12799,21 @@ fn run(event_loop: &mut Option<EventLoop<()>>, session: Session) -> AppResult<Ou
                     .ok_or("--probe-fuel needs pounds of internal fuel")?
                     .parse()
                     .map_err(|e| bad_number(&arg, &e))?;
-                if !(pounds.is_finite() && (0. ..=100_000.).contains(&pounds)) {
-                    return Err("--probe-fuel needs 0..100000 pounds".into());
+                if !(pounds.is_finite() && (0. ..=400_000.).contains(&pounds)) {
+                    return Err("--probe-fuel needs 0..400000 pounds".into());
                 }
                 probe_script.fuel_lbs = Some(pounds);
+            }
+            "--probe-runway-ft" => {
+                let feet: f64 = args
+                    .next()
+                    .ok_or("--probe-runway-ft needs feet")?
+                    .parse()
+                    .map_err(|e| bad_number(&arg, &e))?;
+                if !(feet.is_finite() && (1_000. ..=30_000.).contains(&feet)) {
+                    return Err("--probe-runway-ft needs 1000..30000 feet".into());
+                }
+                probe_script.runway_ft = Some(feet);
             }
             "--probe-lose-player" => {
                 let tick = args.next().ok_or("--probe-lose-player needs a tick")?;

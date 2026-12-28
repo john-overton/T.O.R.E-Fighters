@@ -196,10 +196,11 @@ fn trace(tick: u64, actor: &AiActor) {
     if std::env::var("TRACE").is_ok() && tick.is_multiple_of(240) {
         let f = actor.flight();
         eprintln!(
-            "t{:.0} {} {:?} {:?} pos [{:.0} {:.0} {:.0}] v{:.0} vy{:.1} hdg{:.1} pitch{:.1} bank{:.1} gear{:.1} flaps{:.1} thr{:.2}",
+            "t{:.0} {} {:?} {:?} {:?} pos [{:.0} {:.0} {:.0}] v{:.0} vy{:.1} hdg{:.1} pitch{:.1} bank{:.1} gear{:.1} flaps{:.1} thr{:.2}",
             tick as f64 / 120.,
             actor.id(),
             actor.airfield_phase(),
+            actor.airfield().and_then(|s| s.pattern()).map(|p| p.leg),
             actor.activity(),
             f.position[0],
             f.position[1],
@@ -498,7 +499,7 @@ fn ai_wingmen_join_their_leaders_landing_and_wait_their_turn() {
         {
             leader_rolled_out = Some(tick);
         }
-        if wingman_final.is_none() && wingman.airfield_phase() == Some(Phase::Final) {
+        if wingman_final.is_none() && wingman.airfield_phase() == Some(Phase::Rollout) {
             wingman_final = Some(tick);
         }
         if leader.airfield_phase() == Some(Phase::Parked)
@@ -508,7 +509,9 @@ fn ai_wingmen_join_their_leaders_landing_and_wait_their_turn() {
         }
     }
     assert!(joined.is_some(), "wingman never joined the landing");
-    // One lander at a time: the wingman starts final after the leader's rollout.
+    // One aircraft on the runway at a time: the wingman, spaced behind the
+    // leader in the traffic pattern (2026-12-27), touches down after the
+    // leader's rollout.
     assert!(wingman_final.unwrap() >= leader_rolled_out.unwrap());
     let (leader, wingman) = (mission.actor(1).unwrap(), mission.actor(2).unwrap());
     assert_parked_on_runway(leader);
@@ -1180,6 +1183,9 @@ fn legacy_aircraft_keep_the_terrain_height_over_a_runway() {
 /// at `path_deg`: a low, sinking final that the recovery estimate calls a
 /// dive, with `damage` applied. The synthetic runway is paved from z -4,000
 /// to 4,000 ft.
+/// The fixture's speed on its steep final, ft/s.
+const FIXTURE_FINAL_FPS: f64 = 330.0;
+
 fn steep_final(below_ft: f64, height_ft: f64, path_deg: f64, z: f64, damage: f64) -> AiMission {
     // The synthetic record has no ejection seat; give it one (flags 0x10).
     let position = [0., 6_000., -60_000.];
@@ -1212,10 +1218,20 @@ fn steep_final(below_ft: f64, height_ft: f64, path_deg: f64, z: f64, damage: f64
             f.velocity = crate::attitude::Basis::new(f.yaw, f.pitch, 0.)
                 .forward
                 .map(|v| v * f.speed);
+            // About the speed the old final still had here, just past the
+            // third gate (under its 366 ft/s limit). The pattern's final has
+            // slowed to its final speed by 400 ft (2026-12-27), too slow for
+            // these sink angles to be a hazard; the fixture is about the
+            // sink, not the speed.
+            f.speed = f.speed.max(FIXTURE_FINAL_FPS);
+            f.velocity = crate::attitude::Basis::new(f.yaw, f.pitch, 0.)
+                .forward
+                .map(|v| v * f.speed);
             f.damage_fraction = damage;
             assert!(
                 crate::ejection::assess(f, |_, _| 0.).is_some(),
-                "the fixture must be an ejection hazard"
+                "the fixture must be an ejection hazard: speed {:.0}",
+                f.speed
             );
             return mission;
         }
@@ -2028,4 +2044,201 @@ fn a_strike_wing_keeps_its_ground_mission_after_the_last_bandit_dies() {
     step(&mut mission, Some(hostile));
     assert_eq!(mission.actor(1).unwrap().landing_order(), None);
     assert!(!mission.actor(1).unwrap().controller.mission_complete());
+}
+
+/// B6 (2026-12-27): the airfield's bank protection follows the speed: none
+/// under 1.2 times the minimum level speed, more as the speed grows, and at
+/// the speed that is 1.2 times the 30 degree turn's minimum, about 30.
+#[test]
+fn the_airfield_bank_limit_keeps_the_turn_twenty_percent_over_its_minimum() {
+    let mut actor = hornet(1, 1, [0., 3_000., 0.], 0.);
+    actor.flight_mut().enable_research(1).unwrap();
+    let minimum = actor.speed_limits().minimum.0;
+    fn at(actor: &mut AiActor, speed: f64) -> f64 {
+        actor.flight_mut().speed = speed;
+        actor.airfield_bank_limit_deg()
+    }
+    assert_eq!(at(&mut actor, 1.1 * minimum), 0.0);
+    assert_eq!(at(&mut actor, 1.19 * minimum), 0.0);
+    let a = at(&mut actor, 1.3 * minimum);
+    let b = at(&mut actor, 1.6 * minimum);
+    let c = at(&mut actor, 2.2 * minimum);
+    assert!(0.0 < a && a < b && b <= c, "{a} {b} {c}");
+    assert!(c < 90.0);
+    // The slowest speed that holds a 30 degree turn's 1.155 G: 1.2 times it
+    // allows 30 degrees, a little slower does not. (The model's G steps up
+    // at its envelope rows' edges, so the limit is not smooth.)
+    let mut v = 0.5 * minimum;
+    loop {
+        let rows = crate::flight::RowSpeeds::of(actor.flight());
+        if actor.loaded_g_at(&rows, v) >= 1.0 / 30f64.to_radians().cos() {
+            break;
+        }
+        v += 0.5;
+    }
+    let at_margin = at(&mut actor, 1.2 * v);
+    let under = at(&mut actor, 1.2 * (v - 1.0));
+    assert!(
+        at_margin >= 29.9 && under < 30.0,
+        "{at_margin} {under} at {v}"
+    );
+}
+
+/// B6: on the way to the runway the aircraft never banks past the protection
+/// by more than its roll lag, from 15 nm out and 90 degrees off the course.
+#[test]
+fn an_approach_never_banks_past_what_its_speed_supports() {
+    let mut mission = AiMission::new();
+    mission.push(hornet(
+        1,
+        1,
+        [30_000., 6_000., -90_000.],
+        -std::f64::consts::FRAC_PI_2,
+    ));
+    mission
+        .order(1, land(LandingReason::Ordered))
+        .unwrap()
+        .unwrap();
+    let mut worst: f64 = 0.0;
+    for tick in 0..1500 * 120 {
+        step(&mut mission, None);
+        let actor = mission.actor(1).unwrap();
+        trace(tick, actor);
+        assert!(!actor.flight().crashed);
+        if matches!(
+            actor.airfield_phase(),
+            Some(Phase::Inbound | Phase::Marshal | Phase::Approach)
+        ) && actor.flight().research.is_some()
+        {
+            let over = actor.flight().bank.to_degrees().abs() - actor.airfield_bank_limit_deg();
+            worst = worst.max(over);
+        }
+        if actor.airfield_phase() == Some(Phase::Parked) {
+            break;
+        }
+    }
+    assert_eq!(
+        mission.actor(1).unwrap().airfield_phase(),
+        Some(Phase::Parked)
+    );
+    assert!(worst < 8.0, "banked {worst:.1} degrees past the protection");
+}
+
+/// The traffic pattern (2026-12-27): from every direction an aircraft flies
+/// the pattern at its bank, stays at pattern height until its descent, and
+/// lands without a go-around.
+#[test]
+fn every_arrival_direction_flies_the_pattern_and_lands() {
+    use crate::ai::airfield::pattern::Leg;
+    let mut entries = Vec::new();
+    for k in 0..8 {
+        let bearing = f64::from(k) * std::f64::consts::FRAC_PI_4;
+        let position = [40_000. * bearing.sin(), 4_000., 40_000. * bearing.cos()];
+        // Heading for the field.
+        let yaw = (-position[0]).atan2(-position[2]);
+        let mut mission = AiMission::new();
+        mission.push(hornet(1, 1, position, yaw));
+        mission
+            .order(1, land(LandingReason::Ordered))
+            .unwrap()
+            .unwrap();
+        let mut worst_bank: f64 = 0.0;
+        let mut lowest = f64::INFINITY;
+        let mut first = None;
+        for tick in 0..1_200 * 120 {
+            step(&mut mission, None);
+            let actor = mission.actor(1).unwrap();
+            trace(tick, actor);
+            assert!(!actor.flight().crashed, "bearing {k}: crashed");
+            let sequence = actor.airfield().unwrap();
+            if let Some(p) = sequence
+                .pattern()
+                .filter(|_| sequence.phase() == Phase::Approach)
+            {
+                first.get_or_insert(p.leg);
+                worst_bank = worst_bank.max(actor.flight().bank.to_degrees().abs());
+                if !matches!(p.leg, Leg::Base | Leg::Intercept) {
+                    lowest = lowest.min(actor.flight().position[1]);
+                }
+            }
+            if actor.airfield_phase() == Some(Phase::Parked) {
+                break;
+            }
+        }
+        let actor = mission.actor(1).unwrap();
+        assert_eq!(actor.airfield_phase(), Some(Phase::Parked), "bearing {k}");
+        assert_parked_on_runway(actor);
+        assert_eq!(
+            actor.airfield().map_or(0, |s| s.go_arounds()),
+            0,
+            "bearing {k}: went around"
+        );
+        assert!(worst_bank < 34.0, "bearing {k}: banked {worst_bank:.0}");
+        assert!(
+            lowest > 900.0,
+            "bearing {k}: {lowest:.0} ft before the base"
+        );
+        entries.push(first.unwrap());
+    }
+    // Both sides of the field were met: over the field and the pattern side.
+    assert!(entries.contains(&Leg::Crossover), "{entries:?}");
+    assert!(
+        entries
+            .iter()
+            .any(|l| matches!(l, Leg::Join | Leg::Downwind)),
+        "{entries:?}"
+    );
+}
+
+/// B8: a four-ship recovers through one pattern in order, and never has two
+/// aircraft on the runway.
+#[test]
+fn a_four_ship_recovers_with_one_aircraft_on_the_runway_at_a_time() {
+    let mut mission = AiMission::new();
+    for member in 0..4u8 {
+        let offset = f64::from(member) * 600.;
+        mission.push(hornet(
+            u32::from(member) + 1,
+            member,
+            [-offset, 6_000., -110_000. - offset],
+            0.,
+        ));
+    }
+    mission.start_in_formation();
+    mission
+        .order(1, land(LandingReason::Ordered))
+        .unwrap()
+        .unwrap();
+    let mut touchdowns = Vec::new();
+    for tick in 0..2_400 * 120 {
+        step(&mut mission, None);
+        assert!(!crashed(&mission), "crash at {:.0}s", tick as f64 / 120.);
+        let on_runway = mission
+            .actors()
+            .iter()
+            .filter(|a| a.airfield_phase() == Some(Phase::Rollout))
+            .count();
+        assert!(
+            on_runway <= 1,
+            "two on the runway at {:.0}s",
+            tick as f64 / 120.
+        );
+        for a in mission.actors() {
+            trace(tick, a);
+            if a.airfield_phase() == Some(Phase::Rollout) && !touchdowns.contains(&a.id()) {
+                touchdowns.push(a.id());
+            }
+        }
+        if mission
+            .actors()
+            .iter()
+            .all(|a| a.airfield_phase() == Some(Phase::Parked))
+        {
+            break;
+        }
+    }
+    assert_eq!(touchdowns.len(), 4, "{touchdowns:?}");
+    for a in mission.actors() {
+        assert_parked_on_runway(a);
+    }
 }

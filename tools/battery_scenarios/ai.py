@@ -165,8 +165,10 @@ def probe_problems(
 # Kimpo (NSK 9) that heading runs north into North Korea: the theater
 # layout's own Redfor SA-6 and ZSU-23 stand 71 nm up it and shot the player
 # down at 631 s (first SA-6 launch 570 s at 8.6 nm, checked 2026-10-20). The
-# wingman has rolled out by 485 s, so the probe ends at 540 s.
-LAND_PAIR_TICKS = {"NSK": 64800}
+# wingman has rolled out by 485 s, so the probe ends at 540 s. Since the traffic
+# pattern (2026-12-27) the wingman reaches its final at 484 s and rolls out at
+# about 550 s, so the probe ends at 600 s, still before the player is hit.
+LAND_PAIR_TICKS = {"NSK": 72000}
 
 THRESHOLD = re.compile(r"^t=\d+ \(([\d.]+)s\) THRESHOLD (\S+ \d-\d+) wheels=(-?\d+) ft", re.M)
 # An AI final crossing the threshold this low is landing short, this high
@@ -1202,6 +1204,36 @@ def heavy_landing(max_touchdown_kt: int, *, pavement: bool = True) -> Callable[[
     return check
 
 
+def pattern_heavy_landing(min_pattern_agl_ft: int, max_touchdown_kt: int,
+                          min_left_ft: int = 0) -> Callable[[str], list[str]]:
+    """The replay case (the traffic pattern, B10 and B11, 2026-12-27): Friendly 1-2 never flies its
+    pattern under `min_pattern_agl_ft` over the ground before the base, never goes around, touches
+    down no faster than `max_touchdown_kt`, stops with at least `min_left_ft` of runway still ahead
+    of it, and parks (the probe's `AI probe landing:` line)."""
+
+    def check(output: str) -> list[str]:
+        problems = heavy_landing(max_touchdown_kt)(output)
+        m = re.search(r"^AI probe landing: Friendly 1-2 \S+ (.*)$", output, re.M)
+        if not m:
+            return problems + ["no AI probe landing line for Friendly 1-2"]
+        fields = dict(f.split("=", 1) for f in m.group(1).split() if "=" in f)
+        def number(key: str) -> Optional[float]:
+            try:
+                return float(fields.get(key, "-"))
+            except ValueError:
+                return None
+        lowest, left, rounds = number("lowest_agl_pattern"), number("runway_left_ft"), number("go_arounds")
+        if lowest is None or lowest < min_pattern_agl_ft:
+            problems.append(f"flew its pattern {lowest} ft over the ground, want {min_pattern_agl_ft} or more")
+        if rounds != 0:
+            problems.append(f"went around {rounds} times")
+        if left is None or left < min_left_ft:
+            problems.append(f"runway left at the stop: {left}, want {min_left_ft} or more")
+        return problems
+
+    return check
+
+
 def crosswind_landing(max_heading_deg: float, max_side_fps: float) -> Callable[[str], list[str]]:
     """A crosswind landing (the landing's rudder, 2026-12-21): the probe's own checks, no go-around,
     and Friendly 1-2's wheels touching within `max_heading_deg` of the runway's course and
@@ -1914,10 +1946,13 @@ def scenarios() -> list[Scenario]:
         "--probe-wing-size", "2", "--maneuver", "takeoff",
         "--probe-wing-order", "12000:land-selected", "--separation", "200",
         "--probe-wing-only", "--probe-pavement"],
-        ticks=108000, timeout=1800, check=heavy_cycle(205),
+        # 2026-12-27: 1,250 s for the traffic pattern, and 215 kt: B9 lifted the final's 173 kt cap, so the
+        # F-117 flies its own 1.1 times its minimum (192 kt at 7,000 lb) and touches down at 207 kt at full
+        # fuel (195 at base 9d4ae9bf).
+        ticks=150000, timeout=1800, check=heavy_cycle(215),
         notes="An AI F-117A at Southampton: takeoff, climb-out, land order, approach, final, rollout, "
-              "taxi clear and park, all on the pavement, touching down at 205 kt or slower (BMB-AI: 196 kt "
-              "at full fuel, 223 before; the flaps now come down)."))
+              "taxi clear and park, all on the pavement, touching down at 215 kt or slower (BMB-AI: 196 kt "
+              "at full fuel, 223 before; the flaps now come down; 207 kt since B9 lifted the 173 kt cap)."))
     # BMB-AI (2026-11-16): the B-2 and the B-52 fly the same full cycle at a 12,000 ft field at their
     # full takeoff weights, and every one of the three flies the pieces at the field lengths of the
     # retail missions (docs/spec/ai-airfield.md, "Heavy bombers"). The land order comes after the
@@ -1926,10 +1961,13 @@ def scenarios() -> list[Scenario]:
     # load, parks on the pavement; its flaps-up minimum is over 190.5 kt at full fuel).
     # F111-9 (2026-11-16): the F-111F joins them (airborne at about 115 s at the 12,000 ft field).
     # The Tu-95 (T95-9, 2026-11-16) flies it too, land order after its climb-out (airborne at about 150 s).
-    for aircraft, order, ticks, kt, pavement in (("b2", 30000, 150000, 175, True), ("b52", 36000, 150000, 175, True), ("b1b", 30000, 150000, 175, True),
-                                                  ("f111", 18000, 150000, 180, True),
-                                                  ("tu26", 30000, 150000, 175, True),
-                                                  ("tu95", 36000, 150000, 175, True)):
+    # 2026-12-27: the traffic pattern adds 150 to 250 s and the taxi in at Southampton takes about 450 s, so
+    # the heavies run 1,800 s; the F-111F's bound is 190 kt since B9 lifted the final's 173 kt cap (184 kt;
+    # base 9d4ae9bf touched down under the cap).
+    for aircraft, order, ticks, kt, pavement in (("b2", 30000, 216000, 175, True), ("b52", 36000, 216000, 175, True), ("b1b", 30000, 216000, 175, True),
+                                                  ("f111", 18000, 216000, 190, True),
+                                                  ("tu26", 30000, 216000, 175, True),
+                                                  ("tu95", 36000, 216000, 175, True)):
         out.append(probe(f"merged-airfield-{aircraft}-wing2", [
             "--theater", "FRA", "--ground-start", "14",
             "--aircraft", aircraft, "--probe-friendly-aircraft", aircraft,
@@ -1971,7 +2009,7 @@ def scenarios() -> list[Scenario]:
         "--probe-wing-size", "2", "--maneuver", "takeoff",
         "--probe-wing-order", "12000:land-selected", "--separation", "200",
         "--probe-wing-only", "--probe-pavement"],
-        ticks=108000, timeout=1800,
+        ticks=150000, timeout=1800,  # 2026-12-27: 1,250 s for the traffic pattern
         check=heavy_cycle(140),
         notes="An AI Su-34 at Southampton at its default load: it taxis, takes off, climbs out, lands on the order "
               "at 140 kt or slower and parks, all on the pavement. No heavy law engages (SU34-9)."))
@@ -2009,18 +2047,42 @@ def scenarios() -> list[Scenario]:
             "--theater", "UKR", "--aircraft", aircraft, "--probe-friendly-aircraft", aircraft,
             "--probe-wing-size", "2", "--probe-wing-order", "600:bug-out", "--probe-fuel", str(fuel),
             "--separation", "200", "--probe-wing-only", "--probe-pavement"],
-            ticks=90000 if aircraft == "tu95" else 72000, timeout=2400,
+            # 2026-12-27: the traffic pattern is longer than the gates, and the B-52 and B-1B at 80,000 lb
+            # now hold and dump fuel for about 240 s until they can stop on 5,532 ft (B10, B11): 1,250 s.
+            # Later the same day (the stopping distance measured): those two land without holding, and
+            # the Tu-26 (215 s) and Tu-95 (420 s) hold; the Tu-95 parks at about 1,470 s: 1,800 s.
+            ticks=216000 if aircraft == "tu95" else 150000, timeout=2400,
             check=heavy_landing(kt),
             notes=f"BMB-AI: an airborne {aircraft.upper()} sent home lands at Simferopol (5,532 ft) at {kt} kt or slower "
                   f"with {fuel} lb of fuel, rolls out, clears and parks, on the pavement all the way (the B-52's "
                   "touchdown used to be 140 ft left of the runway's edge: B52-9)."))
+    # The replay case (the traffic pattern, B10 and B11; opinionated, John 2026-12-27: "The B-52 in the last
+    # replay from a few days ago almost crashes into the ground"): a B-52 with all its fuel (283,926 lb)
+    # over Simferopol (5,532 ft) is ordered home. Too heavy to stop there, with no longer runway in reach,
+    # it holds 20 nm out at 12,000 ft and dumps fuel down to the weight it can stop at, then flies the
+    # pattern at its 25 degree bank and lands with runway to spare. The 850 ft floor is over the ground:
+    # on its base the ground rises about 350 to 430 ft over the field, where it flies about 1,300 ft over
+    # the runway (874 ft over the ground in the default wind, 893 calm; fitted, agent). Before: 61 degrees
+    # of bank, 394 ft, and 1,242 ft off the runway's end.
+    out.append(probe("pattern-b52-full-ukr-a2", [
+        "--theater", "UKR", "--aircraft", "b52", "--probe-friendly-aircraft", "b52",
+        "--probe-wing-size", "2", "--probe-wing-order", "600:bug-out", "--probe-fuel", "284000",
+        "--separation", "200", "--probe-wing-only", "--probe-pavement"],
+        # 2026-12-27, the stopping distance measured: it now lands heavier (about 124,000 lb of fuel,
+        # 39,000 before) and so faster (131 to 132 kt, 113 before) with 200 to 400 ft left, as its
+        # distance now plans: 140 kt, and at least 100 ft left.
+        ticks=2400 * 120, timeout=5400, check=pattern_heavy_landing(850, 140, 100),
+        notes="The replay case: a full B-52 sent home holds and dumps fuel until it can stop, then flies the "
+              "pattern and lands at Simferopol with runway left (2026-12-27)."))
     # The landing's rudder in a crosswind (opinionated, T.O.R.E, John, 2026-12-21; the law and the limits
     # are fitted, agent): wind from 090 at 20 ft/s straight across Simferopol's runway (course about 360).
     # The final crabs into the wind and, over the last 2 s before the wheels, the rudder turns the nose
     # onto the runway (the decrab), so the wheels meet it within 2 degrees and well under the crosswind's
     # side speed. Before it the F/A-18 touched down 5.7 degrees crabbed at 20 ft/s sideways and the
     # B-52 went around 460 ft off the centre line, still banked in its line-up. See [`crosswind_landing`].
-    for aircraft, fuel, ticks in (("f18", 4000, 36000), ("b52", 80000, 42000)):
+    # 2026-12-27: the traffic pattern is longer than the gates and the B-52 at 80,000 lb holds and dumps fuel
+    # first (B10, B11), so the probes run 400 and 1,000 s.
+    for aircraft, fuel, ticks in (("f18", 4000, 48000), ("b52", 80000, 120000)):
         out.append(probe(f"land-crosswind-{aircraft}-ukr-a2", [
             "--theater", "UKR", "--aircraft", aircraft, "--probe-friendly-aircraft", aircraft,
             "--probe-wing-size", "2", "--probe-wing-order", "600:bug-out", "--probe-fuel", str(fuel),

@@ -763,9 +763,9 @@ pub(super) fn radio_pending() -> Scenario {
 
 /// A mission built from the synthetic import with an airport, airborne over
 /// the field with the wing ordered to land there: one wingman rolls out on the
-/// runway while the other holds, waiting its turn to approach. (The wingmen
-/// start at the first gates of the approach, which the AI must still fly
-/// through at its approach speed, so this is the longest scenario.)
+/// runway while the other, spaced behind it by the traffic pattern, is on its
+/// final. (Both fly the whole pattern first, so this is the longest scenario;
+/// retimed for the traffic pattern, 2026-12-27.)
 pub(super) fn ai_landing() -> Scenario {
     fn build() -> World {
         let mut spec = MissionSpec::new(THEATER, AircraftId::F18);
@@ -812,10 +812,10 @@ pub(super) fn ai_landing() -> Scenario {
     fn expect(world: &World) -> String {
         let mission = world.ai_wings.as_ref().unwrap().mission();
         let phase = |id| mission.actor(id).unwrap().airfield_phase();
-        // One wingman is rolling out on the runway; the other holds.
+        // One wingman is rolling out on the runway; the other is behind it.
         assert_eq!(phase(1), Some(Phase::Rollout));
         assert!(
-            matches!(phase(2), Some(Phase::Marshal | Phase::Approach)),
+            matches!(phase(2), Some(Phase::Approach | Phase::Final)),
             "{:?}",
             phase(2)
         );
@@ -827,18 +827,21 @@ pub(super) fn ai_landing() -> Scenario {
         format!("{:?} {:?}", phase(1), phase(2))
     }
     fn after(world: &World, _: &str) {
-        // The first wingman cleared the runway; the second began its approach.
+        // The first wingman cleared the runway; the second is still on its
+        // final, with no go-around.
         let mission = world.ai_wings.as_ref().unwrap().mission();
         let phase = |id| mission.actor(id).unwrap().airfield_phase();
         assert_eq!(phase(1), Some(Phase::TaxiClear));
-        assert_eq!(phase(2), Some(Phase::Approach));
+        assert_eq!(phase(2), Some(Phase::Final));
+        let go_arounds = |id| mission.actor(id).unwrap().airfield().unwrap().go_arounds();
+        assert_eq!((go_arounds(1), go_arounds(2)), (0, 0));
     }
     Scenario {
         name: "AI landing at an airport",
         build,
         drive,
-        at: 12_500,
-        then: 1_600,
+        at: 39_500,
+        then: 1_000,
         expect,
         after: Some(after),
     }

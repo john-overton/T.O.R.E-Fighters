@@ -484,6 +484,11 @@ pub struct ControlAdapter {
     rudder_use: FineRudder,
     /// The landing's decrab this step, with [`FineRudder::Landing`].
     landing: LandingRudder,
+    /// The most bank this step may ask for, degrees, under the aircraft's own
+    /// maximum: the airfield's bank protection (2026-12-27,
+    /// docs/spec/ai-airfield.md "Bank protection"), cleared before every actor
+    /// update. `None` everywhere else, so a fight is flown as before.
+    bank_cap_deg: Option<f64>,
 }
 
 impl ControlAdapter {
@@ -499,7 +504,18 @@ impl ControlAdapter {
                 crab_deg: 0.0,
                 decrab: 0.0,
             },
+            bank_cap_deg: None,
         }
+    }
+
+    /// The most bank this step may ask for, degrees (the airfield's bank
+    /// protection); `None` leaves only the aircraft's own limits.
+    pub fn set_bank_cap(&mut self, cap_deg: Option<f64>) {
+        self.bank_cap_deg = cap_deg.map(|c| c.max(0.0));
+    }
+
+    pub fn bank_cap(&self) -> Option<f64> {
+        self.bank_cap_deg
     }
 
     /// Feed forward the changing observed lead while gun tracking is active.
@@ -803,10 +819,18 @@ impl ControlAdapter {
             Some(p) if !below_terrain_floor => p.bank_deg,
             _ => bank_request_deg,
         };
+        // The airfield's bank protection (2026-12-27).
+        let bank_request_deg = match self.bank_cap_deg {
+            Some(cap) => {
+                let cap = cap.min(maximum_bank_deg);
+                bank_request_deg.clamp(-cap, cap)
+            }
+            None => bank_request_deg,
+        };
         let request = SteeringRequest {
             heading_deg: heading_request_deg,
             flight_path_pitch_deg: intent.flight_path_pitch_deg,
-            bank_deg: bank_request_deg.clamp(-maximum_bank_deg, maximum_bank_deg),
+            bank_deg: bank_request_deg,
             reference_bank_deg,
             // The ceiling test belongs to the maneuver layer, which owns the
             // aircraft's ceiling; it is not visible from this signature.
