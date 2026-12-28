@@ -769,6 +769,13 @@ pub struct Situation {
     pub flaps_minimum_fps: f64,
     /// Maximum takeoff weight, lb (a heavy flies a wider, higher pattern).
     pub max_takeoff_lbs: f64,
+    /// The slowest speed, flaps up, at which the bank protection
+    /// ([`BANK_SPEED_MARGIN`]) still allows the pattern bank, ft/s
+    /// (2026-12-27; 0 outside airfield flight or when the model has no
+    /// envelope rows to read).
+    pub turn_minimum_fps: f64,
+    /// The same with the flaps down, ft/s.
+    pub turn_minimum_flaps_fps: f64,
     /// Bank, degrees, right wing down.
     pub bank_deg: f64,
     /// The ground and known threats under each side's circuit, read when the
@@ -1906,7 +1913,7 @@ impl Sequence {
         cross.abs() > cross_limit
             || off > heading_limit
             || s.speed_fps > pattern::pattern_speed(s) + STABLE_FAST_FPS
-            || s.speed_fps < final_speed(s) - STABLE_SLOW_FPS
+            || s.speed_fps < conventional_final_speed(s) - STABLE_SLOW_FPS
             || -s.velocity[1] > path_sink + STABLE_EXTRA_SINK_FPS
     }
 
@@ -2393,8 +2400,10 @@ impl Sequence {
                     // aircraft settles instead of floating on its speed hold.
                     speed_fps: if height < FLARE_HEIGHT_FT {
                         s.minimum_speed_fps
-                    } else {
+                    } else if self.lift.vertical() {
                         final_speed(s)
+                    } else {
+                        conventional_final_speed(s)
                     },
                     wings_level: height < WINGS_LEVEL_HEIGHT_FT,
                     terrain_floor: false,
@@ -2612,6 +2621,27 @@ fn hold_guidance(s: &Situation, hold: &FuelHold) -> AirGuidance {
 /// speed.
 fn final_speed(s: &Situation) -> f64 {
     (APPROACH_SPEED_FACTOR * s.minimum_speed_fps).max(s.approach_minimum_fps)
+}
+
+/// A conventional final's speed: [`final_speed`] for the flaps down, even
+/// while they are still up (fitted, agent, 2026-12-27). With the 293 ft/s
+/// cap gone (B9) a Tu-26 whose 1.1 times its clean minimum (221 kt) is over
+/// the speed its flaps come down at (`flaps_speed`) held that speed with
+/// its flaps up all the way down, touched down at 211 kt and ran 1,774 ft
+/// off a 5,532 ft runway; the cap used to slow it through the flaps' speed
+/// (167 kt, 37 ft left). Aimed at the flaps-down speed it slows through
+/// `flaps_speed`, which is never under 1.05 times its clean minimum, and
+/// lowers them. Unchanged once the flaps are down, and for any aircraft
+/// whose flaps-down speed is still over `flaps_speed` (it keeps them up, as
+/// before, and so the speed it flies is its clean final's).
+fn conventional_final_speed(s: &Situation) -> f64 {
+    let flaps_down = (APPROACH_SPEED_FACTOR * s.minimum_speed_fps.min(s.flaps_minimum_fps))
+        .max(s.approach_minimum_fps);
+    if flaps_down < flaps_speed(s) {
+        flaps_down
+    } else {
+        final_speed(s)
+    }
 }
 
 /// Fitted runway-end choice; see [`Sequence::landing`].
@@ -2878,6 +2908,8 @@ mod tests {
             hover_capable: true,
             detour: None,
             flaps_minimum_fps: 150.0,
+            turn_minimum_fps: 0.0,
+            turn_minimum_flaps_fps: 0.0,
             max_takeoff_lbs: 50_000.0,
             bank_deg: 0.0,
             survey: pattern::Survey::default(),
@@ -2911,6 +2943,38 @@ mod tests {
         s.agl_ft = height;
         s.heading_deg = seq.course().to_degrees() + heading_off;
         s
+    }
+
+    /// 2026-12-27: the pattern speed leaves the bank protection the pattern
+    /// bank: the flaps-down turn speed when the pattern is flown with the
+    /// flaps down, the clean one when it is flown too fast for them (the
+    /// F-117 that never turned base).
+    #[test]
+    fn the_pattern_speed_leaves_the_pattern_bank() {
+        use pattern::*;
+        let seq = landing();
+        let mut s = on_final(&seq, 40_000., 1_500., 300.);
+        s.approach_minimum_fps = 0.;
+        s.clean_minimum_fps = 200.;
+        s.flaps_minimum_fps = 150.;
+        let base = PATTERN_FLAPS_SPEED_FACTOR * 150.;
+        assert!(base < flaps_speed(&s));
+        assert!((pattern_speed(&s) - base).abs() < 1e-9);
+        // Flown with the flaps down: their turn speed raises it.
+        s.turn_minimum_flaps_fps = base + 20.;
+        s.turn_minimum_fps = 500.;
+        assert_eq!(pattern_speed(&s), base + 20.);
+        // No flaps to lower (the F-117's minimum is the same with them): the
+        // clean turn speed.
+        s.flaps_minimum_fps = 260.;
+        s.clean_minimum_fps = 260.;
+        s.turn_minimum_flaps_fps = 0.;
+        s.turn_minimum_fps = 400.;
+        assert!(PATTERN_FLAPS_SPEED_FACTOR * 260. >= flaps_speed(&s));
+        assert_eq!(pattern_speed(&s), 400.);
+        // Nothing to read: unchanged.
+        s.turn_minimum_fps = 0.;
+        assert!((pattern_speed(&s) - PATTERN_FLAPS_SPEED_FACTOR * 260.).abs() < 1e-9);
     }
 
     #[test]
@@ -3331,6 +3395,34 @@ mod tests {
         assert!(final_speed(&s) > FINAL_SPEED_LIMIT_FPS);
     }
 
+    /// 2026-12-27: a conventional final aims at its flaps-down speed while
+    /// its flaps are still up, when that is under the flaps' speed, so it
+    /// slows through the flaps' speed and lowers them (the Tu-26 trap).
+    #[test]
+    fn a_conventional_final_aims_at_its_flaps_down_speed() {
+        let seq = landing();
+        let mut s = on_final(&seq, 5000., 525., 240.);
+        s.approach_minimum_fps = 0.;
+        // Flaps up: a clean minimum of 340 ft/s, 1.1 times it over the
+        // flaps' speed (1.05 times it), and 260 ft/s with them down.
+        s.minimum_speed_fps = 340.;
+        s.clean_minimum_fps = 340.;
+        s.flaps_minimum_fps = 260.;
+        assert!(final_speed(&s) > flaps_speed(&s));
+        assert!((conventional_final_speed(&s) - APPROACH_SPEED_FACTOR * 260.).abs() < 1e-9);
+        // The approach lift margin still bounds it.
+        s.approach_minimum_fps = 320.;
+        assert_eq!(conventional_final_speed(&s), 320.);
+        // A flaps-down speed still over the flaps' speed keeps the clean
+        // final, flaps up, as before.
+        s.approach_minimum_fps = 400.;
+        assert_eq!(conventional_final_speed(&s), final_speed(&s));
+        // Flaps down: the same law as before.
+        let mut down = on_final(&seq, 5000., 525., 240.);
+        down.flaps_minimum_fps = down.minimum_speed_fps;
+        assert_eq!(conventional_final_speed(&down), final_speed(&down));
+    }
+
     #[test]
     fn phases_map_to_the_b47_flight_states() {
         use Phase::*;
@@ -3482,6 +3574,8 @@ mod tests {
             hover_capable: true,
             detour: None,
             flaps_minimum_fps: 150.0,
+            turn_minimum_fps: 0.0,
+            turn_minimum_flaps_fps: 0.0,
             max_takeoff_lbs: 50_000.0,
             bank_deg: 0.0,
             survey: pattern::Survey::default(),

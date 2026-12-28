@@ -523,6 +523,10 @@ const ROLL_SEED: i32 = 1;
 /// B10 (fitted, agent): bisection steps for the landing fuel (a 64th of the
 /// fuel over the reserve).
 const LANDING_FUEL_STEPS: u32 = 6;
+
+/// Steps of `turn_minimum_fps`'s search: 2 % each, to twice the clean
+/// stall (2026-12-27).
+const TURN_MINIMUM_STEPS: u32 = 50;
 /// B10 (opinionated, John 2026-12-27: "10-15k feet at a 20 nm distance
 /// band"; the exact values fitted, agent): the hold's centre is 20 nm out,
 /// at 12,000 ft over the field, and at least 6,000 ft over the ground
@@ -1581,6 +1585,8 @@ impl AiActor {
             },
             flaps_minimum_fps: speed_limits_with_flaps(&self.flight, 1.0).minimum.0,
             max_takeoff_lbs: config.mass.max_takeoff_lbs,
+            turn_minimum_fps: 0.0,
+            turn_minimum_flaps_fps: 0.0,
             bank_deg: self.flight.bank.to_degrees(),
             survey: super::airfield::pattern::Survey::default(),
             straight_in_clear: clearance.straight_in_clear,
@@ -1592,6 +1598,11 @@ impl AiActor {
             hold_centre: None,
         };
         let mut situation = situation;
+        if !situation.on_ground && self.airfield.as_ref().is_some_and(|s| !s.lift().vertical()) {
+            let bank = super::airfield::pattern::pattern_bank_deg(&situation);
+            situation.turn_minimum_fps = self.turn_minimum_fps(bank, 0.0);
+            situation.turn_minimum_flaps_fps = self.turn_minimum_fps(bank, 1.0);
+        }
         if self
             .airfield
             .as_ref()
@@ -5587,13 +5598,18 @@ impl AiActor {
     }
 
     /// The hybrid model's loaded low-speed positive G ceiling at `speed` with
-    /// the current flaps, as the control adapter computes it, from the rows'
+    /// the flaps at `flaps`, as the control adapter computes it, from the rows'
     /// bands at the current altitude; `None` above the ramp or for an
     /// aircraft without a 1 G envelope here.
-    fn hybrid_ramp_g_with(&self, rows: &crate::flight::RowSpeeds, speed: f64) -> Option<f64> {
+    fn hybrid_ramp_g_flaps(
+        &self,
+        rows: &crate::flight::RowSpeeds,
+        speed: f64,
+        flaps: f64,
+    ) -> Option<f64> {
         let config = self.flight.model().configuration();
         let (clean_stall, _) = rows.one_g()?;
-        let stall = clean_stall * (1.0 - 0.25 * self.flight.flaps);
+        let stall = clean_stall * (1.0 - 0.25 * flaps);
         let loading = 1.0
             + (self.flight.fuel + self.flight.carried_lbs()) / config.mass.empty_lbs
                 * config.aerodynamics.loaded_elevator_percent
@@ -5633,6 +5649,11 @@ impl AiActor {
     /// present flaps and weight, before the AI's experience and health
     /// adjustments ([`Self::g_limits`] at the present speed).
     fn loaded_g_at(&self, rows: &crate::flight::RowSpeeds, speed: f64) -> f64 {
+        self.loaded_g_at_flaps(rows, speed, self.flight.flaps)
+    }
+
+    /// [`Self::loaded_g_at`] with the flaps at `flaps` instead of as set.
+    fn loaded_g_at_flaps(&self, rows: &crate::flight::RowSpeeds, speed: f64, flaps: f64) -> f64 {
         let mut available = 1;
         for (envelope, speeds) in rows.rows() {
             if let Some((low, high)) = speeds
@@ -5654,7 +5675,7 @@ impl AiActor {
         // already assumes. Before this a loaded aircraft slowing on final was
         // held below 1 G, could not hold its path and sank into the ground.
         if self.flight.research.is_some() {
-            if let Some(ramp) = self.hybrid_ramp_g_with(rows, speed) {
+            if let Some(ramp) = self.hybrid_ramp_g_flaps(rows, speed, flaps) {
                 loaded = loaded.max(ramp);
             }
             if rows.rows().any(|(e, speeds)| {
@@ -5666,11 +5687,6 @@ impl AiActor {
         loaded
     }
 
-    /// The airfield's bank protection (B6, 2026-12-27; docs/spec/ai-airfield.md
-    /// "Bank protection"): the steepest bank at which the present speed is
-    /// still [`super::airfield::BANK_SPEED_MARGIN`] times the slowest speed
-    /// that holds the turn's load factor, `1 / cos(bank)`, in the present
-    /// flaps and weight. Zero when even a level turn has not that margin.
     /// B10: the most internal fuel this aircraft can land with on `runway`
     /// and stop with the margin, lb; infinite when it fits now, or never
     /// will even nearly empty (then it lands as it is).
@@ -5817,6 +5833,11 @@ impl AiActor {
         best.expect("eight bearings").2
     }
 
+    /// The airfield's bank protection (B6, 2026-12-27; docs/spec/ai-airfield.md
+    /// "Bank protection"): the steepest bank at which the present speed is
+    /// still [`super::airfield::BANK_SPEED_MARGIN`] times the slowest speed
+    /// that holds the turn's load factor, `1 / cos(bank)`, in the present
+    /// flaps and weight. Zero when even a level turn has not that margin.
     fn airfield_bank_limit_deg(&self) -> f64 {
         self.airfield_bank_limit_at(super::airfield::BANK_SPEED_MARGIN)
     }
@@ -5831,6 +5852,25 @@ impl AiActor {
         } else {
             (1.0 / n).acos().to_degrees()
         }
+    }
+
+    /// The slowest speed, with the flaps at `flaps`, at which the bank
+    /// protection still allows `bank_deg`, ft/s (2026-12-27): the clean 1 G
+    /// stall raised in 2 % steps, at most to twice it, until the lift there
+    /// holds the bank's load factor, times
+    /// [`super::airfield::BANK_SPEED_MARGIN`]. Zero for a model without
+    /// envelope rows.
+    fn turn_minimum_fps(&self, bank_deg: f64, flaps: f64) -> f64 {
+        let rows = crate::flight::RowSpeeds::of(&self.flight);
+        let Some((stall, _)) = rows.one_g() else {
+            return 0.0;
+        };
+        let need = 1.0 / bank_deg.to_radians().cos();
+        let margin = super::airfield::BANK_SPEED_MARGIN;
+        (0..=TURN_MINIMUM_STEPS)
+            .map(|i| stall * (1.0 + 0.02 * f64::from(i)))
+            .find(|&v| self.loaded_g_at_flaps(&rows, v, flaps) >= need)
+            .map_or(2.0 * stall, |v| margin * v)
     }
 
     /// Fitted caution factor: remaining airframe health scales requested

@@ -962,3 +962,38 @@ landing fuel as usual. No conflict was found with the fuel model.
 the path), not inside the 6,000 ft go-around gate. At 6,000 ft a wingman
 spaced 25 s behind its leader went round while the leader, rolling out, was
 about to clear (the world checkpoint scenario "AI landing at an airport").
+
+### Pattern speed for the bank, and the flaps-down final (2026-12-27)
+
+**Fitted** (agent), found by the before/after landing roster at Simferopol
+(5,532 ft), where the F-117, the F-111F and the Tu-26 no longer landed.
+
+- **The pattern speed leaves the pattern bank.** The F-117's pattern speed
+  (228 kt, 1.3 times a minimum its flaps do not lower) is over the speed its
+  flaps come down at, so it flew its whole pattern clean, where the bank
+  protection allowed no bank at all: it flew its downwind straight on, never
+  turned base and flew away from the field. `pattern_speed` is now never
+  under the slowest speed at which the bank protection still allows the
+  pattern bank (`Situation::turn_minimum_fps`, read from the same envelope
+  rows and lift ramp as the protection, the clean 1 G stall raised in 2 %
+  steps): the flaps-down one when the pattern is flown with the flaps down,
+  the clean one when it is flown too fast for them. A fighter, the B-52 and
+  the other aircraft whose pattern already left them the bank are unchanged.
+- **The final aims at its flaps-down speed.** With the 293 ft/s cap gone
+  (B9) the Tu-26's final (1.1 times its clean minimum, 221 kt) was over the
+  speed its flaps come down at, so it kept them up all the way down, touched
+  down at 211 kt and ran 1,774 ft off the runway; the cap used to slow it
+  through the flaps' speed. A conventional final now aims at its flaps-down
+  final speed (1.1 times the flaps-down minimum, never under the approach
+  minimum) whenever that is under the flaps' speed, so it slows through it
+  and lowers them; a final whose flaps-down speed is still over the flaps'
+  speed keeps its clean final as before, and once the flaps are down the law
+  is the old one. The stability gate's "10 kt under the final speed" reads
+  the same speed. Vertical types are unchanged.
+
+Measured, calm, before (base 9d4ae9bf) and after: F-117 at 7,000 lb, 174 and
+182 kt at touchdown, 1,822 and 1,496 ft of runway left; Tu-26 at 70,000 lb,
+167 and 169 kt, 37 ft left and 110 ft past the end. The Tu-26 is a B10 heavy
+that cannot stop on this runway at any fuel by the calculation (7,673 ft
+now, 5,796 ft at the reserve), with no longer runway in reach, so it lands as
+it is (John: "land heavies as they are").

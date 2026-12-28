@@ -233,10 +233,27 @@ pub enum Event {
 /// The pattern speed (B1): 1.3 times the flaps-down minimum level speed at
 /// the present weight (the turns onto base and final are flown with the
 /// flaps down, so the geometry is sized on it), never under the bank
-/// protection's margin over the approach minimum.
+/// protection's margin over the approach minimum, nor under the slowest
+/// speed at which the bank protection still allows the pattern bank (fitted,
+/// agent, 2026-12-27: an F-117, whose 228 kt pattern speed is above the speed
+/// its flaps come down at, had no bank at all there, flew its downwind
+/// straight on and never turned base). That is the flaps-down speed when the
+/// pattern is flown with the flaps down, and the clean one when it is flown
+/// too fast for them.
 pub fn pattern_speed(s: &Situation) -> f64 {
-    (PATTERN_FLAPS_SPEED_FACTOR * s.flaps_minimum_fps)
-        .max(BANK_SPEED_MARGIN * s.approach_minimum_fps)
+    let base = (PATTERN_FLAPS_SPEED_FACTOR * s.flaps_minimum_fps)
+        .max(BANK_SPEED_MARGIN * s.approach_minimum_fps);
+    let flaps = super::flaps_speed(s);
+    let speed = if base < flaps {
+        base.max(s.turn_minimum_flaps_fps)
+    } else {
+        base
+    };
+    if speed < flaps {
+        speed
+    } else {
+        speed.max(s.turn_minimum_fps)
+    }
 }
 
 /// The speed flown before the flaps come down: [`PATTERN_FLAPS_SPEED_FACTOR`]
