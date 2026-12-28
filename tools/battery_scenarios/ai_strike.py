@@ -2250,23 +2250,6 @@ def b52_defended_mk82_problems(output: str) -> list[str]:
     return problems
 
 
-def defended_column_problems(output: str) -> list[str]:
-    """`ai-strike-defended` since the SAM check (0.2.3, John 2026-12-27): an F/A-18D with Mk 82 on the column its
-    SAMs cover. Its bombs cannot be released outside their rings, so its first threat call is "target defended,
-    RTB" and it releases nothing; a loss is allowed."""
-    runs = parse_runs(output)
-    if len(runs) != 1:
-        return [f"expected one strike run, got {len(runs)}"]
-    run = runs[0]
-    problems = consistency_problems(run, "F/A-18D Mk 82")
-    if run.of("RELEASE"):
-        problems.append("F/A-18D Mk 82: released on the SAM-covered column")
-    calls = run.of("THREAT")
-    if not calls or calls[0].get("decision") != "threat_home":
-        problems.append(f"F/A-18D Mk 82: first threat call {calls[:1]}, want threat_home")
-    return problems
-
-
 B52_2S6_RING_FT = 23_600
 
 
@@ -2274,16 +2257,20 @@ def b52_2s6_problems(output: str) -> list[str]:
     """`ai-strike-b52-2s6` (SAM check, John 2026-12-27: "If something can't be attacked due to SAM coverage and
     the bomber is aware of it, it should try to escape at a safe distance. If it can attack outside attack range
     that is fine"): a B-52 from 14 nm at the column a lone 2S6 covers (surface seed 8), its ring 23,600 ft for the
-    B-52. It sees the 2S6 on its way in, about 46,600 ft from it. With four AGM-65G it plans and releases from
-    outside the ring, kills the tank and never comes inside the ring on its strike. With nine Mk 82, which cannot
-    be released outside the ring, it says "target defended, RTB" on the 2S6, releases nothing and never comes
-    inside the ring on its strike (before 0.2.3 it bombed from 21,931 ft and passed 3,544 ft from the 2S6)."""
+    B-52; the 2S6's SA-19 launches no higher than 9,500 ft over it and its guns fire no higher than 9,000 ft (the
+    records' launch zones). It sees the 2S6 on its way in, about 46,600 ft from it.
+    - AGM-65G at 20,000 ft: plans and releases from outside the ring, kills the tank, never inside the ring.
+    - Mk 82 at 20,000 ft: above everything the 2S6 has, so it bombs (8 Mk 82, from 21,931 ft) and the 2S6 never
+      fires at it, as before 0.2.3.
+    - Mk 82 at 9,000 ft: inside the 2S6's height, so the target is defended: "target defended, RTB" on the 2S6,
+      no release, and never inside the ring on its strike."""
     runs = parse_runs(output)
-    if len(runs) != 2:
-        return [f"expected two strike runs, got {len(runs)}"]
-    mav, mk82 = runs
-    problems = consistency_problems(mav, "B-52 AGM-65G") + consistency_problems(mk82, "B-52 Mk 82")
-    sa19 = next((f.get("id") for f in mk82.of("SITE") if f.get("name") == "2S6"), None)
+    if len(runs) != 3:
+        return [f"expected three strike runs, got {len(runs)}"]
+    mav, high, low = runs
+    problems = (consistency_problems(mav, "B-52 AGM-65G") + consistency_problems(high, "B-52 Mk 82 high")
+                + consistency_problems(low, "B-52 Mk 82 low"))
+    sa19 = next((f.get("id") for f in low.of("SITE") if f.get("name") == "2S6"), None)
     plans = mav.of("PLAN")
     if not plans or not min(number(f.get("range_ft")) for f in plans) >= B52_2S6_RING_FT:
         problems.append(f"B-52 AGM-65G: plans {[f.get('range_ft') for f in plans]}, want all outside the 2S6's ring")
@@ -2292,15 +2279,23 @@ def b52_2s6_problems(output: str) -> list[str]:
         problems.append(f"B-52 AGM-65G: releases {[f.get('range_ft') for f in releases]}, want all outside the ring")
     if not mav.of("KILL"):
         problems.append("B-52 AGM-65G: the tank was not destroyed")
-    if mk82.of("RELEASE"):
-        problems.append("B-52 Mk 82: released under the 2S6")
-    calls = mk82.of("THREAT")
+    if not high.of("RELEASE"):
+        problems.append("B-52 Mk 82 high: no release above the 2S6's reach")
+    if any(f.get("decision") == "threat_home" for f in high.of("THREAT")):
+        problems.append("B-52 Mk 82 high: called the target defended though the 2S6 cannot reach 20,000 ft")
+    shots = [f for f in high.of("SHOT") if f.get("site") == sa19]
+    if shots:
+        problems.append(f"B-52 Mk 82 high: the 2S6 fired at it {len(shots)} times, want never (above its reach)")
+    if low.of("RELEASE"):
+        problems.append("B-52 Mk 82 low: released under the 2S6")
+    calls = low.of("THREAT")
     if not calls or calls[0].get("decision") != "threat_home" or calls[0].get("ring") != sa19:
-        problems.append(f"B-52 Mk 82: first threat call {calls[:1]}, want threat_home on the 2S6 ({sa19})")
-    for label, run in (("B-52 AGM-65G", mav), ("B-52 Mk 82", mk82)):
+        problems.append(f"B-52 Mk 82 low: first threat call {calls[:1]}, want threat_home on the 2S6 ({sa19})")
+    for label, run in (("B-52 AGM-65G", mav), ("B-52 Mk 82 low", low)):
         near = site_pass(run, "2S6")
         if not near >= B52_2S6_RING_FT:
             problems.append(f"{label}: came {near} ft from the 2S6 on its strike, inside its {B52_2S6_RING_FT} ft ring")
+    for label, run in (("B-52 AGM-65G", mav), ("B-52 Mk 82 high", high), ("B-52 Mk 82 low", low)):
         if run.of("LOST"):
             problems.append(f"{label}: lost")
     return problems
@@ -3931,20 +3926,23 @@ def scenarios() -> list[Scenario]:
               "to 10,537 and 12,456 ft, which this geometry cannot sit between.",
     ))
     # SAM check (2026-12-27): a heavy that sees the site before its ring, with a stand-off store and with bombs.
-    b52_2s6 = ["--aircraft", "b52", "--altitude", "20000", "--from", "14", "--seconds", "300", "--site-pass",
+    b52_2s6 = ["--aircraft", "b52", "--from", "14", "--seconds", "300", "--site-pass",
                "--defenses", "0", "1", "--surface-seed", "8"]
+    mk82_9 = ["--load", "MK82", "--station", "2", "--count", "9", "--follow-egress"]
     extra.append(Scenario(
         name="ai-strike-b52-2s6", lane="flight",
-        args=pilot_run("UKR", "QUCOL", *b52_2s6, "--load", "AGM65G", "--station", "1", "--count", "4",
-                       "--follow-through"),
+        args=pilot_run("UKR", "QUCOL", *b52_2s6, "--altitude", "20000", "--load", "AGM65G", "--station", "1",
+                       "--count", "4", "--follow-through"),
         timeout=900,
-        then=[Step(pilot_run("UKR", "QUCOL", *b52_2s6, "--load", "MK82", "--station", "2", "--count", "9",
-                             "--follow-egress"), timeout=900)],
+        then=[Step(pilot_run("UKR", "QUCOL", *b52_2s6, "--altitude", "20000", *mk82_9), timeout=900),
+              Step(pilot_run("UKR", "QUCOL", *b52_2s6, "--altitude", "9000", *mk82_9), timeout=900)],
         expect=[r"SITEPASS"], check=b52_2s6_problems,
         notes="SAM check (John, 2026-12-27): a B-52 from 14 nm at the column a lone 2S6 covers (seed 8), its ring "
-              "23,600 ft. It sees the 2S6 about 46,600 ft out. With AGM-65G it plans and releases from outside "
-              "the ring and kills the tank; with Mk 82 it calls 'target defended, RTB', releases nothing, and on "
-              "its strike never comes inside the ring (SITEHOME reports its way home after).",
+              "23,600 ft; the 2S6 launches and fires no higher than 9,500 ft over it. It sees the 2S6 about "
+              "46,600 ft out. AGM-65G at 20,000 ft: plans and releases from outside the ring and kills the tank. "
+              "Mk 82 at 20,000 ft: above the 2S6's reach, it bombs and is never fired at. Mk 82 at 9,000 ft: "
+              "'target defended, RTB', no release, never inside the ring on its strike (SITEHOME reports the "
+              "driver's flight after the strike, which is not a way home: see the spec).",
     ))
     # SAM check (2026-12-27): a heavy with unguided bombs under a known SA-6.
     extra.append(Scenario(
@@ -4280,14 +4278,12 @@ def scenarios() -> list[Scenario]:
             args=pilot_run("UKR", "QUCOL", "--aircraft", "f18", "--load", "MK82", "--defenses", "2", "2",
                            "--seconds", "180", "--skill", "2"),
             timeout=600,
-            check=defended_column_problems,
-            notes="An F/A-18D's Mk 82 on the defended column. Until 0.2.3 its pass was chosen by threat (SAMs "
-                  "cover the column: a pop-up), it released inside its circle and defended against the "
-                  "defences. Since the SAM check of 2026-12-27 (John: 'If something can't be attacked due to "
-                  "SAM coverage and the bomber is aware of it, it should try to escape at a safe distance') "
-                  "the SAMs it sees over the column make the target defended for its bombs: 'target "
-                  "defended, RTB' and no release. A loss is still allowed (the column's SA-15 fires on it "
-                  "as it leaves).",
+            check=lambda out: strike_problems(out, _runs([(2, None)], hit=False, may_lose=True, defends=True)),
+            notes="An F/A-18D's Mk 82 on the defended column, its pass chosen by threat (SAMs cover the "
+                  "column: a pop-up): releases inside its circle and defends against the defences. The "
+                  "column's own guns may still bring it down at the pop-up's low altitude, so a loss is "
+                  "allowed; the run checks the release and the defence. The SAM check's defended-target "
+                  "rule (2026-12-27) is for heavies only, so this fighter's pass is unchanged.",
         ),
         Scenario(
             name="ai-strike-f117", lane="flight",

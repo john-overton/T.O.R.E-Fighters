@@ -1958,3 +1958,56 @@ rings. No margin beyond the ring's edge is added after it is out. Label: fitted 
   of the site (`SITEHOME`). With a runway the way home goes round the rings. Formation flying is the mission's, not
   changed here.
 - 2,000 ft beyond the launch reach is the whole margin after leaving.
+
+## Update SAM CHECK CORRECTIONS (2026-12-27): heavies only, height, the way home
+
+The coordinator's corrections of the same day to the [SAM check](#sam-covered-targets-fixed-wing-the-check-of-2026-12-27),
+on John's words "keep the AI as is" and "the bomber", and "it should try to escape at a safe distance". This section
+supersedes the SAM check's rows and open items it names; they stand as the record of what was built first.
+
+**Heavies only.** The defended-target rule for unguided stores and the early choice at a known ring's edge apply to
+the heavy class only. Fighters and attack aircraft choose their pass as they did before the SAM check (6cf11584): the
+F/A-18D of `ai-strike-defended` flies its pop-up under the column's SAMs again. The watch and wait circles' bend round
+the rings stays for all fixed wing. Label: opinionated (the coordinator, 2026-12-27, on John's words).
+
+**Height.** A site's records give the highest above the launcher each weapon may engage: the launch zone's (`zone1`)
+maximum relative altitude, and the surface launch gate holds every launch to it, under the energy rules too (they lift
+only the range). Some values (spec-derived, the records): 2S6 9,500 ft (SA-19) and 9,000 ft (guns), SA-7 6,000,
+SA-13 10,000, SA-9 and SA-14 15,000, SA-15 18,000, SA-6 30,000, SA-3 36,000, SA-2 50,000; ship missiles such as the
+Sea Sparrow give none. The ground picture now carries, for each site it knows, its missiles' and its guns' highest
+ceiling (`DefenseFacts::missile_ceiling_ft`, `gun_ceiling_ft`; none when a record gives no limit).
+
+| Rule | Value | Label |
+| --- | --- | --- |
+| A heavy's unguided pass | A site whose missiles cannot be launched at the bomber's height over the site's ground, with 2,000 ft to spare, does not cover the target; a ring whose site can fire nothing that high does not block the release or the turn | rule opinionated (John, 2026-12-27: "If it can attack outside attack range that is fine"); the margin fitted (agent): the rings' own margin, for the launcher's height over its ground, the level pass's height keeping and a defence's sink |
+| A heavy's safe test at the turn back | The same: a site that cannot reach its height does not stop the next pass | opinionated (agent, to match) |
+| Not changed | The stand-off planner's rings, the helicopters' rings, the egress and the way home (they keep every ring), and fighters and attack aircraft | opinionated (the coordinator, 2026-12-27) |
+
+Checked in a run (`ai-strike-b52-2s6`): a B-52 with Mk 82 at 20,000 ft over the 2S6 bombs (eight Mk 82 from
+21,931 ft) and the 2S6 never fires at it; at 9,000 ft, inside the 2S6's height, it calls "target defended, RTB" and
+never enters the ring. `ai-strike-b52-defended-mk82` (the SA-6, 30,000 ft, at 20,000 ft) still aborts. In `ai-strike-b52-jammer` (the
+column's heavy defences) the B-52 at 20,000 ft no longer aborts at 78 s on the 2S6, which cannot reach it; it presses on
+until it learns the SA-6 on its lock at 112 s, inside the SA-6's ring, and leaves then (the SA-6 fires on it from
+48,267 ft at 117 s; it fired on it in the earlier builds too, after the abort).
+
+**The way home.** A striker whose strike is over and that the mission flies by formation or its return to base, not a
+landing sequence, goes round the rings it knows (`Strike::way_home`): the airfield sequence's own detour
+(`threat_route::detour`, 1,000 ft outside a ring), the shortest way out first when inside one.
+
+| Rule | Value | Label |
+| --- | --- | --- |
+| Who | A fixed-wing AI striker (fighter, attack, heavy) or AI helicopter whose strike is over, not a takeover or the gunship; not with a landing sequence or order (that routes round the rings itself), not with a human leading its wing, not with a human at its controls | opinionated (the coordinator, 2026-12-27) |
+| Where to | A wingman: its AI leader. A leader: its home point, only while the controller flies it home (its mission complete, or bingo fuel) | opinionated (agent) |
+| How | The way to it round the known rings; with the way clear, the mission flies it as before. With its leader (or home) inside a ring, it waits outside on a level left-hand circle that bends round the rings. A helicopter flies it masked at its strike speed | rule opinionated (the coordinator, 2026-12-27); the shapes reused (agent) |
+| Flown | As a strike steer, below a defence; flown while it recovers too (`Order::homeward`), when the controller flies no other strike steer | fitted (agent) |
+| A wingman that only had a lead's order | Keeps the order, and its picture of the rings, while its way home goes round a ring; then rejoins as before | opinionated (agent) |
+
+**What the SITEHOME runs showed.** The 4,691 and 4,734 ft passes over the 2S6, and the B-52 shot at after aborting in
+`ai-strike-b52-jammer`, are not a way home: the driver's striker leads its wing with an order the driver gives it. When
+its strike ends the order is cleared, and a leader whose order ended is not sent home, so it flies on with no task
+(shown "In formation", the activity a neutral aircraft with nothing to do reports). That is unchanged: sending such a
+leader home would change what an AI wing does after a human's order. Open for John: whether a wing leader whose
+ground order ends goes home, holds, or resumes its role.
+
+**Checkpoint.** `DefenseFacts` gains `missile_ceiling_ft` and `gun_ceiling_ft` (optional f64), the strike gains
+`homeward` (bool). Additive, same-build; `SIMULATION_VERSION` 12 and `PROTOCOL_VERSION` 84 stay.

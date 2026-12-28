@@ -2289,7 +2289,7 @@ class HeliFollowThroughTests(unittest.TestCase):
 
 
 class SamCheckTests(unittest.TestCase):
-    """The SAM check (0.2.3, John 2026-12-27): `ai-strike-b52-defended-mk82` and `ai-strike-defended`."""
+    """The SAM check (0.2.3, John 2026-12-27): `ai-strike-b52-defended-mk82`."""
 
     SITE = "ai-strike: SITE id=0x5000000f name=SA-6 class=SAM hp=100 target_ft=4000 start_ft=125520"
     CALL = 'ai-strike: THREAT t={t} decision=threat_home target=0x50000001 ring=0x5000000f words="target defended, RTB"'
@@ -2302,14 +2302,12 @@ class SamCheckTests(unittest.TestCase):
     def test_the_abort_before_the_first_launch_passes(self):
         out = self.b52([(0.008, phase("Attack")), (91.0, phase("Exit")), (91.0, self.CALL), (96.0, self.SHOT)])
         self.assertEqual(s.b52_defended_mk82_problems(out), [])
-        self.assertEqual(s.defended_column_problems(out), [])
 
     def test_pressing_on_is_caught(self):
         out = self.b52([(0.008, phase("Attack")), (96.0, self.SHOT), (140.0, REL)], releases=1)
         problems = s.b52_defended_mk82_problems(out)
         self.assertTrue(any("no threat call" in p for p in problems), problems)
         self.assertTrue(any("released under the SA-6" in p for p in problems), problems)
-        self.assertTrue(s.defended_column_problems(out))
 
     def test_an_abort_after_the_launch_is_caught(self):
         out = self.b52([(0.008, phase("Attack")), (96.0, self.SHOT), (97.0, self.CALL)])
@@ -2320,23 +2318,36 @@ class SamCheckTests(unittest.TestCase):
     PLAN = "ai-strike: PLAN t={t} range_ft=35000 seconds=20.6 advance_ft=9559"
     MAV_REL = "ai-strike: RELEASE t={t} n=1 weapon=AGM65G.JT station=1 alt_ft=20054 speed_kt=371 range_ft=33491"
 
-    def pair(self, mav_events, mk82_events, mav_pass=24956, mk82_pass=46721, releases=(1, 0)):
+    SHOT_2S6 = "ai-strike: SHOT t={t} site=0x5000000b range_ft=20000 known=yes"
+    MK82_REL = "ai-strike: RELEASE t={t} n=1 weapon=MK82.JT station=2 alt_ft=20054 speed_kt=363 range_ft=21931"
+
+    def trio(self, mav_events, high_events, low_events, low_pass=50962, low_releases=0):
         def one(events, near, n, kills):
             out = strike_run(events, releases=n, impacts=n, kills=kills, profile="level")
             out = out.replace("ai-strike: start", self.S6 + "\nai-strike: start", 1)
             return out.replace("ai-strike: summary",
                                f"ai-strike: SITEPASS id=0x5000000b name=2S6 closest_ft={near}\nai-strike: summary", 1)
-        return (one(mav_events, mav_pass, releases[0], 1) + "\n"
-                + one(mk82_events, mk82_pass, releases[1], 0))
+        return (one(mav_events, 24956, 1, 1) + "\n" + one(high_events, 3544, 1, 0) + "\n"
+                + one(low_events, low_pass, low_releases, 0))
 
-    def test_the_b52_pair_outside_the_2s6_ring_passes(self):
-        out = self.pair([(50.25, self.PLAN), (72.5, self.MAV_REL), (90.0, IMP), (90.5, KIL)],
-                        [(50.0, phase("Exit")), (50.0, self.S6_CALL)])
+    MAV = [(50.25, PLAN), (72.5, MAV_REL), (90.0, IMP), (90.5, KIL)]
+
+    def test_the_b52_trio_passes(self):
+        out = self.trio(self.MAV, [(90.1, self.MK82_REL), (120.0, IMP)],
+                        [(51.758, phase("Exit")), (51.758, self.S6_CALL)])
         self.assertEqual(s.b52_2s6_problems(out), [])
 
-    def test_the_b52_bombing_inside_the_2s6_ring_is_caught(self):
-        out = self.pair([(50.25, self.PLAN), (72.5, self.MAV_REL), (90.0, IMP), (90.5, KIL)],
-                        [(90.1, REL.replace("X.JT", "MK82.JT")), (120.0, IMP)], mk82_pass=3544, releases=(1, 1))
+    def test_the_low_b52_bombing_inside_the_2s6_ring_is_caught(self):
+        out = self.trio(self.MAV, [(90.1, self.MK82_REL), (120.0, IMP)],
+                        [(90.1, self.MK82_REL), (120.0, IMP)], low_pass=3544, low_releases=1)
         problems = s.b52_2s6_problems(out)
-        self.assertTrue(any("released under the 2S6" in p for p in problems), problems)
+        self.assertTrue(any("low: released under the 2S6" in p for p in problems), problems)
         self.assertTrue(any("inside its 23600 ft ring" in p for p in problems), problems)
+
+    def test_the_high_b52_aborting_or_fired_at_is_caught(self):
+        out = self.trio(self.MAV, [(50.0, phase("Exit")), (50.0, self.S6_CALL), (60.0, self.SHOT_2S6)],
+                        [(51.758, phase("Exit")), (51.758, self.S6_CALL)])
+        problems = s.b52_2s6_problems(out)
+        self.assertTrue(any("high: no release" in p for p in problems), problems)
+        self.assertTrue(any("high: called the target defended" in p for p in problems), problems)
+        self.assertTrue(any("fired at it" in p for p in problems), problems)
