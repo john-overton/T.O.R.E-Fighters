@@ -2513,6 +2513,51 @@ impl AiMission {
         &self.reform_after
     }
 
+    /// Where actor `index` flies once its strike is over, when the mission
+    /// flies it there by formation or the B48 return rather than a landing
+    /// sequence ([`super::strike::WingFacts::rejoin`], SAM check,
+    /// 2026-12-27): its AI leader, or for a leader the controller is flying
+    /// home (its mission complete, or short of fuel) its home point. `None`
+    /// with a landing sequence or order (the sequence routes round the rings
+    /// itself), a human leading its wing, a human at its controls, or no
+    /// strike. Worked out for every striker, as its strike may end this
+    /// step; the strike reads it only once it is over.
+    fn strike_rejoin(
+        &self,
+        index: usize,
+        leader: Option<&super::controller::LeaderView>,
+    ) -> Option<[f64; 3]> {
+        let actor = &self.actors[index];
+        if actor.strike.is_none()
+            || actor.airfield.is_some()
+            || actor.landing_order.is_some()
+            || actor.identity.human_controlled
+        {
+            return None;
+        }
+        if actor.identity.is_leader() {
+            // Only while the controller flies it home (its mission complete,
+            // or short of fuel): a leader whose order ended stays on its
+            // own role.
+            let going = actor.controller.mission_complete()
+                || matches!(
+                    actor.controller.fuel_state(),
+                    Some(super::route::FuelState::Bingo | super::route::FuelState::Critical)
+                );
+            return actor
+                .home()
+                .filter(|_| going)
+                .map(|h| [h.x, actor.flight.position[1], h.z]);
+        }
+        if self
+            .external_leader(actor.identity.side, actor.identity.wing)
+            .is_some()
+        {
+            return None;
+        }
+        leader.map(|l| l.position)
+    }
+
     /// The human-flown aircraft that leads a wing now, if a human does.
     fn external_leader(&self, side: super::targeting::Side, wing: u8) -> Option<u32> {
         self.wing_leader(side, wing)
@@ -3577,7 +3622,7 @@ impl AiMission {
         // The host's strike inputs are this step's only (slice ST-T).
         let strike_inputs = self.actors[index].take_strike_inputs();
         let strike_mates = self.strike_mates(index);
-        let strike_wing = self.strike_wing(index);
+        let mut strike_wing = self.strike_wing(index);
         let mut leader = self.leader_view(index, world, engagements);
         let clearance = self.airfield_clearance(index, world);
         if leader.as_ref().is_none_or(|l| !l.recovering) {
@@ -3589,6 +3634,7 @@ impl AiMission {
         if leader.is_some_and(|l| l.on_ground) {
             leader = None;
         }
+        strike_wing.rejoin = self.strike_rejoin(index, leader.as_ref());
 
         let identity = self.actors[index].identity;
         // The other wing members' targets (B41), from the engagement table.

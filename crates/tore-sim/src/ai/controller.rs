@@ -1417,8 +1417,8 @@ impl Controller {
             && self.defense_motion.is_none()
             && !self.damage_recovery
             && strike
+                .filter(|o| !recovering || o.homeward)
                 .and_then(|o| o.steer)
-                .filter(|_| !recovering)
                 .is_none();
         if !bomber_flies
             && let Some(m) = self.bomber.maneuver.take()
@@ -1492,9 +1492,14 @@ impl Controller {
             batch.motion = Some(self.resolve(frame, clock, request, None, None, &mut batch)?);
             batch.activity = Some(Activity::ReturningToBase);
             self.trace.0.motion.branch = MotionBranch::DamageRecovery;
-        } else if let Some(steer) = strike.and_then(|o| o.steer).filter(|_| !recovering) {
+        } else if let Some(steer) = strike
+            .filter(|o| !recovering || o.homeward)
+            .and_then(|o| o.steer)
+        {
             // A striker's pass (slice ST-T): the strike owns the motion, so
-            // whatever maneuver was running is dropped.
+            // whatever maneuver was running is dropped. A finished striker's
+            // way home round the rings it knows is flown while it recovers
+            // too (SAM check, 2026-12-27).
             self.active = None;
             self.pursuit = None;
             // The gunship's orbit flies its own bank (slice ST-F); every
@@ -4312,6 +4317,42 @@ mod tests {
         assert!(next.motion.unwrap().heading_deg < 0.);
         assert_eq!(first.motion.unwrap().id, next.motion.unwrap().id);
         assert_eq!(random, c.random, "slot tracking must not redraw every tick");
+    }
+
+    #[test]
+    fn a_finished_strikers_way_home_is_flown_while_it_recovers_and_no_other_strike_steer_is() {
+        // SAM check (2026-12-27): with its mission complete (recovering), a
+        // strike steer marked homeward is flown; an ordinary one is not.
+        let order = |homeward: bool| super::super::strike::Order {
+            steer: Some(super::super::strike::Steer::plain(
+                135.,
+                0.,
+                SpeedRequest::Corner,
+                false,
+            )),
+            release: None,
+            activity: Some(Activity::ReturningToBase),
+            homeward,
+        };
+        let mut scene = Scene::new();
+        scene.targets.clear();
+        for (tick, homeward) in [(0, true), (1, false)] {
+            let mut c =
+                Controller::new(identity(), profile(), resolved(Experience::Ace), 7).unwrap();
+            c.set_mission_complete(true);
+            c.set_strike(Some(order(homeward)));
+            let batch = c.step(&scene.frame(tick, own())).unwrap();
+            let flown = matches!(c.trace.0.motion.branch, MotionBranch::Strike { .. });
+            assert_eq!(
+                flown, homeward,
+                "homeward {homeward}: {:?}",
+                c.trace.0.motion.branch
+            );
+            if homeward {
+                assert_eq!(batch.motion.unwrap().heading_deg, 135.);
+                assert_eq!(batch.activity, Some(Activity::ReturningToBase));
+            }
+        }
     }
 
     #[test]

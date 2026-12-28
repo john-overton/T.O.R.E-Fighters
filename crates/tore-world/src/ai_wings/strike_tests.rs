@@ -392,3 +392,81 @@ fn a_guided_stores_flight_time_rises_with_range_and_is_the_same_every_time() {
     }
     assert_eq!(energy.points[3].0, 12_000.);
 }
+
+/// FOLLOW-THROUGH (John, 2026-12-27): the host counts the guided rounds
+/// flying at a ground target, a striker's own and its wing mate's, by the
+/// target they were released at, and says when they would destroy it. A
+/// bomb or a round of another wing does not count.
+#[test]
+fn the_rounds_flying_at_a_target_are_counted_for_the_striker_and_its_wing() {
+    // The seat and two AI wing mates.
+    let mut spec = spec_with_target(&target("QUCITY", 0, 0, 9));
+    spec.wings[0].count = 3;
+    let mut world = World::new(&spec, &surface_resources(), Seating::SinglePlayer).unwrap();
+    let ids = friendly(&world);
+    let (own, mate) = (ids[0], ids[1]);
+    let targets =
+        super::super::outcome::ground_targets(&world.terrain.surface, &world.combat.state);
+    let target = targets[0];
+    let state = &mut world.combat.state;
+    let row = state.targets.iter().find(|t| t.id == target).unwrap();
+    let (hp, class) = (row.hp, tore_sim::combat::live::damage_class(row.category));
+    assert!(hp > 1);
+    let wings = world.ai_wings.as_ref().unwrap();
+    let base = wings.configs[&own].stations[0].weapon.clone();
+    // A radar air-to-ground missile doing half the target's hit points.
+    let mut missile = base.clone();
+    missile.source = "TESTAGM.JT".into();
+    missile.flags = (missile.flags | 0x20000) & !tore_sim::combat::ballistics::BOMB_FLAG;
+    missile.burst.projectiles_in_pod = 1;
+    missile.seeker.signature = 3;
+    missile.damage.by_class[class] = (hp / 2 + 1) as i16;
+    assert!(super::kind(&missile).is_some_and(|k| !k.unguided()));
+    let round = |id: u32, owner: u32, weapon: &tore_formats::weapons::Weapon, aimed: bool| {
+        tore_sim::combat::live::Projectile {
+            id,
+            owner,
+            weapon: Some(weapon.clone()),
+            guidance: None,
+            motion: None,
+            guidance_ticks: None,
+            age: 0,
+            incoming: None,
+            station: 0,
+            position: [0.; 3],
+            previous: [0.; 3],
+            direction: [0., 0., 1.],
+            speed_f8: 0,
+            launched_t: 0,
+            target: aimed.then_some(target),
+            fall: Default::default(),
+            gun_round: None,
+            tracer: false,
+        }
+    };
+    // Its own, aimed through the seeker's target: half the hit points.
+    state.projectiles.push(round(9_001, own, &missile, true));
+    let flying = super::in_flight(wings, state, own);
+    assert_eq!(flying.len(), 1);
+    assert_eq!(
+        (flying[0].target, flying[0].own, flying[0].covered),
+        (target, 1, false)
+    );
+    // A wing mate's, aimed through the ledger only: now enough.
+    state.projectiles.push(round(9_002, mate, &missile, false));
+    state.ledger.aim(9_002, target);
+    let flying = super::in_flight(wings, state, own);
+    assert_eq!((flying[0].own, flying[0].covered), (1, true));
+    // The mate sees the same rounds, one of them its own.
+    let flying = super::in_flight(wings, state, mate);
+    assert_eq!((flying[0].own, flying[0].covered), (1, true));
+    // An unguided bomb counts for nothing.
+    let mut bomb = missile.clone();
+    bomb.flags |= tore_sim::combat::ballistics::BOMB_FLAG;
+    bomb.seeker.signature = 0;
+    assert!(super::kind(&bomb).is_some_and(tore_sim::ai::strike::StoreKind::unguided));
+    state.projectiles.retain(|p| p.id != 9_002);
+    state.projectiles.push(round(9_003, mate, &bomb, true));
+    let flying = super::in_flight(wings, state, own);
+    assert_eq!((flying[0].own, flying[0].covered), (1, false));
+}

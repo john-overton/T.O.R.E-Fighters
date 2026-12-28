@@ -769,14 +769,6 @@ unarmed transports or scenery must engage. Retail recordings may add evidence
 if available later; their absence is not a blocker and passing our tests is not
 a claim of demonstrated retail parity.
 
-#### Player fuel dump (after 0.2.3)
-
-**Opinionated** (John, 2026-12-27: "save the player fuel dump for after 0.2.3 -
-add that to the roadmap"). Since 0.2.3 AI heavies dump fuel in their landing
-hold ([fuel dump](spec/ai-airfield.md#fuel-dump-b11)). A player command for the
-same aircraft function, with its key, its HUD or cockpit cue and its multiplayer
-wire message, comes after 0.2.3. It is not scheduled yet.
-
 ### 1f. Sensors and weapons
 
 Current authorized slice: shared aircraft radar, requested 2026-09-16, independent
@@ -1395,6 +1387,10 @@ Work:
 - Carrier operations: launch, recovery, deck.
 - Remaining aircraft imported and validated in batches.  Coverage table shows what is flyable per title.
 - Encyclopedia and video playback where media is complete.
+- Player fuel dump, after v0.2.3 (John, 2026-12-27): a control that dumps fuel
+  quickly to reach a safe landing weight, with a key, a cockpit indication and
+  multiplayer support. It is to share the AI heavies' fuel dump, planned for
+  v0.2.3. Not started.
 
 Deliverable: every retail campaign playable start to finish, with multiplayer
 support for campaigns and single missions.

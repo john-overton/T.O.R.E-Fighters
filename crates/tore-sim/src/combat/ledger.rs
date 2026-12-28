@@ -145,6 +145,16 @@ impl Ledger {
             self.aims.insert(projectile, target);
         }
     }
+    /// The target `projectile` was aimed at, while it flies: the host's aim
+    /// before its first step, then the open shot's. The AI strike reads it
+    /// to count its own rounds still flying at a ground target
+    /// (docs/spec/ai-strike.md, "Update FOLLOW-THROUGH").
+    pub fn aimed_at(&self, projectile: u32) -> Option<u32> {
+        self.open
+            .get(&projectile)
+            .and_then(|key| key.aim)
+            .or_else(|| self.aims.get(&projectile).copied())
+    }
     pub fn launch(&mut self, projectile: u32, owner: u32, aim: Option<u32>, kind: ShotKind) {
         let aim = self.aims.remove(&projectile).or(aim);
         let key = Key { owner, aim, kind };
@@ -419,6 +429,16 @@ mod tests {
             ledger.aim(100 + id, 1);
         }
         assert_eq!(ledger.aims.len(), MAX_PENDING_AIMS);
+    }
+    #[test]
+    fn a_round_is_aimed_at_its_target_until_it_resolves() {
+        let mut ledger = Ledger::default();
+        ledger.aim(9, 42);
+        assert_eq!(ledger.aimed_at(9), Some(42));
+        ledger.launch(9, 5, None, ShotKind::AirToGround);
+        assert_eq!(ledger.aimed_at(9), Some(42));
+        ledger.resolve(9, Resolution::Missed);
+        assert_eq!(ledger.aimed_at(9), None);
     }
     #[test]
     fn a_spoofed_missile_that_strikes_after_all_is_counted_as_a_hit_once() {

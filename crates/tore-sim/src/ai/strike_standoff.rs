@@ -27,9 +27,10 @@
 //! (docs/spec/ai-strike.md, "Update SA6-ABORT"; T.O.R.E opinionated change
 //! requested by John on 2026-12-19).
 use super::reach::{self, ShotLaunch};
-use super::{Context, Solution, StoreKind, Strike, bearing_deg, horizontal, turn_radius_ft};
+use super::{Context, Pass, Solution, StoreKind, Strike, bearing_deg, horizontal, turn_radius_ft};
 use crate::ai::helicopter_threat as threat;
 use crate::attitude::Vector;
+use crate::models::strike_class::StrikeClass;
 
 /// A pass that has closed this far inside its planned range without
 /// releasing gives the plan up and is flown as before; or, while its last
@@ -110,7 +111,7 @@ impl Strike {
     }
 
     /// The selected store is one a stand-off release is planned for.
-    fn stand_off_store(&self, cx: &Context<'_>) -> bool {
+    pub(super) fn stand_off_store(&self, cx: &Context<'_>) -> bool {
         match self.kind {
             Some(kind) if kind.seeker() => true,
             Some(StoreKind::Coordinate) => true,
@@ -129,8 +130,11 @@ impl Strike {
         target: Vector,
         solution: Option<Solution>,
     ) -> Planning {
-        if !self.stand_off_store(cx) || self.takeover.is_some() {
+        if self.takeover.is_some() {
             return Planning::None;
+        }
+        if !self.stand_off_store(cx) {
+            return self.unguided_cover(cx, target, solution);
         }
         let Some(store) = self.store(cx) else {
             return Planning::None;
@@ -216,6 +220,83 @@ impl Strike {
                 cover.map_or(Planning::None, |ring| Planning::Blocked { ring }),
                 Planning::Plan,
             )
+    }
+
+    /// An unguided store's pass at a target a known land missile site
+    /// covers (T.O.R.E opinionated change requested by John on 2026-12-27:
+    /// "If something can't be attacked due to SAM coverage and the bomber is
+    /// aware of it, it should try to escape at a safe distance. If it can
+    /// attack outside attack range that is fine"): the target is defended
+    /// ([`Planning::Blocked`]) unless a level pass's release from here (the
+    /// host's impact if released now: the bombs' throw ahead of it) and its
+    /// turn away after it stand outside every ring; any other pass releases
+    /// over the target, inside the ring. Only a site whose missiles reach the
+    /// target counts (a gun's ring does not, nor a ship's), and only heavies
+    /// (the coordinator's correction of 2026-12-27 on John's "keep the AI as
+    /// is" and "the bomber": fighters and attack aircraft keep their pass
+    /// choice). A site that cannot fire at the bomber's height (its launch
+    /// ceiling over its own ground, [`super::follow::CEILING_MARGIN_FT`]
+    /// to spare) neither covers the target nor blocks the release or the
+    /// turn: the bomber attacks from outside its reach, which John said is
+    /// fine (agent decisions).
+    fn unguided_cover(
+        &self,
+        cx: &Context<'_>,
+        target: Vector,
+        solution: Option<Solution>,
+    ) -> Planning {
+        if self.takeover.is_some()
+            || cx.inputs.class != StrikeClass::Heavy
+            || !self.kind.is_some_and(StoreKind::unguided)
+        {
+            return Planning::None;
+        }
+        let Some(store) = self.store(cx) else {
+            return Planning::None;
+        };
+        let height = cx.own.position[1];
+        let margin = super::follow::CEILING_MARGIN_FT;
+        let reaches = |id: u32| {
+            cx.picture
+                .threats()
+                .hostile_defenses(cx.side)
+                .any(|d| d.id == id && d.reaches_height(height, margin))
+        };
+        let rings: Vec<threat::Ring> = threat::jet_rings_bay(cx.picture, cx.side, store.bay)
+            .into_iter()
+            .filter(|r| reaches(r.id))
+            .collect();
+        let echo = cx.picture.echo();
+        let sam = |id: u32| {
+            cx.picture.threats().hostile_defenses(cx.side).any(|d| {
+                d.id == id
+                    && !d.facts.ship
+                    && d.covers_with_missiles_for(target, echo)
+                    && d.missiles_reach_height(height, margin)
+            })
+        };
+        let sams: Vec<threat::Ring> = rings.iter().filter(|r| sam(r.id)).copied().collect();
+        let Some(ring) = covering(&sams, target) else {
+            return Planning::None;
+        };
+        let own = cx.own;
+        let throw = match self.pass {
+            Some(Pass::Level) => solution
+                .and_then(|s| s.impact)
+                .map_or(0., |i| horizontal(own.position, i)),
+            _ => 0.,
+        };
+        let advance = ADVANCE_TURNS * turn_radius_ft(own.speed.0, own.g_limit);
+        let point = toward(target, own.position, throw);
+        let end = toward(target, own.position, (throw - advance).max(0.));
+        if throw > 0.
+            && threat::inside(&rings, point).is_none()
+            && threat::clear(&rings, point, end)
+        {
+            Planning::None
+        } else {
+            Planning::Blocked { ring }
+        }
     }
 
     /// Plans the pass's stand-off release again this step, before it

@@ -307,11 +307,16 @@ impl AiMission {
             .enumerate()
             .filter(|(at, a)| *at != index && a.identity.side == side && a.identity.wing == wing)
             .filter(|(_, a)| a.strikes())
-            .filter_map(|(_, a)| a.strike.as_deref())
         {
+            let Some(mate) = mate.1.strike.as_deref() else {
+                // Tasked, not yet stepped: still on the strike.
+                facts.busy = true;
+                continue;
+            };
             facts.designator |= mate.is_designator();
             facts.carriers |= mate.is_carrier();
             facts.escort = facts.escort.or(mate.needs_spot());
+            facts.busy |= mate.on_strike();
         }
         facts
     }
@@ -324,11 +329,14 @@ impl AiMission {
         if !self.actors.iter().any(AiActor::strike_home) {
             return;
         }
-        for actor in self
-            .actors
-            .iter_mut()
-            .filter(|a| a.strike_home() && a.strike_role() == StrikeRole::Cap)
-        {
+        // One flying its way home round the rings it knows keeps its order
+        // (and its picture of the rings) until the way is clear (SAM check,
+        // 2026-12-27).
+        for actor in self.actors.iter_mut().filter(|a| {
+            a.strike_home()
+                && a.strike_role() == StrikeRole::Cap
+                && !a.strike.as_ref().is_some_and(|s| s.homeward())
+        }) {
             actor.clear_ground_orders();
             actor.strike = None;
         }
