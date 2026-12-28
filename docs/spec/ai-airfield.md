@@ -278,7 +278,9 @@ its home airport at cruise speed.
   Hornet) above them.
 - **Parking slots** (spec-derived): nine per airport. A ground-started aircraft
   sitting on a slot holds it until its climb-out ends; a lander takes the lowest free slot
-  when it leaves the marshal and keeps it.
+  when it leaves the marshal and keeps it. (Update 2026-12-27: a conventional lander now takes its
+  slot as it stops on the runway, in landing order; see
+  [parking in landing order](#parking-in-landing-order-2026-12-27).)
 - **Go-around** (fitted safety; retail has none): within 6,000 ft of the landing
   point a final more than 300 ft off the centerline or 30 degrees off the
   landing heading, an aircraft still airborne 35% of the runway length past the
@@ -1010,3 +1012,27 @@ against under 180 kt). The battery's touchdown bounds for the two at
 Southampton (12,000 ft, about 7,000 ft left) are raised to 215 and 190 kt.
 The fighters, the transports, the B-2, the B-52 and the Tu-95 are unchanged
 or slower.
+
+### Parking in landing order (2026-12-27)
+
+**Fitted** (agent). A conventional landing takes its parking slot as it stops
+on the runway, in landing order, not as it leaves the marshal. The slot it
+reserved leaving the marshal still counts against the airport's nine, so the
+marshal cannot release more aircraft than there are slots. As it stops it
+takes the free slot whose leg from the taxi-in's last anchor passes no held
+slot (within 100 ft), choosing among those the one that blocks the fewest
+free slots, then the lowest number. Its slot is saved in the checkpoint as
+before; no new state. Helicopters and hovering jets keep the slot they hold.
+
+Why: in `ai-merged-airfield-f18-wing4` (Southampton, FRA 24) wingmen 1-3 and
+1-4 left the marshal a second apart and were given slots 1 and 2; 1-4 landed
+first, parked in slot 2, and 1-3 taxied to slot 1 through it (a collision at
+1,397 s). Southampton's slots stand in a lane south of the apron's entry,
+slot 2 nearest. The rule makes no wingmate wait for another.
+
+`--airfield-audit` checks the rule at every airport: filling each apron in
+landing order from empty, no landing's leg passes a held slot at any of the
+1,028 airfields (`parking_order_blocked=0`). An apron that starts with a slot
+held in the middle of its line (a ground-started aircraft sitting on it) can
+still leave slots behind it reachable only past it; that count is reported
+(`parking_past_held`) but not checked.

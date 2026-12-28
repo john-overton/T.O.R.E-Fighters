@@ -4684,7 +4684,7 @@ impl AiMission {
     /// docs/spec/ai-airfield.md): turn order, runway free, earlier wing
     /// members down, and a parking slot.
     fn airfield_clearance(&self, index: usize, world: &[WorldObject]) -> AirfieldClearance {
-        use super::airfield::{PARKING_SLOTS, PLAYER_ROLLING_FPS, SPOT_OCCUPIED_FT};
+        use super::airfield::{PARKING_SLOTS, PLAYER_ROLLING_FPS, Phase, SPOT_OCCUPIED_FT};
         let actor = &self.actors[index];
         let (side, wing, member) = (
             actor.identity.side,
@@ -4846,10 +4846,27 @@ impl AiMission {
                     mine >= super::airfield::pattern::runway_occupancy_s(false)
                 }));
 
-        // Parking slot: keep one already held, else the lowest free one.
-        let free_slot = sequence.slot().or_else(|| {
-            (0..PARKING_SLOTS).find(|slot| !at_airport().any(|(_, s)| s.slot() == Some(*slot)))
-        });
+        // Parking slot: keep one already held, else the lowest free one. In
+        // a conventional rollout, the one to take on clearing the runway,
+        // in landing order (2026-12-27): slots held by aircraft still
+        // landing (in the air) are reservations the rollout may take, and
+        // they choose again when they clear.
+        let free_slot = if sequence.phase() == Phase::Rollout && !sequence.lift().vertical() {
+            let taken: Vec<u32> = at_airport()
+                .filter(|(_, s)| {
+                    !matches!(
+                        s.phase(),
+                        Phase::Inbound | Phase::Marshal | Phase::Approach | Phase::Final
+                    )
+                })
+                .filter_map(|(_, s)| s.slot())
+                .collect();
+            super::airfield::clear_slot(sequence.runway().anchors.as_ref(), &taken, sequence.slot())
+        } else {
+            sequence.slot().or_else(|| {
+                (0..PARKING_SLOTS).find(|slot| !at_airport().any(|(_, s)| s.slot() == Some(*slot)))
+            })
+        };
 
         AirfieldClearance {
             turn,

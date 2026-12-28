@@ -102,6 +102,7 @@ pub fn run() -> AppResult<()> {
     }
     let tracks = read_tracks(&track_paths)?;
     let (mut objects, mut airfields, mut routes_walked, mut problems) = (0, 0, 0, 0);
+    let (mut parking_blocked, mut parking_held) = (0, 0);
     // Pavement on water cells: fields touched, with the retail runway line
     // itself wet (retail placement, kept) or only our added pavement wet.
     let (mut pairs, mut pair_problems) = (0, 0);
@@ -297,8 +298,22 @@ pub fn run() -> AppResult<()> {
                         }
                     }
                 }
+                // Parking in landing order (2026-12-27): from an empty
+                // apron and from each slot already held, every landing
+                // takes `clear_slot`; count the picks whose last taxi leg
+                // passes a held slot.
+                let (blocked, held) = parking_order_blocked(&anchors);
+                parking_blocked += blocked;
+                parking_held += held;
+                if blocked > 0 {
+                    println!(
+                        "airfield-audit: PROBLEM {code} airport {} {}: {blocked} landings in landing order taxi past a parked aircraft",
+                        runway.airport, runway.name
+                    );
+                    problems += 1;
+                }
                 report += &format!(
-                    " routes={} off_samples={off_total} ends_reached={reached}/{ends}",
+                    " routes={} off_samples={off_total} ends_reached={reached}/{ends} parking_order_blocked={blocked} parking_past_held={held}",
                     routes.len()
                 );
                 println!("{report}");
@@ -377,7 +392,7 @@ pub fn run() -> AppResult<()> {
         "airfield-audit: {pairs} paired runways checked ({pair_problems} not straight); {wet_fields} airfields have drawn pavement on water cells ({wet_retail} with the retail runway line wet too, {wet_ours} only from our pavement)"
     );
     println!(
-        "airfield-audit: {} theaters, {airfields} airfields, {objects} runway objects, {routes_walked} routes, {problems} problems",
+        "airfield-audit: {} theaters, {airfields} airfields, {objects} runway objects, {routes_walked} routes, {problems} problems, parking_order_blocked={parking_blocked} parking_past_held={parking_held}",
         theaters.len()
     );
     if problems > 0 {
@@ -662,4 +677,31 @@ fn merged_audit(resources: &BTreeMap<String, Vec<u8>>) -> AppResult<()> {
         return Err("merged airport audit failed".into());
     }
     Ok(())
+}
+
+/// Landings that fill an apron in landing order ([`clear_slot`]) and must
+/// pass a held slot to reach theirs: from an empty apron (every landing
+/// can reach its slot, whatever order the wing lands in, when this is 0),
+/// and summed over the nine aprons with one slot already held in the middle
+/// of the line, where the slots behind it can be reached only past it.
+///
+/// [`clear_slot`]: tore_sim::ai::airfield::clear_slot
+fn parking_order_blocked(anchors: &tore_sim::ai::airfield::AirfieldAnchors) -> (usize, usize) {
+    use tore_sim::ai::airfield::{PARKING_SLOTS, clear_slot, parking_leg_blocked};
+    let fill = |start: Option<u32>| {
+        let mut taken: Vec<u32> = start.into_iter().collect();
+        let mut blocked = 0;
+        while let Some(pick) = clear_slot(Some(anchors), &taken, None) {
+            if taken.contains(&pick) {
+                break;
+            }
+            blocked += usize::from(parking_leg_blocked(anchors, &taken, pick));
+            taken.push(pick);
+        }
+        blocked
+    };
+    (
+        fill(None),
+        (0..PARKING_SLOTS).map(|slot| fill(Some(slot))).sum(),
+    )
 }

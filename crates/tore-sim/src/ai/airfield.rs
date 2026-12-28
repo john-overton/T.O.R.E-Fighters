@@ -430,6 +430,53 @@ pub const HOVER_CREEP_FPS: f64 = 10.0;
 
 /// Spec-derived: nine parking slots per airport (boxes 0x19..0x21).
 pub const PARKING_SLOTS: u32 = 9;
+
+/// Fitted (agent, 2026-12-27): a parking slot is in the way of the taxi in
+/// to another when its centre lies within this distance of the straight
+/// last leg, from the parking-area entry to that slot. Slots at Southampton
+/// stand about 250 ft apart along the leg.
+pub const PARKING_PATH_CLEARANCE_FT: f64 = 100.0;
+
+/// The parking slot a conventional landing takes as it clears the runway
+/// (2026-12-27): slots are taken in landing order, not in the order the
+/// aircraft left the marshal, since the traffic pattern lets a later one
+/// land first. `taken` are the slots held by aircraft already on the ground
+/// at this airport (parked, taxiing in or waiting to depart). Of the slots
+/// not taken whose last taxi leg (parking-area entry to slot) passes no
+/// taken slot, the one in the way of the fewest other free slots' legs, so
+/// the aircraft behind can still reach theirs; ties to the lowest. Else the
+/// lowest slot not taken; else `own` (the one reserved at the marshal).
+pub fn clear_slot(
+    anchors: Option<&AirfieldAnchors>,
+    taken: &[u32],
+    own: Option<u32>,
+) -> Option<u32> {
+    let free: Vec<u32> = (0..PARKING_SLOTS).filter(|j| !taken.contains(j)).collect();
+    let Some(a) = anchors else {
+        return free.first().copied().or(own);
+    };
+    let entry = a.taxi_in[3];
+    let at = |i: u32| a.parking[i.min(PARKING_SLOTS - 1) as usize];
+    // Whether slot `i` stands in the way of the last taxi leg to `j`.
+    let blocks = |i: u32, j: u32| {
+        i != j && segment_distance(at(i), entry, at(j)) <= PARKING_PATH_CLEARANCE_FT
+    };
+    free.iter()
+        .copied()
+        .filter(|&j| taken.iter().all(|&i| !blocks(i, j)))
+        .min_by_key(|&j| (free.iter().filter(|&&k| blocks(j, k)).count(), j))
+        .or_else(|| free.first().copied())
+        .or(own)
+}
+
+/// Whether the last taxi leg to slot `j` passes one of `taken`
+/// ([`PARKING_PATH_CLEARANCE_FT`]); for the airfield audit and tests.
+pub fn parking_leg_blocked(anchors: &AirfieldAnchors, taken: &[u32], j: u32) -> bool {
+    let at = |i: u32| anchors.parking[i.min(PARKING_SLOTS - 1) as usize];
+    taken.iter().any(|&i| {
+        i != j && segment_distance(at(i), anchors.taxi_in[3], at(j)) <= PARKING_PATH_CLEARANCE_FT
+    })
+}
 /// Spec-derived marshal square: corners 52800 ft out on each world axis
 /// from the landing point; inside 26400 ft go to the +X+Z corner.
 pub const MARSHAL_DISTANCE_FT: f64 = 52_800.0;
@@ -749,7 +796,8 @@ pub struct Situation {
     pub runway_free: bool,
     /// Every earlier wing member landing here is on the ground.
     pub wing_landed: bool,
-    /// The parking slot this aircraft may hold, if any is free.
+    /// The parking slot this aircraft may hold, if any is free; in the
+    /// rollout, the one it takes as it clears the runway ([`clear_slot`]).
     pub free_slot: Option<u32>,
     /// A vertical type: the shared touchdown rule
     /// ([`crate::touchdown`]) would accept a touchdown now, at this sink
@@ -1824,6 +1872,10 @@ impl Sequence {
                 if !s.on_ground && height > BOUNCE_HEIGHT_FT {
                     go_around = true;
                 } else if s.on_ground && horizontal(s.velocity) < ROLLOUT_STOPPED_FPS {
+                    // Its parking slot in landing order (2026-12-27): the
+                    // one the clearance offers now replaces the one
+                    // reserved as it left the marshal.
+                    self.slot = s.free_slot.or(self.slot);
                     self.park = Some(self.park_point(s));
                     self.enter(Phase::TaxiClear, s);
                 }
@@ -3727,6 +3779,51 @@ mod tests {
         // Heading 90 toward (0, -190) needs no turn; the old aim 350 ft
         // behind the spot asked for a right turn toward the grass.
         assert!(yaw.abs() < 0.05, "{yaw}");
+    }
+
+    /// 2026-12-27: parking slots are taken in landing order. The case of
+    /// `ai-merged-airfield-f18-wing4`: 1-2 parked in slot 0; 1-3 and 1-4
+    /// reserved slots 1 and 2 leaving the marshal, then 1-4 landed first.
+    /// As reserved, 1-3 taxied to slot 1 through 1-4 parked in slot 2.
+    #[test]
+    fn parking_slots_are_taken_in_landing_order() {
+        let a = anchored().anchors.unwrap();
+        assert!(parking_leg_blocked(&a, &[0, 2], 1), "the old order");
+        // 1-4 clears the runway first and takes slot 1, 1-3 then slot 2.
+        assert_eq!(clear_slot(Some(&a), &[0], Some(2)), Some(1));
+        assert!(!parking_leg_blocked(&a, &[0], 1));
+        assert_eq!(clear_slot(Some(&a), &[0, 1], Some(1)), Some(2));
+        assert!(!parking_leg_blocked(&a, &[0, 1], 2));
+        // From an empty apron, landing after landing never passes a held
+        // slot, and every slot is used.
+        let mut taken = Vec::new();
+        while let Some(pick) = clear_slot(Some(&a), &taken, None) {
+            if taken.contains(&pick) {
+                break;
+            }
+            assert!(!parking_leg_blocked(&a, &taken, pick), "{taken:?} {pick}");
+            taken.push(pick);
+        }
+        assert_eq!(taken.len(), PARKING_SLOTS as usize);
+        // No anchors: the lowest free; none free: the one reserved.
+        assert_eq!(clear_slot(None, &[0, 2], Some(5)), Some(1));
+        let all: Vec<u32> = (0..PARKING_SLOTS).collect();
+        assert_eq!(clear_slot(Some(&a), &all, Some(4)), Some(4));
+    }
+
+    /// 2026-12-27: stopping on the runway, a conventional landing takes the
+    /// slot its clearance offers then, not the one it reserved.
+    #[test]
+    fn a_rollout_takes_its_slot_as_it_stops() {
+        let mut seq = landing();
+        seq.runway = anchored();
+        seq.phase = Phase::Rollout;
+        seq.slot = Some(2);
+        let mut s = on_ground([0., 0., 3000.], 0., 0.5);
+        s.free_slot = Some(1);
+        seq.step(&s);
+        assert_eq!(seq.phase(), Phase::TaxiClear);
+        assert_eq!(seq.slot(), Some(1));
     }
 
     /// Slice CL-AP: approaching an anchor it stops at, a taxiing aircraft
