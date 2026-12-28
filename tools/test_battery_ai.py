@@ -119,6 +119,31 @@ class CrosswindLandingTests(unittest.TestCase):
         self.assertIn("no WHEELS ON line for Friendly 1-2", ai.crosswind_landing(2.0, 12.0)(CLEAN))
 
 
+class PatternHeavyLandingTests(unittest.TestCase):
+    """The replay case (2026-12-27): the probe's landing line is judged for the pattern's lowest
+    height, go-arounds and the runway left at the stop."""
+
+    LINE = ("AI probe landing: Friendly 1-2 B52 bank_pattern=25 bank_final=24 lowest_agl_pattern={low} "
+            "lowest_final_out=322 go_arounds={rounds} touchdown_kt=112 cross_ft=-0 past_threshold_ft=1290 "
+            "runway_left_ft={left} runway_ft=5532 predicted_ft=5510 fuel_start=283926 dumped_lbs=239646\n")
+
+    def own(self, low: str, rounds: str, left: str) -> list[str]:
+        problems = ai.pattern_heavy_landing(900, 130)(CLEAN + self.LINE.format(low=low, rounds=rounds, left=left))
+        return [p for p in problems if any(k in p for k in ("over the ground", "went around", "runway left"))]
+
+    def test_a_high_pattern_and_a_stop_on_the_runway_pass(self):
+        self.assertEqual(self.own("944", "0", "1129"), [])
+
+    def test_a_low_pattern_a_go_around_or_an_overrun_fails(self):
+        self.assertTrue(any("over the ground" in p for p in self.own("394", "0", "1129")))
+        self.assertTrue(any("went around" in p for p in self.own("944", "1", "1129")))
+        self.assertTrue(any("runway left" in p for p in self.own("944", "0", "-1242")))
+        self.assertTrue(any("runway left" in p for p in self.own("944", "0", "-")))
+
+    def test_no_landing_line_fails(self):
+        self.assertIn("no AI probe landing line for Friendly 1-2", ai.pattern_heavy_landing(900, 130)(CLEAN))
+
+
 class ShortStripTests(unittest.TestCase):
     """John, 2026-09-30: no ground start on a short strip, and since slice AL1 none at a Redfor
     field, so no AI scenario or fuzz seed uses one."""

@@ -997,3 +997,16 @@ Measured, calm, before (base 9d4ae9bf) and after: F-117 at 7,000 lb, 174 and
 that cannot stop on this runway at any fuel by the calculation (7,673 ft
 now, 5,796 ft at the reserve), with no longer runway in reach, so it lands as
 it is (John: "land heavies as they are").
+
+### Final speed (B9), measured effect (2026-12-27)
+
+**Fitted** (agent), correcting the B9 note above: "every other aircraft is
+unchanged" was wrong. The cap also bound aircraft whose 1.1 times their
+minimum is over 173 kt, and these now touch down faster: the F-117 (its
+minimum is its lowest envelope row, which the flaps do not lower; 192 kt on
+its final at 7,000 lb, 182 kt at the touchdown against 174 kt before, and
+207 kt at full fuel against 195 kt) and the F-111F at full fuel (184 kt
+against under 180 kt). The battery's touchdown bounds for the two at
+Southampton (12,000 ft, about 7,000 ft left) are raised to 215 and 190 kt.
+The fighters, the transports, the B-2, the B-52 and the Tu-95 are unchanged
+or slower.
