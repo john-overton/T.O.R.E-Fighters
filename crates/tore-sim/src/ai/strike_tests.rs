@@ -87,6 +87,8 @@ pub(super) fn site(missile_ft: f64, gun_ft: f64, radar: bool) -> Option<DefenseF
         working: true,
         ship: false,
         heading_deg: 0.,
+        missile_ceiling_ft: None,
+        gun_ceiling_ft: None,
     })
 }
 
@@ -1297,6 +1299,7 @@ fn a_designator_with_nothing_to_drop_lases_for_its_wings_carriers() {
         carriers: true,
         escort: None,
         busy: false,
+        rejoin: None,
     };
     // At the choice there is nothing to strike with: it waits for the
     // carriers rather than going home.
@@ -1309,6 +1312,7 @@ fn a_designator_with_nothing_to_drop_lases_for_its_wings_carriers() {
         carriers: true,
         escort: Some(TARGET),
         busy: false,
+        rejoin: None,
     };
     let order = strike.step(&cx);
     assert_eq!(strike.phase(), Phase::Lase);
@@ -1351,6 +1355,7 @@ fn a_designator_that_has_stores_of_its_own_strikes_with_them() {
         carriers: true,
         escort: Some(TARGET),
         busy: false,
+        rejoin: None,
     };
     strike.step(&cx);
     assert_eq!(strike.phase(), Phase::Attack);

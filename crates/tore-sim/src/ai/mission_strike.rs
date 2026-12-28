@@ -329,11 +329,14 @@ impl AiMission {
         if !self.actors.iter().any(AiActor::strike_home) {
             return;
         }
-        for actor in self
-            .actors
-            .iter_mut()
-            .filter(|a| a.strike_home() && a.strike_role() == StrikeRole::Cap)
-        {
+        // One flying its way home round the rings it knows keeps its order
+        // (and its picture of the rings) until the way is clear (SAM check,
+        // 2026-12-27).
+        for actor in self.actors.iter_mut().filter(|a| {
+            a.strike_home()
+                && a.strike_role() == StrikeRole::Cap
+                && !a.strike.as_ref().is_some_and(|s| s.homeward())
+        }) {
             actor.clear_ground_orders();
             actor.strike = None;
         }

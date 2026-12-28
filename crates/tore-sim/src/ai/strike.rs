@@ -743,6 +743,11 @@ pub struct Order {
     pub steer: Option<Steer>,
     pub release: Option<Release>,
     pub activity: Option<Activity>,
+    /// The steer is a finished striker's way home round the rings it knows
+    /// ([`Strike::way_home`]): flown while it recovers too (its mission
+    /// complete, bingo fuel), when the controller flies no other strike
+    /// steer (SAM check, 2026-12-27).
+    pub homeward: bool,
 }
 
 /// What the strike cockpit is to hold for the host: the target, the store,
@@ -992,6 +997,11 @@ pub struct Strike {
     assess_until: Option<u64>,
     /// The radius about the target it holds at while it watches, feet.
     assess_ft: Option<f64>,
+    /// Its strike over, its last step flew its way home round the rings it
+    /// knows ([`Strike::way_home`], SAM check, 2026-12-27): a wingman that
+    /// only had a flight lead's order keeps it, and its picture, until the
+    /// way is clear ([`Strike::homeward`]).
+    homeward: bool,
     /// The strike wants the bay doors open this step (BMB-AI, 2026-11-16):
     /// the store it is about to release hangs in a bay. Worked out again
     /// every step, so a checkpoint leaves it out.
@@ -1052,6 +1062,7 @@ impl Strike {
             leaving: None,
             assess_until: None,
             assess_ft: None,
+            homeward: false,
             bay_demand: false,
             inputs: None,
         }
@@ -1245,14 +1256,41 @@ impl Strike {
         self.since = tick;
     }
 
-    /// One mission step (see the module notes).
+    /// A strike that is over (its phase `Home`), for the mission's tests.
+    #[cfg(test)]
+    pub(crate) fn finished_for_tests(seed: u64) -> Self {
+        let mut strike = Self::new(seed);
+        strike.phase = Phase::Home;
+        strike
+    }
+
+    /// One mission step (see the module notes). A strike that is over,
+    /// or ends this step, flies its way home round the rings it knows when
+    /// the mission would fly it through one ([`Self::way_home`]).
     pub fn step(&mut self, cx: &Context<'_>) -> Order {
+        let mut order = self.step_strike(cx);
+        if self.phase == Phase::Home && order.steer.is_none() {
+            order = self.way_home(cx, order);
+        }
+        self.homeward = order.homeward;
+        order
+    }
+
+    /// Its strike is over and its last step flew its way home round the
+    /// rings it knows: the mission keeps a wingman's flight lead order, and
+    /// with it the picture of the rings, until the way is clear.
+    pub fn homeward(&self) -> bool {
+        self.homeward && self.phase == Phase::Home
+    }
+
+    fn step_strike(&mut self, cx: &Context<'_>) -> Order {
         let own = cx.own;
         self.bay_demand = false;
         let mut order = Order {
             steer: None,
             release: None,
             activity: None,
+            homeward: false,
         };
         if cx.warnings.air_to_air || cx.warnings.surface_to_air {
             self.warned = Some(cx.tick);
@@ -2324,6 +2362,7 @@ impl Strike {
             steer: None,
             release: None,
             activity: Some(Activity::Attacking),
+            homeward: false,
         };
         let mut hold = self.hold_ft.unwrap_or(own.position[1]);
         // A glide bomb the sight says cannot reach from here (too high, or

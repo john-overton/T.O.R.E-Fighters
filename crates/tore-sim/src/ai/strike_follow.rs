@@ -32,10 +32,12 @@
 //! Helicopters fly the same rules with their own shapes
 //! ([`super::helicopter::follow`], 2026-12-27); the gunship and a human's
 //! takeover keep their own rules. A target a known SAM covers (the SAM check
-//! of 2026-12-27): the ingress chooses before a known ring over the target
-//! ([`Strike::ring_ahead`]), an unguided store's pass there is a defended
-//! target unless it can bomb from outside (`standoff`), and the watch's and
-//! the wait's circles bend round the rings ([`clear_of`]).
+//! of 2026-12-27): a heavy's ingress chooses before a known ring over the
+//! target ([`Strike::ring_ahead`]), a heavy's unguided pass there is a
+//! defended target unless it can bomb from outside the rings or above the
+//! site's launch ceiling (`standoff`), the watch's and the wait's circles
+//! bend round the rings ([`clear_of`]), and a finished striker's way to its
+//! leader or home goes round the rings it knows ([`Strike::way_home`]).
 use super::*;
 
 /// The watch is not judged over before this long (fitted, agent): a round
@@ -55,6 +57,12 @@ pub const WAIT_TURN_DEG: f64 = 30.;
 /// A new way out replaces the one being flown only when it is shorter by
 /// more than this, feet (fitted: no dithering between two near equals).
 pub const EGRESS_KEEP_FT: f64 = 2_000.;
+/// How far above a site's launch ceiling a heavy must fly for the site not
+/// to count against its unguided pass, feet (SAM check, 2026-12-27; fitted,
+/// agent): the rings' own margin ([`threat::RING_MARGIN_FT`]), for the
+/// launcher's height over its ground point, the level pass's height
+/// keeping and a defence's sink.
+pub const CEILING_MARGIN_FT: f64 = threat::RING_MARGIN_FT;
 
 impl Strike {
     /// Still on the strike, for its wing mates ([`WingFacts::busy`]): not
@@ -116,9 +124,16 @@ impl Strike {
                 .any(|f| f.distance_ft <= SAFE_FIGHTER_FT)
             && (self.stand_off_store(cx)
                 || point.is_none_or(|t| {
+                    // A heavy over a site that cannot fire that high
+                    // attacks from outside its reach (SAM check,
+                    // 2026-12-27).
+                    let heavy = cx.inputs.class == StrikeClass::Heavy;
                     !cx.picture
                         .threats()
                         .hostile_defenses(cx.side)
+                        .filter(|d| {
+                            !heavy || d.missiles_reach_height(cx.own.position[1], CEILING_MARGIN_FT)
+                        })
                         .any(|d| d.covers_with_missiles_for(t, cx.picture.echo()))
                 }))
     }
@@ -336,9 +351,11 @@ impl Strike {
     /// 2026-12-27, John: "If something can't be attacked due to SAM
     /// coverage and the bomber is aware of it, it should try to escape at a
     /// safe distance"). Otherwise the choice waits for
-    /// [`CHOICE_DISTANCE_FT`], inside a ring that outreaches it.
+    /// [`CHOICE_DISTANCE_FT`], inside a ring that outreaches it. Heavies
+    /// only (the coordinator's correction of 2026-12-27): fighters and attack
+    /// aircraft choose as they did.
     pub(super) fn ring_ahead(&self, cx: &Context<'_>, target: Vector) -> bool {
-        if !self.follows_through(cx) {
+        if self.takeover.is_some() || cx.inputs.class != StrikeClass::Heavy {
             return false;
         }
         let look = ring_look_ft(cx);
@@ -355,6 +372,63 @@ impl Strike {
                 && horizontal(r.centre, target) < r.radius_ft - threat::RING_MARGIN_FT
                 && horizontal(r.centre, own) - r.radius_ft <= look
         })
+    }
+}
+
+impl Strike {
+    /// A finished striker's way to its leader or home, when the mission
+    /// flies it by formation or its return to base (SAM check, 2026-12-27,
+    /// John: "it should try to escape at a safe distance"): round the rings
+    /// it knows, by the airfield sequence's own detour
+    /// ([`crate::ai::threat_route::detour`]); inside a ring, the shortest
+    /// way out first. With its leader (or home) inside a ring it knows, it
+    /// waits outside on a level circle that bends round the rings. With the
+    /// way clear the mission flies it as before (no steer). Fixed-wing AI
+    /// strikers and AI helicopters only, not a takeover or the gunship
+    /// (agent decisions).
+    pub(super) fn way_home(&self, cx: &Context<'_>, mut order: Order) -> Order {
+        let Some(dest) = cx.wing.rejoin else {
+            return order;
+        };
+        let rotor = helicopter::follow::follows(self, cx);
+        if !rotor && !self.follows_through(cx) {
+            return order;
+        }
+        let rings = if rotor {
+            threat::known_rings(cx.picture, cx.side)
+        } else {
+            threat::jet_rings(cx.picture, cx.side)
+        };
+        let own = cx.own;
+        let heading = if threat::inside(&rings, dest).is_some() {
+            match escape_heading(&rings, own.position, own.heading_deg, None) {
+                Some((out, _)) => out,
+                None => clear_of(
+                    &rings,
+                    own.position,
+                    wrap_deg(own.heading_deg - WAIT_TURN_DEG),
+                    ring_look_ft(cx),
+                ),
+            }
+        } else {
+            match crate::ai::threat_route::detour(&rings, own.position, dest) {
+                Some([x, z]) => bearing_deg(own.position, [x, own.position[1], z]),
+                None => return order,
+            }
+        };
+        order.steer = Some(if rotor {
+            helicopter::follow::home_steer(cx, heading)
+        } else {
+            Steer::plain(
+                heading,
+                hold_pitch_deg(own.position[1], self.cruise_altitude(cx)),
+                level_speed(cx),
+                false,
+            )
+        });
+        order.activity = Some(Activity::ReturningToBase);
+        order.homeward = true;
+        order
     }
 }
 

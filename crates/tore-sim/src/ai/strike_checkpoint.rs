@@ -212,6 +212,7 @@ crate::checkpoint_struct!(Strike {
     leaving,
     assess_until,
     assess_ft,
+    homeward,
 } skip {
     bay_demand = false,
     inputs = None,

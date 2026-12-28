@@ -178,6 +178,7 @@ pub(super) fn step(s: &mut Strike, cx: &Context<'_>) -> Order {
         steer: None,
         release: None,
         activity: None,
+        homeward: false,
     };
     // A helicopter flies no lasing hold (slice ST-L's hold is the fixed-wing
     // tactics'; `AiWings::can_lase` gives it no duty): a lase is dropped.
@@ -1046,6 +1047,7 @@ fn attack(s: &mut Strike, cx: &Context<'_>, target: Vector, solution: Option<Sol
         steer: None,
         release: None,
         activity: Some(Activity::Attacking),
+        homeward: false,
     };
     // A moving target is led by the rocket's time of flight, as a fighter's.
     s.lead_ft = match solution {

@@ -30,6 +30,7 @@ use super::reach::{self, ShotLaunch};
 use super::{Context, Pass, Solution, StoreKind, Strike, bearing_deg, horizontal, turn_radius_ft};
 use crate::ai::helicopter_threat as threat;
 use crate::attitude::Vector;
+use crate::models::strike_class::StrikeClass;
 
 /// A pass that has closed this far inside its planned range without
 /// releasing gives the plan up and is flown as before; or, while its last
@@ -230,27 +231,49 @@ impl Strike {
     /// host's impact if released now: the bombs' throw ahead of it) and its
     /// turn away after it stand outside every ring; any other pass releases
     /// over the target, inside the ring. Only a site whose missiles reach the
-    /// target counts (a gun's ring does not, nor a ship's), and only the
-    /// fixed-wing follow-through's strikers (agent decisions).
+    /// target counts (a gun's ring does not, nor a ship's), and only heavies
+    /// (the coordinator's correction of 2026-12-27 on John's "keep the AI as
+    /// is" and "the bomber": fighters and attack aircraft keep their pass
+    /// choice). A site that cannot fire at the bomber's height (its launch
+    /// ceiling over its own ground, [`super::follow::CEILING_MARGIN_FT`]
+    /// to spare) neither covers the target nor blocks the release or the
+    /// turn: the bomber attacks from outside its reach, which John said is
+    /// fine (agent decisions).
     fn unguided_cover(
         &self,
         cx: &Context<'_>,
         target: Vector,
         solution: Option<Solution>,
     ) -> Planning {
-        if !self.follows_through(cx) || !self.kind.is_some_and(StoreKind::unguided) {
+        if self.takeover.is_some()
+            || cx.inputs.class != StrikeClass::Heavy
+            || !self.kind.is_some_and(StoreKind::unguided)
+        {
             return Planning::None;
         }
         let Some(store) = self.store(cx) else {
             return Planning::None;
         };
-        let rings = threat::jet_rings_bay(cx.picture, cx.side, store.bay);
-        let echo = cx.picture.echo();
-        let sam = |id: u32| {
+        let height = cx.own.position[1];
+        let margin = super::follow::CEILING_MARGIN_FT;
+        let reaches = |id: u32| {
             cx.picture
                 .threats()
                 .hostile_defenses(cx.side)
-                .any(|d| d.id == id && !d.facts.ship && d.covers_with_missiles_for(target, echo))
+                .any(|d| d.id == id && d.reaches_height(height, margin))
+        };
+        let rings: Vec<threat::Ring> = threat::jet_rings_bay(cx.picture, cx.side, store.bay)
+            .into_iter()
+            .filter(|r| reaches(r.id))
+            .collect();
+        let echo = cx.picture.echo();
+        let sam = |id: u32| {
+            cx.picture.threats().hostile_defenses(cx.side).any(|d| {
+                d.id == id
+                    && !d.facts.ship
+                    && d.covers_with_missiles_for(target, echo)
+                    && d.missiles_reach_height(height, margin)
+            })
         };
         let sams: Vec<threat::Ring> = rings.iter().filter(|r| sam(r.id)).copied().collect();
         let Some(ring) = covering(&sams, target) else {

@@ -89,6 +89,8 @@ fn sam() -> GroundSubject {
             working: true,
             ship: false,
             heading_deg: 0.,
+            missile_ceiling_ft: None,
+            gun_ceiling_ft: None,
         }),
     )
 }

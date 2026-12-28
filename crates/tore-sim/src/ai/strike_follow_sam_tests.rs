@@ -7,9 +7,14 @@
 //! covers is not attacked and the ring is not entered; one it can bomb from
 //! outside is attacked; a SAM it does not know changes nothing; and the
 //! watch's circle and the wait outside the rings bend round a ring.
+//! Since the coordinator's correction of the same day: the defended-target
+//! rule is a heavy's only (a fighter's pass is as it was), a site that
+//! cannot fire as high as the bomber does not count, and a finished
+//! striker's way to its leader or home goes round the rings.
 use super::super::tests::*;
 use super::*;
-use crate::ai::awareness::ground::{GroundPicture, Subjects};
+use crate::ai::ScalarSpeed;
+use crate::ai::awareness::ground::{DefenseFacts, GroundPicture, Subjects};
 use crate::ai::engagement::{StrikeObjective, StrikeRole};
 use crate::ai::helicopter_threat::Decision;
 
@@ -26,6 +31,11 @@ const BOMB_THROW_FT: f64 = 25_000.;
 /// twelve bombs; a SAM of `reach_ft` beyond the factory, in its briefing
 /// (`known`) or only in the world.
 fn bomber(from_ft: f64, reach_ft: f64, known: bool) -> World {
+    striker(from_ft, site(reach_ft, 0., true), known, StrikeClass::Heavy)
+}
+
+/// [`bomber`] with the site's facts and the striker's class given.
+fn striker(from_ft: f64, facts: Option<DefenseFacts>, known: bool, class: StrikeClass) -> World {
     let mut inputs = inputs(
         vec![Store {
             rounds: 12,
@@ -33,7 +43,7 @@ fn bomber(from_ft: f64, reach_ft: f64, known: bool) -> World {
         }],
         None,
     );
-    inputs.class = StrikeClass::Heavy;
+    inputs.class = class;
     // Ordered onto the factory, the briefing's point on it: the ingress
     // flies there and chooses 10 nm out, or at a known ring's edge.
     let mut briefed = GroundPicture::new(StrikeRole::Strike);
@@ -48,7 +58,7 @@ fn bomber(from_ft: f64, reach_ft: f64, known: bool) -> World {
         Vec::new(),
         &Subjects::new(&[
             ground(TARGET, FACTORY_AT, 0x200, None),
-            ground(SAM, SAM_AT, 0x1000, site(reach_ft, 0., true)),
+            ground(SAM, SAM_AT, 0x1000, facts),
         ]),
         Vec::new(),
     );
@@ -257,4 +267,222 @@ fn clear_of_keeps_a_clear_heading_and_turns_the_least_off_a_blocked_one() {
     assert!(angle_difference(h, 0.).abs() > 0. && angle_difference(h, 0.).abs() <= 90.);
     // No ring: unchanged.
     assert_eq!(clear_of(&[], [0.; 3], 0., 15_000.), 0.);
+}
+
+/// The SA-6-like site with a launch ceiling of `ceiling_ft` over its ground.
+fn ceilinged(ceiling_ft: f64) -> Option<DefenseFacts> {
+    site(SA6_REACH_FT, 0., true).map(|f| DefenseFacts {
+        missile_ceiling_ft: Some(ceiling_ft),
+        ..f
+    })
+}
+
+#[test]
+fn a_fighter_pass_under_a_known_sam_is_as_it_was() {
+    // The same known SA-6 over the factory, an attack jet with the same
+    // bombs: no "target defended, RTB" at the choice and no early choice;
+    // it flies its pass into the ring, as it did before the SAM check
+    // (6cf11584).
+    for class in [StrikeClass::Attack, StrikeClass::Fighter] {
+        let mut world = striker(100_000., site(SA6_REACH_FT, 0., true), true, class);
+        let mut strike = Strike::new(3);
+        let (_, closest) = fly(&mut strike, &mut world, 120 * 60);
+        assert!(
+            strike.threat_call().is_none(),
+            "{class:?}: {:?}",
+            strike.threat_call()
+        );
+        assert!(closest < ring_ft(), "{class:?}: {closest:.0}");
+        assert_ne!(strike.phase(), Phase::Home, "{class:?}");
+    }
+}
+
+#[test]
+fn a_bomber_above_a_sites_launch_ceiling_attacks_through_its_ring() {
+    // The SA-6's reach, but its missiles launch no higher than 9,500 ft
+    // over its ground (the 2S6's SA-19): at 20,000 ft the bomber is outside
+    // its reach and attacks.
+    let mut world = striker(100_000., ceilinged(9_500.), true, StrikeClass::Heavy);
+    let mut strike = Strike::new(3);
+    let (_, closest) = fly(&mut strike, &mut world, 120 * 60);
+    assert!(strike.threat_call().is_none(), "{:?}", strike.threat_call());
+    assert_eq!(strike.phase(), Phase::Attack);
+    assert!(closest < ring_ft(), "{closest:.0}");
+}
+
+#[test]
+fn a_ceiling_within_the_margin_of_its_height_still_blocks() {
+    // 18,500 ft: 20,000 ft is within the 2,000 ft margin, so the site still
+    // counts and the bomber stays outside.
+    let mut world = striker(100_000., ceilinged(18_500.), true, StrikeClass::Heavy);
+    let mut strike = Strike::new(3);
+    let (released, closest) = fly(&mut strike, &mut world, 120 * 120);
+    assert_eq!(released, 0);
+    assert!(closest >= ring_ft(), "{closest:.0}");
+    assert_eq!(
+        strike.threat_call().map(|c| c.decision),
+        Some(Decision::Home)
+    );
+}
+
+/// Flies a finished striker toward `leader` for `ticks` steps: its way
+/// home's steer while it gives one, else straight at the leader (the
+/// formation). Returns the closest it came to the SAM and the steps with a
+/// way-home steer.
+fn rejoin(strike: &mut Strike, world: &mut World, leader: Vector, ticks: u64) -> (f64, u64) {
+    let mut closest = f64::INFINITY;
+    let mut steered = 0;
+    for tick in 0..ticks {
+        let mut cx = world.context(tick);
+        cx.wing.rejoin = Some(leader);
+        let order = strike.step(&cx);
+        world.own.heading_deg = match order.steer {
+            Some(steer) => {
+                assert!(order.homeward);
+                assert_eq!(order.activity, Some(Activity::ReturningToBase));
+                steered += 1;
+                steer.heading_deg
+            }
+            None => bearing_deg(world.own.position, leader),
+        };
+        let b = world.own.heading_deg.to_radians();
+        world.own.position[0] += b.sin() * world.own.speed.0 / 120.;
+        world.own.position[2] += b.cos() * world.own.speed.0 / 120.;
+        closest = closest.min(horizontal(world.own.position, SAM_AT));
+        if horizontal(world.own.position, leader) < 5_000. {
+            break;
+        }
+    }
+    (closest, steered)
+}
+
+fn finished(world: &World) -> Strike {
+    let mut strike = Strike::new(3);
+    strike.phase = Phase::Home;
+    strike.cruise_ft = Some(world.own.position[1]);
+    strike
+}
+
+#[test]
+fn a_finished_bomber_rejoins_its_leader_round_a_ring_not_through_it() {
+    // Done, south of the SA-6's ring; its leader far north of it: the
+    // straight line runs through the site.
+    let mut world = bomber(100_000., SA6_REACH_FT, true);
+    let mut strike = finished(&world);
+    let leader = [0., 20_000., SAM_AT[2] + 120_000.];
+    let (closest, steered) = rejoin(&mut strike, &mut world, leader, 120 * 600);
+    assert!(steered > 0);
+    assert!(
+        closest >= ring_ft(),
+        "{closest:.0} inside the {:.0} ft ring",
+        ring_ft()
+    );
+    assert!(
+        horizontal(world.own.position, leader) < 5_000.,
+        "it got there"
+    );
+}
+
+#[test]
+fn with_its_leader_inside_a_ring_it_waits_outside() {
+    // Its leader still over the target, inside the ring: it does not
+    // follow it in.
+    let mut world = bomber(100_000., SA6_REACH_FT, true);
+    let mut strike = finished(&world);
+    let (closest, steered) = rejoin(&mut strike, &mut world, FACTORY_AT, 120 * 180);
+    assert_eq!(steered, 120 * 180, "it waits all along");
+    assert!(closest >= ring_ft(), "{closest:.0}");
+}
+
+#[test]
+fn a_finished_striker_inside_a_ring_leaves_it_first() {
+    // Done 54,000 ft from the site (inside), its leader inside too: out by
+    // the shortest way, never deeper in.
+    let mut world = bomber(50_000., SA6_REACH_FT, true);
+    let mut strike = finished(&world);
+    let mut last = horizontal(world.own.position, SAM_AT);
+    for tick in 0..120 * 60 {
+        let mut cx = world.context(tick);
+        cx.wing.rejoin = Some(FACTORY_AT);
+        let steer = strike.step(&cx).steer.expect("the way out");
+        world.own.heading_deg = steer.heading_deg;
+        let b = world.own.heading_deg.to_radians();
+        world.own.position[0] += b.sin() * world.own.speed.0 / 120.;
+        world.own.position[2] += b.cos() * world.own.speed.0 / 120.;
+        let now = horizontal(world.own.position, SAM_AT);
+        if now < ring_ft() {
+            assert!(now >= last - 1e-6, "tick {tick}: deeper in");
+        }
+        last = now;
+    }
+    assert!(last >= ring_ft(), "{last:.0}");
+}
+
+#[test]
+fn without_a_rejoin_or_with_the_way_clear_the_mission_flies_it() {
+    let world = bomber(100_000., SA6_REACH_FT, true);
+    let mut strike = finished(&world);
+    // No rejoin point (a landing sequence, a human lead): no steer.
+    let order = strike.step(&world.context(0));
+    assert!(order.steer.is_none() && !order.homeward);
+    // Its leader due south, away from the ring: the way is clear.
+    let mut cx = world.context(1);
+    cx.wing.rejoin = Some([0., 20_000., -200_000.]);
+    let order = strike.step(&cx);
+    assert!(order.steer.is_none() && !order.homeward);
+    // A takeover is the human's attack: unchanged.
+    let mut taken = finished(&world);
+    taken.takeover = Some(Takeover::new(TARGET, None, DeliveryMode::Ccip));
+    let mut cx = world.context(2);
+    cx.wing.rejoin = Some([0., 20_000., SAM_AT[2] + 120_000.]);
+    assert!(taken.step(&cx).steer.is_none());
+}
+
+#[test]
+fn a_finished_helicopter_routes_round_the_rings_it_knows_masked() {
+    let mut world = bomber(100_000., SA6_REACH_FT, true);
+    world.inputs.class = StrikeClass::Helicopter;
+    world.own.position[1] = 1_500.;
+    world.own.agl_ft = 1_500.;
+    world.own.speed = ScalarSpeed(200.);
+    let strike = finished(&world);
+    let mut cx = world.context(0);
+    let leader = [0., 1_500., SAM_AT[2] + 120_000.];
+    cx.wing.rejoin = Some(leader);
+    let order = strike.way_home(
+        &cx,
+        Order {
+            steer: None,
+            release: None,
+            activity: None,
+            homeward: false,
+        },
+    );
+    let steer = order.steer.expect("round the ring");
+    assert!(order.homeward);
+    assert!(
+        angle_difference(steer.heading_deg, bearing_deg(world.own.position, leader)).abs() > 1.,
+        "not straight at the leader: {}",
+        steer.heading_deg
+    );
+    // Masked: down toward 200 ft over the ground.
+    assert!(steer.pitch_deg < 0., "{}", steer.pitch_deg);
+    // The gunship keeps its own rules.
+    world.inputs.class = StrikeClass::Gunship;
+    let mut cx = world.context(1);
+    cx.wing.rejoin = Some(leader);
+    assert!(
+        strike
+            .way_home(
+                &cx,
+                Order {
+                    steer: None,
+                    release: None,
+                    activity: None,
+                    homeward: false,
+                }
+            )
+            .steer
+            .is_none()
+    );
 }

@@ -130,6 +130,13 @@ pub struct WingFacts {
     /// wing): one that is done waits for it before it goes home (John,
     /// 2026-12-27).
     pub busy: bool,
+    /// Where a striker whose strike is over flies when the mission flies
+    /// it by formation or its return to base rather than a landing
+    /// sequence: its AI leader's position, or for a leader its home point.
+    /// `None` when a landing sequence takes it (that routes round the rings
+    /// itself), a human leads its wing, or its strike is not over (SAM
+    /// check, 2026-12-27).
+    pub rejoin: Option<Vector>,
 }
 
 /// One lase in progress.
@@ -386,6 +393,7 @@ impl Strike {
                         steer,
                         release: None,
                         activity: Some(Activity::ReturningToBase),
+                        homeward: false,
                     });
                 }
                 self.exit(cx);
@@ -393,6 +401,7 @@ impl Strike {
                     steer: Some(self.exit_steer(cx, target_at)),
                     release: None,
                     activity: Some(Activity::Attacking),
+                    homeward: false,
                 };
                 return Some(order);
             }
@@ -412,6 +421,7 @@ impl Strike {
                 steer: Some(self.exit_steer(cx, Some(target_at))),
                 release: None,
                 activity: Some(Activity::Attacking),
+                homeward: false,
             });
         }
         let steer = self.lase_steer(cx, target_at, sensor);
@@ -419,6 +429,7 @@ impl Strike {
             steer: Some(steer),
             release: None,
             activity: Some(Activity::Attacking),
+            homeward: false,
         })
     }
 

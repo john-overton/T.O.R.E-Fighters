@@ -138,6 +138,21 @@ pub(super) fn egress_steer(s: &Strike, cx: &Context<'_>) -> Steer {
     }
 }
 
+/// A finished helicopter's way home on `heading` ([`Strike::way_home`]):
+/// masked, at its strike speed, as its egress flies.
+pub(crate) fn home_steer(cx: &Context<'_>, heading: f64) -> Steer {
+    let own = cx.own;
+    let ground = (own.position[1] - own.agl_ft).max(own.terrain_ahead_ft);
+    Steer {
+        heading_deg: heading,
+        pitch_deg: hold_pitch_deg(own.position[1], ground + MASK_AGL_FT),
+        speed: strike_speed(cx),
+        afterburner: false,
+        bank_deg: None,
+        handling: Handling::PLAIN,
+    }
+}
+
 /// Nothing it could attack needs a round now: the target whose rounds it
 /// should watch land, if any flies at a target still standing.
 pub(super) fn watched(cx: &Context<'_>) -> Option<u32> {
