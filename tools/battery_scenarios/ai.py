@@ -1204,11 +1204,12 @@ def heavy_landing(max_touchdown_kt: int, *, pavement: bool = True) -> Callable[[
     return check
 
 
-def pattern_heavy_landing(min_pattern_agl_ft: int, max_touchdown_kt: int) -> Callable[[str], list[str]]:
+def pattern_heavy_landing(min_pattern_agl_ft: int, max_touchdown_kt: int,
+                          min_left_ft: int = 0) -> Callable[[str], list[str]]:
     """The replay case (the traffic pattern, B10 and B11, 2026-12-27): Friendly 1-2 never flies its
     pattern under `min_pattern_agl_ft` over the ground before the base, never goes around, touches
-    down no faster than `max_touchdown_kt` with runway still ahead of it, and parks (the probe's
-    `AI probe landing:` line)."""
+    down no faster than `max_touchdown_kt`, stops with at least `min_left_ft` of runway still ahead
+    of it, and parks (the probe's `AI probe landing:` line)."""
 
     def check(output: str) -> list[str]:
         problems = heavy_landing(max_touchdown_kt)(output)
@@ -1226,8 +1227,8 @@ def pattern_heavy_landing(min_pattern_agl_ft: int, max_touchdown_kt: int) -> Cal
             problems.append(f"flew its pattern {lowest} ft over the ground, want {min_pattern_agl_ft} or more")
         if rounds != 0:
             problems.append(f"went around {rounds} times")
-        if left is None or left < 0:
-            problems.append(f"runway left at the stop: {left}")
+        if left is None or left < min_left_ft:
+            problems.append(f"runway left at the stop: {left}, want {min_left_ft} or more")
         return problems
 
     return check
@@ -2048,7 +2049,9 @@ def scenarios() -> list[Scenario]:
             "--separation", "200", "--probe-wing-only", "--probe-pavement"],
             # 2026-12-27: the traffic pattern is longer than the gates, and the B-52 and B-1B at 80,000 lb
             # now hold and dump fuel for about 240 s until they can stop on 5,532 ft (B10, B11): 1,250 s.
-            ticks=150000, timeout=2400,
+            # Later the same day (the stopping distance measured): those two land without holding, and
+            # the Tu-26 (215 s) and Tu-95 (420 s) hold; the Tu-95 parks at about 1,470 s: 1,800 s.
+            ticks=216000 if aircraft == "tu95" else 150000, timeout=2400,
             check=heavy_landing(kt),
             notes=f"BMB-AI: an airborne {aircraft.upper()} sent home lands at Simferopol (5,532 ft) at {kt} kt or slower "
                   f"with {fuel} lb of fuel, rolls out, clears and parks, on the pavement all the way (the B-52's "
@@ -2065,7 +2068,10 @@ def scenarios() -> list[Scenario]:
         "--theater", "UKR", "--aircraft", "b52", "--probe-friendly-aircraft", "b52",
         "--probe-wing-size", "2", "--probe-wing-order", "600:bug-out", "--probe-fuel", "284000",
         "--separation", "200", "--probe-wing-only", "--probe-pavement"],
-        ticks=2400 * 120, timeout=5400, check=pattern_heavy_landing(850, 130),
+        # 2026-12-27, the stopping distance measured: it now lands heavier (about 124,000 lb of fuel,
+        # 39,000 before) and so faster (131 to 132 kt, 113 before) with 200 to 400 ft left, as its
+        # distance now plans: 140 kt, and at least 100 ft left.
+        ticks=2400 * 120, timeout=5400, check=pattern_heavy_landing(850, 140, 100),
         notes="The replay case: a full B-52 sent home holds and dumps fuel until it can stop, then flies the "
               "pattern and lands at Simferopol with runway left (2026-12-27)."))
     # The landing's rudder in a crosswind (opinionated, T.O.R.E, John, 2026-12-21; the law and the limits

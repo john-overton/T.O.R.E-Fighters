@@ -867,7 +867,8 @@ land. (say 10-15k feet at a 20 nm distance band)"). The numbers are
   weight or more, or one of the heavy airfield types (B-52, Tu-26, Tu-95).
   It checks from the inbound on and in the marshal, once a minute.
 - The distance it needs at a given fuel: the 1,000 ft aim point, 400 ft of
-  float, and 1.15 times its own landing roll. The roll is flown by the flight
+  float, and 1.15 times its own landing roll (revised the same day: see
+  [stopping distance, measured](#stopping-distance-measured-2026-12-27)). The roll is flown by the flight
   model itself, on a fresh copy of the aircraft at that weight on a flat
   runway at the runway's elevation, flaps and gear down, brakes on, throttle
   closed, from 0.95 times the final speed at that weight. The roll is calm; wind is not counted (an
@@ -1036,3 +1037,85 @@ landing order from empty, no landing's leg passes a held slot at any of the
 held in the middle of its line (a ground-started aircraft sitting on it) can
 still leave slots behind it reachable only past it; that count is reported
 (`parking_past_held`) but not checked.
+
+### Stopping distance, measured (2026-12-27)
+
+**Fitted** (agent), correcting the distance in
+[too heavy to stop](#too-heavy-to-stop-b10). The copy's roll ran long
+against the flight model's own landings for two reasons, both fixed:
+
+- It started at 0.95 times the final speed. The AI's flare closes the
+  throttle for the minimum level speed with the flaps down, and the heavies
+  touch down 0 to 5 percent above it: a B-52 at 39,000 lb at 112 kt, where
+  the copy started at 117.6. The copy now starts at that minimum.
+- It rolled with the elevator free, so its nose rose 1.8 degrees and its
+  wheels carried less of its weight. It now holds the rollout's elevator
+  (`ROLLOUT_ELEVATOR`), as the AI does.
+
+Together these took the B-52's copy from 3,573 ft to 3,047 ft against the
+3,116 ft it rolled, and the Tu-26's from about 5,000 ft (its share of the
+old 7,673 ft) to 4,138 ft against 4,239 ft. What is left, measured over the
+heavies of the roster in calm air (Simferopol, 5,532 ft):
+
+| Aircraft, fuel | Touchdown | Copy's roll | Rolled | Rolled / copy | Past the threshold |
+|---|---|---|---|---|---|
+| B-1B, 80,000 lb | 153 kt | 1,738 ft | 1,901 ft | 1.094 | 1,305 ft |
+| B-2, 60,000 lb | 132 kt | 1,339 ft | 1,380 ft | 1.031 | 1,302 ft |
+| B-52, 80,000 lb | 130 kt | 3,674 ft | 3,844 ft | 1.046 | 1,338 ft |
+| B-52, full, after its hold | 147 kt | 4,441 ft | 4,604 ft | 1.037 | 1,321 ft |
+| Tu-160, 67,000 lb | 98 kt | 2,123 ft | 2,124 ft | 1.000 | 1,307 ft |
+| Tu-26, 70,000 lb | 169 kt | 4,138 ft | 4,239 ft | 1.024 | 1,403 ft |
+| Tu-95, 60,000 lb | 121 kt | 4,067 ft | 4,074 ft | 1.002 | 1,345 ft |
+
+In the 20 ft/s crosswind every roll was the same or shorter. The distance a
+landing needs is now the 1,000 ft aim point, 400 ft of float (the wheels met
+the runway 302 to 409 ft past the aim), 1.05 times the copy's roll, and 300
+ft kept in hand at the end (it was 1,000 + 400 + 1.15 times the roll). The
+residual 0 to 9 percent is the touchdown speed above the minimum; 1.05 with
+300 ft puts every heavy that holds 330 to 580 ft short of the end. (With
+250 ft the full B-52 stopped 204 ft short in the battery's default wind; with 300 ft, 248 ft.)
+
+Measured after the change (calm / 20 ft/s crosswind):
+
+| Aircraft, fuel | Before: hold, dumped, left | After: hold, dumped, left | Parked |
+|---|---|---|---|
+| B-52, 284,000 lb | 1,394 s, 239,646 lb, 1,119 / 1,262 ft | 934 / 934 s, 159,916 / 160,044 lb, 332 / 471 ft | 1,958 / 1,981 s (2,347 / 2,386 before) |
+| B-52, 80,000 lb | about 232 s, 37,815 lb, 1,095 ft | no hold, 350 / 469 ft | 600 / 602 s |
+| B-1B, 80,000 lb | 260 s, 36,629 lb, 2,753 ft | no hold, 2,326 / 2,347 ft | 666 / 695 s |
+| Tu-26, 70,000 lb | no hold, 110 / 60 ft past the end | 238 / 238 s, 13,883 / 13,882 lb, 339 / 412 ft | 1,087 / 1,105 s |
+| Tu-95, 60,000 lb | no hold, 113 / 287 ft | 470 / 469 s, 37,502 / 37,558 lb, 368 / 574 ft | 1,655 / 1,661 s |
+| B-2, 60,000 lb | no hold, 2,850 ft | no hold, 2,850 / 2,873 ft | 625 / 635 s |
+| Tu-160, 67,000 lb | no hold, 2,101 ft | no hold, 2,101 / 2,218 ft | 714 / 716 s |
+
+The Tu-26's final (agent decision): since B9 it flies 1.1 times its
+flaps-down minimum, 184 kt at 68,500 lb, where the retail 173 kt cap held it
+before; it touches down at 169 kt (167 before) and 85 ft further on, and ran
+past the end. The final speed rule is kept (it is every aircraft's lift
+margin on the final); with the corrected distance the Tu-26 now knows it
+does not fit at 70,000 lb and dumps 13,900 lb first. The Tu-95 now holds
+too: it stopped 113 ft from the end before, inside the 300 ft kept in hand.
+Its roll hardly shortens with weight (5,449 ft needed even at its 10 percent
+reserve), so it dumps down to about 20,700 lb.
+
+### The way out to the hold (2026-12-27)
+
+**Fitted** (agent). A heavy that finds on its inbound that it must hold goes
+to its hold from there, not first to the marshal 60,000 ft from the field,
+and on the way out it flies round the known rings it would cross, by the
+way-home rule ([the way home](ai-strike.md#update-sam-check-corrections-2026-12-27-heavies-only-height-the-way-home)): out of a ring by the
+shortest way, then round. The orbit was already chosen clear of every known
+ring.
+
+Measured: a Tu-160 Quick Mission wing at the Ukraine column with a lone
+SA-6 48,000 ft from its home runway (`ai-strike-*` setup with the SA-6
+placed 4,000 ft beyond the column, run to 3,600 s): it calls "target
+defended, RTB" and leaves the ring, then holds and dumps from 314,000 to
+224,000 lb and lands. Before, both aircraft flew on to the marshal and out
+to the hold through the ring, 20,900 and 14,600 ft inside it; now neither
+comes closer than 4,000 ft outside it until the hold ends. The way from the
+hold into the pattern, and the pattern and runway themselves, lie inside
+that ring here (the runway is 21,600 ft inside it); a ring round the field
+is not flown round, as on the way home. One aircraft joined over the field
+from the hold's far side and crossed 35,500 ft inside the ring on the way.
+The strike's way home and the hold do not both steer: the way home is the
+inbound's, the hold's the marshal's.

@@ -509,11 +509,14 @@ struct JournalMemory {
 const GEAR_DOWN_FOR_LANDING_RUDDER: f64 = 0.99;
 
 /// B10 (fitted, agent, 2026-12-27; measured in docs/spec/ai-airfield.md
-/// "Too heavy to stop"): the touchdown is at this share of the final speed,
-/// lands this far past the aim point, and the roll needs this margin.
-const TOUCHDOWN_SPEED_FACTOR: f64 = 0.95;
+/// "Stopping distance, measured"): a landing touches down this far past the
+/// aim point (the heavies' wheels met the runway 300 to 410 ft past it), its
+/// roll needs this share more than the copy's (the heavies rolled 0 to 9
+/// percent further, touching down up to 5 percent over the minimum the
+/// copy starts from), and it keeps this much runway in hand at the end.
 const LANDING_FLOAT_FT: f64 = 400.0;
-const LANDING_ROLL_MARGIN: f64 = 1.15;
+const LANDING_ROLL_MARGIN: f64 = 1.05;
+const LANDING_STOP_MARGIN_FT: f64 = 300.0;
 /// B10 (fitted, agent): the landing roll is flown for at most this long, and
 /// counts as stopped under this speed.
 const ROLL_LIMIT_TICKS: u32 = 180 * 120;
@@ -1580,6 +1583,8 @@ impl AiActor {
                 .hover_capable(surface(self.flight.position[0], self.flight.position[2]).height),
             detour: if phase == Phase::Inbound {
                 self.home_detour()
+            } else if phase == Phase::Marshal {
+                self.hold_detour()
             } else {
                 None
             },
@@ -1945,6 +1950,18 @@ impl AiActor {
             super::helicopter_threat::jet_rings(picture, side)
         };
         super::threat_route::detour(&rings, self.flight.position, sequence.landing_point())
+    }
+
+    /// B10 (2026-12-27): on the way to its fuel hold, the point to fly to
+    /// first round the known rings, as on the way home: the orbit is clear
+    /// of every ring it knew when it chose it, but the leg out to it from
+    /// the marshal need not be. `None` when not holding or the way is clear.
+    fn hold_detour(&self) -> Option<[f64; 2]> {
+        let sequence = self.airfield.as_ref()?;
+        let hold = sequence.fuel_hold()?;
+        let picture = self.ground.as_deref()?;
+        let rings = super::helicopter_threat::jet_rings(picture, self.identity.side);
+        super::threat_route::detour(&rings, self.flight.position, hold.centre)
     }
 
     /// The ground and the known threat rings under each side's traffic
@@ -5830,13 +5847,18 @@ impl AiActor {
         else {
             return 0.0;
         };
-        let minimum = speed_limits_with_flaps(&copy, 1.0).minimum.0;
-        let final_fps =
-            (super::airfield::APPROACH_SPEED_FACTOR * minimum).max(approach_minimum_of(&copy));
-        let touchdown = TOUCHDOWN_SPEED_FACTOR * final_fps;
+        // The landing as the AI flies it (2026-12-27): it touches down near
+        // the speed its flare closes the throttle for, its minimum level
+        // speed with the flaps down, and rolls out with the throttle shut,
+        // the wheel brakes on and the rollout's elevator held. The copy
+        // started from 0.95 times the final speed (117 kt where a B-52 at
+        // 39,000 lb touched down at 112) with the elevator free, so its nose
+        // rose and its wheels carried less load.
+        let touchdown = speed_limits_with_flaps(&copy, 1.0).minimum.0;
         copy.speed = touchdown;
         copy.velocity = [0.0, 0.0, touchdown];
         let input = tore_input::PilotInput {
+            pitch: super::airfield::ROLLOUT_ELEVATOR,
             throttle: Some(0.0),
             ..Default::default()
         };
@@ -5850,6 +5872,7 @@ impl AiActor {
         crate::airport::AIM_PAST_THRESHOLD_FT
             + LANDING_FLOAT_FT
             + LANDING_ROLL_MARGIN * copy.position[2]
+            + LANDING_STOP_MARGIN_FT
     }
 
     /// B10: the hold's centre, 20 nm from the field on the clearest of eight

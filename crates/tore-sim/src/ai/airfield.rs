@@ -1623,10 +1623,10 @@ impl Sequence {
         {
             self.climb_away = None;
         }
-        // B10: a heavy too heavy for the runway holds, once it reaches the
-        // marshal, until light enough (B11 dumps the fuel there). Worked
-        // out from the inbound on, as a landing can pass through the marshal
-        // in one tick.
+        // B10: a heavy too heavy for the runway holds until light enough
+        // (B11 dumps the fuel there). Worked out from the inbound on, as a
+        // landing can pass through the marshal in one tick; since
+        // 2026-12-27 a hold found on the inbound starts the marshal there.
         if matches!(self.phase, Phase::Inbound | Phase::Marshal) {
             if let Some(limit) = s.landing_fuel_lbs {
                 self.landing_fuel = Some(limit);
@@ -1776,8 +1776,12 @@ impl Sequence {
                 }
             }
             Phase::Inbound => {
-                if horizontal_distance(s.position, self.landing_point())
-                    <= super::route::LANDING_HANDOFF_FT
+                // B10 (2026-12-27): a heavy that must hold goes to its hold
+                // as soon as it knows, not first to the marshal: past a
+                // field near a known ring the marshal can be inside it.
+                if self.fuel_hold.is_some()
+                    || horizontal_distance(s.position, self.landing_point())
+                        <= super::route::LANDING_HANDOFF_FT
                 {
                     self.enter(Phase::Marshal, s);
                 }
@@ -2647,8 +2651,12 @@ fn hold_guidance(s: &Situation, hold: &FuelHold) -> AirGuidance {
     let distance = dx.hypot(dz);
     let bearing = dx.atan2(dz).to_degrees();
     let turn = pattern::turn_radius_ft(s.speed_fps, 0.0, pattern::HEAVY_PATTERN_BANK_DEG);
-    // Outside the circle the track is on the right: turn toward it.
-    let heading = bearing + 90.0 + pattern::intercept_deg(distance - HOLD_RADIUS_FT, turn);
+    // Outside the circle the track is on the right: turn toward it. On the
+    // way out to it, round the known rings first (2026-12-27).
+    let heading = match s.detour {
+        Some([x, z]) => (x - s.position[0]).atan2(z - s.position[2]).to_degrees(),
+        None => bearing + 90.0 + pattern::intercept_deg(distance - HOLD_RADIUS_FT, turn),
+    };
     let pitch = (hold.centre[1] - s.position[1])
         .atan2(8_000.0)
         .to_degrees()
@@ -3289,6 +3297,33 @@ mod tests {
         assert_eq!(seq.phase(), Phase::Approach);
     }
 
+    /// 2026-12-27: a hold found on the inbound, far beyond the marshal,
+    /// starts there: the heavy flies to its hold, not first to the field.
+    #[test]
+    fn a_hold_found_on_the_inbound_starts_there() {
+        let mut seq = landing();
+        seq.phase = Phase::Inbound;
+        let centre = [0., 12_000., -121_520.];
+        let mut s = on_final(&seq, 200_000., 12_000., 400.);
+        s.max_takeoff_lbs = 488_000.;
+        s.fuel_lbs = 280_000.;
+        s.landing_fuel_lbs = Some(150_000.);
+        s.hold_centre = Some(centre);
+        let step = seq.step(&s);
+        assert_eq!(seq.phase(), Phase::Marshal);
+        assert!(seq.fuel_hold().is_some());
+        let Control::Air(g) = step.command.control else {
+            panic!("the hold is flown")
+        };
+        assert_eq!(g.bank_limit_deg, pattern::HEAVY_PATTERN_BANK_DEG);
+        // One that fits flies on to the marshal as before.
+        let mut seq = landing();
+        seq.phase = Phase::Inbound;
+        s.landing_fuel_lbs = Some(300_000.);
+        seq.step(&s);
+        assert_eq!(seq.phase(), Phase::Inbound);
+    }
+
     #[test]
     fn a_heavy_that_fits_or_is_damaged_does_not_hold() {
         let mut seq = landing();
@@ -3332,6 +3367,26 @@ mod tests {
         let inside = hold_guidance(&s, &hold).heading_deg.rem_euclid(360.);
         assert!(outside > 90. && outside <= 180., "outside {outside}");
         assert!((0. ..90.).contains(&inside), "inside {inside}");
+    }
+
+    /// 2026-12-27: on the way out to the hold a known ring across the leg
+    /// is flown round (the mission's detour point), as on the way home.
+    #[test]
+    fn the_way_out_to_the_hold_goes_round_a_known_ring() {
+        let hold = FuelHold {
+            landing_fuel_lbs: 1.,
+            centre: [0., 12_000., 0.],
+        };
+        let mut s = on_final(&landing(), 0., 12_000., 420.);
+        s.position = [0., 12_000., 4. * HOLD_RADIUS_FT];
+        s.detour = Some([60_000., 4. * HOLD_RADIUS_FT]);
+        let g = hold_guidance(&s, &hold);
+        assert!(
+            (g.heading_deg.rem_euclid(360.) - 90.).abs() < 1e-6,
+            "{}",
+            g.heading_deg
+        );
+        assert_eq!(g.bank_limit_deg, pattern::HEAVY_PATTERN_BANK_DEG);
     }
 
     /// `seq` on the approach with its pattern planned for `s` and on `leg`.
