@@ -4082,12 +4082,15 @@ def scenarios() -> list[Scenario]:
                            "--seconds", "240", "--record", "{work}/a7-attack-vehicles.tore-replay"),
             timeout=600,
             expect=[r"Engage target class: 2 applied", r"SELECTION .*kind=Seeker side=2 class=0x0200",
-                    r"WINGMAN id=1 shots=[1-9]", r"WINGMAN id=2 shots=[1-9]",
-                    r"WINGMAN id=[12] shots=[1-9][0-9]* hits=[1-9]", r"recorded .*a7-attack-vehicles"],
+                    # 2026-12-27 (the follow-through): one truck needs one missile, so with the first
+                    # wingman's in flight the second takes the order, flies its attack and holds its fire.
+                    r"MATE t=[0-9.]+ plane=2 phase=Attack", r"KILL .*target=yes",
+                    r"WINGMAN id=1 shots=1 hits=1", r"WINGMAN id=2 shots=0",
+                    r"recorded .*a7-attack-vehicles"],
             notes="John's A-7E three-ship vehicle order near the Kuril airstrip. Starts near the order's "
                   "geometry at 10,000 ft; the two static ZSU sites are removed, as John had destroyed "
-                  "them before his order. Default stores, real seat command, both wingmen release "
-                  "and the hostile vehicle is hit. The full run is recorded without rendering.",
+                  "them before his order. Default stores, real seat command; the first wingman's missile is enough, "
+                  "so the second holds its fire. The full run is recorded without rendering.",
         ),
         Scenario(
             name="ai-strike-order", lane="flight",

@@ -48,3 +48,10 @@ The final test and guard results are in the slice report
 Known reporting limitation: the replay summary says zero surface hits/kills for
 this run, although its detailed `weapon.outcome` and `surface.wreck` events
 record the hit and owner. Use those events and the combat ledger as evidence.
+
+Update (2026-12-27): since the
+[follow-through](../spec/ai-strike.md#update-follow-through-2026-12-27-watch-the-result-re-attack-winchester-and-the-way-home)
+a wing counts its rounds in flight and fires only what the target needs. In
+`ai-wing-a7-attack-vehicles` the first wingman's AGM-65G destroys the only
+Truck at 7.208 s; the second takes the order, flies its attack and holds its
+fire, where it launched at the wreck before. The scenario now checks that.
