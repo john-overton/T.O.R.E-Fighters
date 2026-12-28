@@ -2252,7 +2252,6 @@ impl AiMission {
         &self.reform_after
     }
 
-    /// The human-flown aircraft that leads a wing now, if a human does.
     /// Where actor `index` flies once its strike is over, when the mission
     /// flies it there by formation or the B48 return rather than a landing
     /// sequence ([`super::strike::WingFacts::rejoin`], SAM check,
@@ -2298,6 +2297,7 @@ impl AiMission {
         leader.map(|l| l.position)
     }
 
+    /// The human-flown aircraft that leads a wing now, if a human does.
     fn external_leader(&self, side: super::targeting::Side, wing: u8) -> Option<u32> {
         self.wing_leader(side, wing)
             .filter(|id| self.actor(*id).is_none())
