@@ -31,7 +31,7 @@ use crate::sensors;
 const OWN: u32 = 0;
 // Present wrecks now receive physical hits, remain observable/selectable, and
 // missiles stop orbiting passed memory points. Measured on Apple Silicon CI.
-const GUNS_AND_DAMAGE: u64 = 0x5a40_7a7e_c359_f7ac;
+const GUNS_AND_DAMAGE: u64 = 0x3113_329f_ece2_bb61;
 const GUIDED_MISSILES: u64 = 0x2e69_080a_40fa_b9dc;
 const PLAYER_COUNTERMEASURES: u64 = 0x832b_d9f6_16cd_8618;
 
