@@ -47,8 +47,8 @@ use crate::sensors::{self, Observable, Sensors};
 // changing any of these.
 const DECISION_FUNCTIONS: u64 = 0x6b7a_6611_f77f_f972;
 const CONTROLLERS: u64 = 0x60e4_6979_91de_258a;
-const MISSION_ENGAGEMENT: u64 = 0xc1bb_2d61_7227_eb04;
-const AIRFIELD: u64 = 0x0a4b_f5ea_aa0a_581f;
+const MISSION_ENGAGEMENT: u64 = 0x7b6a_7d41_9c81_e151;
+const AIRFIELD: u64 = 0xc218_94c7_342f_3cf5;
 
 #[test]
 fn ai_decision_functions_match_recorded_fingerprint() {
@@ -159,8 +159,8 @@ fn restoring_the_ai_missions_mid_flight_changes_no_behaviour() {
         "a restored mission flew the airfield scenario differently"
     );
     // The engagement's 7,200 ticks, the departure's 18,000 and the
-    // landing's 48,000: 87, 198 and 507 restores.
-    let expected: usize = [7_200, 150 * 120, 400 * 120]
+    // landing's 84,000 (700 s since the traffic pattern, 2026-12-27).
+    let expected: usize = [7_200, 150 * 120, 700 * 120]
         .into_iter()
         .map(|ticks| (0..ticks).filter(|tick| due(*tick)).count())
         .sum();
@@ -730,6 +730,7 @@ fn own_state(position: [f64; 3], heading: f64, pitch: f64, bank: f64, speed: f64
         alive: true,
         fuel_endurance_s: 3_000.,
         time_home_s: Some(600.),
+        bay_doors: 1.0,
         rotorcraft: false,
         internal_fuel_lbs: 6_000.,
         radar_emitting: true,
@@ -785,6 +786,8 @@ fn station_view(
     mount: [f64; 3],
 ) -> StationView {
     StationView {
+        slew: Default::default(),
+        bay: false,
         station: StationId(station),
         guided: true,
         capability: StoreCapability::AIR_TO_AIR_MISSILE,
@@ -1573,6 +1576,8 @@ impl Coverage {
 fn store(station: u8, kind: SeekerClass, gun: bool, rounds: u32, radar: bool) -> StationSpec {
     if gun {
         return StationSpec {
+            slew: Default::default(),
+            bay: false,
             station: StationId(station),
             guided: false,
             capability: StoreCapability::GUN,
@@ -1600,6 +1605,8 @@ fn store(station: u8, kind: SeekerClass, gun: bool, rounds: u32, radar: bool) ->
     }
     let infrared = kind == SeekerClass::Infrared;
     StationSpec {
+        slew: Default::default(),
+        bay: false,
         station: StationId(station),
         guided: true,
         capability: StoreCapability::AIR_TO_AIR_MISSILE,
@@ -2498,6 +2505,8 @@ fn airfield_observed(
     // rollout and the taxi to a parking slot. 400 s since the 3 degree ILS
     // path (2026-09-29): the shallower approach takes longer than the 340 s
     // the 6 degree path needed, and the coverage check wants the parked slot.
+    // 700 s since the traffic pattern (2026-12-27): the pattern is longer
+    // than the three straight gates were.
     let runway = anchored_runway();
     let mut mission = AiMission::new();
     mission.push(actor_at(
@@ -2516,7 +2525,7 @@ fn airfield_observed(
     );
     record_order_result(&mut fp, outcome);
     mission.set_priority_landing(HUMAN_LEADER, Some(AIRPORT));
-    for tick in 0..(400 * 120u64) {
+    for tick in 0..(700 * 120u64) {
         before(tick, &mut mission);
         if tick == 20 * 120 {
             mission.set_priority_landing(HUMAN_LEADER, None);

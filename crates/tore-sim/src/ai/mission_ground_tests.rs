@@ -66,6 +66,8 @@ fn sensors() -> Sensors {
             track: volume(6. * NMI, 90.),
         }),
         jammer: None,
+        unreviewed_radar: None,
+        unreviewed_jammer: None,
         signature: Default::default(),
     })
 }
@@ -120,10 +122,14 @@ fn sam(id: u32, ahead_nmi: f64, reach_ft: f64, working: bool) -> GroundSubject {
         missile_reach_ft: reach_ft,
         rotor_reach_ft: reach_ft,
         gun_reach_ft: 0.,
+        missile_band_ft: 0.,
+        gun_band_ft: 0.,
         radar: true,
         working,
         ship: false,
         heading_deg: 180.,
+        missile_ceiling_ft: None,
+        gun_ceiling_ft: None,
     });
     subject
 }
@@ -135,10 +141,14 @@ fn aaa(id: u32, ahead_nmi: f64, reach_ft: f64) -> GroundSubject {
         missile_reach_ft: 0.,
         rotor_reach_ft: 0.,
         gun_reach_ft: reach_ft,
+        missile_band_ft: 0.,
+        gun_band_ft: 0.,
         radar: false,
         working: true,
         ship: false,
         heading_deg: 0.,
+        missile_ceiling_ft: None,
+        gun_ceiling_ft: None,
     });
     subject
 }
@@ -827,6 +837,7 @@ fn strike_inputs() -> crate::ai::strike::Inputs {
             rounds: 4,
             cadence_ticks: 30,
             fire_range_ft: 10_000.,
+            look_deg: 180.,
             minimum_range_ft: 0.,
             maximum_range_ft: 20_000.,
             round_speed_fps: None,
@@ -836,12 +847,14 @@ fn strike_inputs() -> crate::ai::strike::Inputs {
             frag_radius_ft: 300.,
             falls_free: false,
             flight: None,
+            bay: false,
         }],
         designator: false,
         mission_height_ft: None,
         solution: None,
         lase: crate::ai::strike::LaseInputs::default(),
         shots: Default::default(),
+        in_flight: Vec::new(),
     }
 }
 
@@ -1233,4 +1246,155 @@ fn an_unmasked_team_round_trips() {
     assert_eq!(coded(&twin), coded(&mission));
     let picture = twin.actor(STRIKER).unwrap().ground_picture().unwrap();
     assert_eq!(picture.unmasked_at(130), Some(0));
+}
+
+#[test]
+fn a_fixed_wing_striker_learns_where_a_radar_painting_it_stands() {
+    // Since 0.2.3 (docs/spec/ai-strike.md, "Update SA6-ABORT"): a radar SAM
+    // 30 nmi north, beyond every list, paints the F/A-18 striker. It shows
+    // bright on the RWR, and the striker knows the site from the next
+    // refresh, as a helicopter has since slice H4. Before, a fixed-wing
+    // striker kept to its sensors and was shot at by a site it never knew.
+    let mut mission = striker(briefed_on(vec![]));
+    let subjects = [sam(300, 30., 75_000., true)];
+    observe(&mut mission, 0, &subjects);
+    assert!(known(&mission).is_empty(), "beyond its sensors");
+    mission.tick = 720;
+    mission.observe_ground(
+        GroundScene {
+            painted: &[(STRIKER, 300)],
+            launched: &[],
+            subjects: &subjects,
+            weather: &Weather::default(),
+        },
+        &flat,
+    );
+    assert_eq!(known(&mission), vec![300]);
+    // A radar painting another aircraft gives nothing away.
+    let mut other = striker(briefed_on(vec![]));
+    other.tick = 720;
+    other.observe_ground(
+        GroundScene {
+            painted: &[(STRIKER + 1, 300)],
+            launched: &[],
+            subjects: &subjects,
+            weather: &Weather::default(),
+        },
+        &flat,
+    );
+    assert!(known(&other).is_empty());
+}
+
+#[test]
+fn a_fixed_wing_striker_flies_home_out_of_a_ring_it_knows_first() {
+    // Since 0.2.3 (docs/spec/ai-strike.md, "Update SA6-ABORT"): the H2 way
+    // home round the known rings, for a jet too. The F/A-18 striker knows a
+    // SAM 2 nmi north (75,000 ft reach, a 77,000 ft ring) and is inside its
+    // ring, on its way to a strip 200,000 ft south: it leaves by the shortest
+    // way out first, straight away from the site. Before 0.2.3 a jet flew
+    // the straight line home whatever stood across it.
+    use crate::ai::airfield::{LandingOrder, LandingReason, RunwayView, Sequence};
+    let mut mission = striker(briefed_on(vec![]));
+    let subjects = [sam(300, 2., 75_000., true)];
+    mission.tick = 0;
+    mission.observe_ground(
+        GroundScene {
+            painted: &[(STRIKER, 300)],
+            launched: &[],
+            subjects: &subjects,
+            weather: &Weather::default(),
+        },
+        &flat,
+    );
+    assert_eq!(known(&mission), vec![300]);
+    let actor = mission.actor_mut(STRIKER).unwrap();
+    let order = LandingOrder {
+        runway: RunwayView {
+            airport: 9,
+            object: 90,
+            center: [0., 0., -200_000.],
+            heading: 0.,
+            length_ft: 8_000.,
+            elevation_ft: 0.,
+            anchors: None,
+        },
+        reason: LandingReason::Ordered,
+    };
+    let lift = actor.airfield_lift();
+    actor.airfield = Some(
+        Sequence::landing(
+            order,
+            [0., ALTITUDE, 0.],
+            [0.; 3],
+            40_000.,
+            Some((5_000., 600.)),
+        )
+        .with_lift(lift),
+    );
+    let [x, z] = actor.home_detour().expect("a way out first");
+    assert!(x.abs() < 1., "{x}");
+    let site = 2. * NMI;
+    assert!((z - (site - 78_000.)).abs() < 1., "{z}");
+}
+
+#[test]
+fn a_finished_strikers_way_home_points_at_its_ai_leader_or_its_home() {
+    // SAM check (2026-12-27): the point a finished striker's way home is
+    // routed to, round the rings it knows (`Strike::way_home`). A wingman:
+    // its AI leader. A leader sent home: its home point, at its height.
+    // Nothing for a leader not sent home, an
+    // actor with no strike, a landing sequence's own way home, or a human at
+    // the controls.
+    use crate::ai::controller::LeaderView;
+    use crate::ai::strike::Strike;
+    let mut mission = mission_with(actor(1, 1));
+    let mut setup = setup(2, 1, 1, [0., ALTITUDE, -2_000.], 0.);
+    setup.sensors = Some(sensors());
+    mission.push(AiActor::new(setup).unwrap());
+    let view = LeaderView {
+        position: [0., ALTITUDE, 30_000.],
+        velocity: [0.; 3],
+        heading_deg: 0.,
+        speed: ScalarSpeed(500.),
+        target: None,
+        recovering: false,
+        on_ground: false,
+    };
+    assert_eq!(mission.strike_rejoin(1, Some(&view)), None, "no strike");
+    for actor in &mut mission.actors {
+        actor.strike = Some(Box::new(Strike::finished_for_tests(7)));
+    }
+    assert_eq!(mission.strike_rejoin(1, Some(&view)), Some(view.position));
+    assert_eq!(mission.strike_rejoin(1, None), None, "no leader seen");
+    assert_eq!(
+        mission.strike_rejoin(0, None),
+        None,
+        "a leader not sent home"
+    );
+    mission.actors[0].controller.set_mission_complete(true);
+    assert_eq!(mission.strike_rejoin(0, None), Some([0., ALTITUDE, 0.]));
+    mission.actors[1].landing_order = Some(crate::ai::airfield::LandingOrder {
+        runway: crate::ai::airfield::RunwayView {
+            airport: 9,
+            object: 90,
+            center: [0., 0., -200_000.],
+            heading: 0.,
+            length_ft: 8_000.,
+            elevation_ft: 0.,
+            anchors: None,
+        },
+        reason: crate::ai::airfield::LandingReason::Ordered,
+    });
+    assert_eq!(
+        mission.strike_rejoin(1, Some(&view)),
+        None,
+        "its landing routes itself"
+    );
+    mission.actors[1].landing_order = None;
+    mission.actors[1].identity.human_controlled = true;
+    assert_eq!(
+        mission.strike_rejoin(1, Some(&view)),
+        None,
+        "a human flies it"
+    );
 }

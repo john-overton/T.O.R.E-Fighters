@@ -43,7 +43,9 @@
 use super::Experience;
 use super::awareness::ground::{BriefedKind, GroundPicture, RecentWarnings, ThreatLevel};
 use super::controller::{Activity, OwnState};
+use super::helicopter_threat::{self as threat, Decision};
 use super::motion::SpeedRequest;
+use super::steering_adapter::FineRudder;
 use super::targeting::{self, ObjectId, Side, StrikeSource};
 use super::weapon_service::StationId;
 use crate::attitude::Vector;
@@ -56,6 +58,8 @@ mod lase;
 #[path = "strike_reach.rs"]
 pub mod reach;
 pub use reach::{ShotLaunch, ShotTable, Shots};
+#[path = "strike_follow.rs"]
+pub mod follow;
 #[path = "strike_standoff.rs"]
 mod standoff;
 pub use lase::{
@@ -63,6 +67,7 @@ pub use lase::{
     LASE_RADIUS_TURNS, LASE_REACH_SHARE, LASE_WAIT_TICKS, Lase, LaseEnd, LaseInputs, LaseSensor,
     LaseUntil, WingFacts, bank_cap_deg, lase_radius_ft, orbit_speed_fps, turn_rate_deg,
 };
+use standoff::PlanStep;
 pub use standoff::{
     ADVANCE_TURNS, PLAN_SLACK_FT, ROUND_FALLBACK_FPS, ROUND_MARGIN_S, ReleasePlan, STANDOFF_EXIT_FT,
 };
@@ -146,6 +151,15 @@ pub const CUE_TRIM_LIMIT_FT: f64 = 1_000.;
 /// pass and put it 44 ft off at the release, outside the gate; the pointing
 /// is one first-order loop on the miss itself and settles inside 4 s.
 pub const CUE_POINT_GAIN: f64 = 0.6;
+/// A heavy's cue pointing (fitted, agent, T160-9, 2026-11-16): a heavy's body
+/// heading answers the pointing slowly, so the gain of [`CUE_POINT_GAIN`] and
+/// the one second of damping let the cue swing past the aim after the aim
+/// shifts a few hundred feet (the Tu-160 on the moving column from 12 nm, and
+/// on the Quick Mission factory, missed its circle by 10 to 80 ft and left
+/// without bombing). A smaller gain with three seconds of damping settles the
+/// same shift inside the circle. Only [`StrikeClass::Heavy`] level runs.
+pub const HEAVY_CUE_POINT_GAIN: f64 = 0.4;
+pub const HEAVY_CUE_DAMPING_S: f64 = 3.;
 /// Fitted damping horizon for a velocity-based bomb cue, seconds.
 pub const BOMB_CUE_DAMPING_S: f64 = 1.;
 /// Fitted cue tracking gain for rolled bomb runs.
@@ -154,6 +168,10 @@ pub const BOMB_CUE_TRACK_GAIN: f64 = 4.;
 pub const BOMB_ROLLIN_LEAD_DEG: f64 = 5.;
 /// The cue's range the pointing divides by is never taken under this.
 pub const CUE_POINT_MIN_RANGE_FT: f64 = 1_500.;
+/// How far beyond the cue the aim may lie before the cue's pointing divides
+/// by the aim's distance instead of the cue's, feet (fitted, agent,
+/// 2026-12-21: [`cue_point_range_ft`]).
+pub const CUE_POINT_NEAR_FT: f64 = 5_000.;
 /// The input-only adapter closes a pitch error over 3 s (docs/spec/ai.md,
 /// "Input-only aircraft control"); a request that would ask for less than
 /// [`PUSH_G`] holds the wings level (fitted, agent).
@@ -192,6 +210,10 @@ pub const HEAVY_MIN_FT: f64 = 5_000.;
 pub const HEAVY_RAISE_GUNS_FT: f64 = 5_000.;
 pub const HEAVY_RAISE_MISSILES_FT: f64 = 10_000.;
 pub const HEAVY_CEILING_SHARE: f64 = 0.9;
+/// Fitted (BMB-AI, 2026-11-16): the strike asks for its bay doors this many
+/// seconds before its computed release point: the doors take a second to open
+/// and the human's release waits for them.
+pub const BAY_LEAD_S: f64 = 1.5;
 /// John's release circle (2026-10-11): 90% of passes inside it.
 pub const IN_CIRCLE_SHARE: f64 = 0.9;
 /// The AI releases once the cue is within this share of its circle of the
@@ -216,6 +238,16 @@ pub const GUIDED_CLOSE_FT: f64 = 10_000.;
 /// Rockets: at most this many from one pass, fired at the record's cadence
 /// while the cue stays inside the circle (fitted, agent).
 pub const ROCKETS_PER_PASS: u32 = 8;
+/// A heavy's bombs: at most this many from one level pass, a stick at the
+/// record's cadence that starts on the aim and walks on beyond it (fitted,
+/// agent, B2-9; the spec's "stick", docs/spec/ai-strike.md "Heavy bombers",
+/// had no code before the first heavy with bombs). Centring it on the aim
+/// needs the aim shifted by half the stick, a new checkpointed field, so it
+/// is left to John.
+pub const HEAVY_STICK_BOMBS: u32 = 8;
+/// A stick that has waited this long for its next bomb (a sight warning, the
+/// floor) is over and the pass exits.
+const STICK_GRACE_TICKS: u64 = 2 * 120;
 /// Guided weapons and seekers: the run ends this close (fitted, the
 /// straight run's).
 pub const GUIDED_EXIT_FT: f64 = 2_000.;
@@ -308,6 +340,12 @@ pub const GUN_GATE_MIN_FT: f64 = 25.;
 /// rules, docs/spec/air-to-ground.md).
 pub const LAYDOWN_MIN_FT: f64 = 500.;
 pub const LAYDOWN_LEAD_FT: f64 = 8_000.;
+/// Fitted (BMB-AI2, 2026-11-16): the laydown's height is over the highest
+/// ground in the last [`LAYDOWN_LEAD_FT`] of the run-in to the aim, which
+/// holds the release point and the fall after it, read at this many points
+/// along it. The height was fitted over the target's own elevation, so a run
+/// in over rising ground flew nearer the ground than the fit allows.
+pub const LAYDOWN_TERRAIN_SAMPLES: u32 = 32;
 pub const LOW_MARGIN: f64 = 1.2;
 pub const FRAG_MARGIN: f64 = 1.1;
 
@@ -332,6 +370,11 @@ pub struct Handling {
     /// run's own clearance, [`STRAFE_CLEARANCE_FT`], so it can press the
     /// attack down to the break-off height.
     pub strafe: bool,
+    /// The run's fine corrections on the rudder
+    /// ([`super::steering_adapter::fine_turn`]; opinionated, T.O.R.E, John,
+    /// 2026-12-21): flat turns with the wings level on a level bomb run, a
+    /// lighter share on the other attack runs.
+    pub rudder: FineRudder,
 }
 
 impl Handling {
@@ -341,12 +384,14 @@ impl Handling {
         pull: false,
         planned_dive: false,
         strafe: false,
+        rudder: FineRudder::Off,
     };
     pub const PULL: Self = Self {
         track_heading: false,
         pull: true,
         planned_dive: false,
         strafe: false,
+        rudder: FineRudder::Off,
     };
     /// A gun run's tracking (slice ST-G).
     pub const STRAFE: Self = Self {
@@ -354,6 +399,7 @@ impl Handling {
         pull: true,
         planned_dive: true,
         strafe: true,
+        rudder: FineRudder::Off,
     };
 }
 
@@ -462,6 +508,12 @@ pub struct Store {
     pub cadence_ticks: u64,
     /// The farthest the AI fires it (a seeker: retail's guided rule), feet.
     pub fire_range_ft: f64,
+    /// How far below its nose a seeker looks, degrees (its zone-1 pitch
+    /// half-angle; 180 where the record sets none, and for every other
+    /// store). A seeker that looks only so far down cannot lock a target far
+    /// below a high flier inside [`Self::fire_range_ft`]: see
+    /// [`Self::fire_range_from`] (T160-9, 2026-11-16).
+    pub look_deg: f64,
     /// Its zone-1 minimum and maximum ranges, feet: an unguided round is
     /// released only with its cue inside them (retail zone 1).
     pub minimum_range_ft: f64,
@@ -485,9 +537,31 @@ pub struct Store {
     /// estimate (a helicopter's stand-off advance, John 2026-10-29); `None`
     /// when the host gave none.
     pub flight: Option<FlightTimes>,
+    /// The store hangs in a weapon bay behind doors: it is released only with
+    /// them open ([`crate::combat::bays::DOORS_READY`]), and the strike asks
+    /// for them early (BMB-AI, 2026-11-16).
+    pub bay: bool,
 }
 
 impl Store {
+    /// The farthest the AI fires a seeker from `height_ft` over its target:
+    /// [`Self::fire_range_ft`], unless the target would stand beyond the
+    /// seeker's look-down limit there, which happens from high up (an AS-16
+    /// from 20,000 ft, its zone-1 pitch limit 45 degrees and half of its
+    /// 40,000 ft maximum the fire range: it could never lock, and the AI
+    /// overflew its target without a shot). Then the fire range is where the
+    /// target sits [`reach::LOOK_DOWN_SHARE`] of the limit below the nose,
+    /// at most [`reach::REACH_SHARE`] of the zone's maximum (fitted, agent,
+    /// 2026-11-16). Unchanged wherever the old range could lock.
+    pub fn fire_range_from(&self, height_ft: f64) -> f64 {
+        reach::seeker_fire_range(
+            self.fire_range_ft,
+            self.maximum_range_ft,
+            self.look_deg,
+            height_ft,
+        )
+    }
+
     /// A drag (retarded) bomb: its retarder slows it after release.
     pub fn retarded(&self) -> bool {
         self.kind == StoreKind::Bomb && self.release_speed_share < 0.95
@@ -590,6 +664,40 @@ pub struct Inputs {
     /// stand-off release outside known rings, John 2026-10-29); none when
     /// it gave none.
     pub shots: Shots,
+    /// The guided rounds flying at ground targets now, its own and its wing
+    /// mates', one entry a target, ascending by target (docs/spec/ai-strike.md,
+    /// "Update FOLLOW-THROUGH"): what a fixed-wing striker fires no more
+    /// rounds at, and waits on.
+    pub in_flight: Vec<InFlight>,
+}
+
+/// The guided rounds flying at one ground target (see [`Inputs::in_flight`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InFlight {
+    pub target: u32,
+    /// This aircraft's own guided rounds still flying at it.
+    pub own: u32,
+    /// The rounds flying at it, its own and its wing mates', would do at
+    /// least the hit points it has left if they hit: no more are needed.
+    pub covered: bool,
+}
+
+impl Inputs {
+    /// The rounds flying at `target`, if any fly.
+    pub fn flying_at(&self, target: u32) -> Option<&InFlight> {
+        self.in_flight
+            .binary_search_by_key(&target, |f| f.target)
+            .ok()
+            .map(|at| &self.in_flight[at])
+    }
+    /// Enough rounds fly at `target` to destroy it if they hit.
+    pub fn covered(&self, target: u32) -> bool {
+        self.flying_at(target).is_some_and(|f| f.covered)
+    }
+    /// This aircraft's own guided rounds flying at `target`.
+    pub fn own_flying(&self, target: u32) -> u32 {
+        self.flying_at(target).map_or(0, |f| f.own)
+    }
 }
 
 /// Where the striker flies this tick: a heading and a flight-path pitch,
@@ -635,6 +743,11 @@ pub struct Order {
     pub steer: Option<Steer>,
     pub release: Option<Release>,
     pub activity: Option<Activity>,
+    /// The steer is a finished striker's way home round the rings it knows
+    /// ([`Strike::way_home`]): flown while it recovers too (its mission
+    /// complete, bingo fuel), when the controller flies no other strike
+    /// steer (SAM check, 2026-12-27).
+    pub homeward: bool,
 }
 
 /// What the strike cockpit is to hold for the host: the target, the store,
@@ -707,6 +820,13 @@ pub enum Phase {
     /// A helicopter holds off outside a threat's ring (slice H4,
     /// [`super::helicopter_threat`]).
     HoldOff,
+    /// A fixed-wing striker watches its guided rounds land: it holds off the
+    /// target, outside known rings, until they have (docs/spec/ai-strike.md,
+    /// "Update FOLLOW-THROUGH"; John, 2026-12-27).
+    Assess,
+    /// Done with nothing left to attack: out of every known threat ring by
+    /// the shortest way, then home (John, 2026-12-27).
+    Egress,
 }
 
 /// A pass's stage.
@@ -863,6 +983,29 @@ pub struct Strike {
     plan_dropped: bool,
     /// The tick its last stand-off round is taken to land by.
     standoff_until: Option<u64>,
+    /// The known defences whose rings were found to deny a target to the
+    /// stand-off store in hand (since 0.2.3, docs/spec/ai-strike.md, "Update
+    /// SA6-ABORT"; John, 2026-12-19), ascending: a target such a ring still
+    /// covers is not taken again while the defence stays known.
+    defended: Vec<u32>,
+    /// Going home from a defended target: the defence whose ring it flies
+    /// out of, straight away from the site, before it is sent home.
+    leaving: Option<u32>,
+    /// Watching its guided rounds land ([`Phase::Assess`]): the tick by
+    /// which they are taken to have landed (their time of flight plus
+    /// [`standoff::ROUND_MARGIN_S`]).
+    assess_until: Option<u64>,
+    /// The radius about the target it holds at while it watches, feet.
+    assess_ft: Option<f64>,
+    /// Its strike over, its last step flew its way home round the rings it
+    /// knows ([`Strike::way_home`], SAM check, 2026-12-27): a wingman that
+    /// only had a flight lead's order keeps it, and its picture, until the
+    /// way is clear ([`Strike::homeward`]).
+    homeward: bool,
+    /// The strike wants the bay doors open this step (BMB-AI, 2026-11-16):
+    /// the store it is about to release hangs in a bay. Worked out again
+    /// every step, so a checkpoint leaves it out.
+    bay_demand: bool,
     /// The host's inputs for this step, consumed by it.
     inputs: Option<Inputs>,
 }
@@ -915,6 +1058,12 @@ impl Strike {
             release_plan: None,
             plan_dropped: false,
             standoff_until: None,
+            defended: Vec::new(),
+            leaving: None,
+            assess_until: None,
+            assess_ft: None,
+            homeward: false,
+            bay_demand: false,
             inputs: None,
         }
     }
@@ -1011,8 +1160,21 @@ impl Strike {
     }
     /// Seconds to the release point at the last attack step, negative once
     /// past it (the driver's trace).
+    /// Whether the strike wants its bay doors open this step (BMB-AI): the
+    /// store it releases hangs in a bay and the release is near.
+    pub fn bay_demand(&self) -> bool {
+        self.bay_demand
+    }
+
     pub fn release_in_s(&self) -> Option<f64> {
         self.release_in_s
+    }
+
+    /// The bomb cue's last offset from the aim point, feet (east, north):
+    /// what the release gate reads ([`Self::cue_passing`]). For the
+    /// headless driver's steering trace.
+    pub fn cue_offset_ft(&self) -> Option<[f64; 2]> {
+        self.cue_last.map(|(at, _)| at)
     }
     /// Forces the pass and the store (the headless driver's coverage
     /// runs); the real choice is [`choose_pass`].
@@ -1045,7 +1207,10 @@ impl Strike {
     /// What the strike cockpit must hold for the host to solve the next
     /// step.
     pub fn selection(&self) -> Option<Selection> {
-        if matches!(self.phase, Phase::Home | Phase::Wait | Phase::HoldOff) {
+        if matches!(
+            self.phase,
+            Phase::Home | Phase::Wait | Phase::HoldOff | Phase::Egress
+        ) {
             return None;
         }
         let (target, station, kind) = (self.target?, self.station?, self.kind?);
@@ -1091,13 +1256,41 @@ impl Strike {
         self.since = tick;
     }
 
-    /// One mission step (see the module notes).
+    /// A strike that is over (its phase `Home`), for the mission's tests.
+    #[cfg(test)]
+    pub(crate) fn finished_for_tests(seed: u64) -> Self {
+        let mut strike = Self::new(seed);
+        strike.phase = Phase::Home;
+        strike
+    }
+
+    /// One mission step (see the module notes). A strike that is over,
+    /// or ends this step, flies its way home round the rings it knows when
+    /// the mission would fly it through one ([`Self::way_home`]).
     pub fn step(&mut self, cx: &Context<'_>) -> Order {
+        let mut order = self.step_strike(cx);
+        if self.phase == Phase::Home && order.steer.is_none() {
+            order = self.way_home(cx, order);
+        }
+        self.homeward = order.homeward;
+        order
+    }
+
+    /// Its strike is over and its last step flew its way home round the
+    /// rings it knows: the mission keeps a wingman's flight lead order, and
+    /// with it the picture of the rings, until the way is clear.
+    pub fn homeward(&self) -> bool {
+        self.homeward && self.phase == Phase::Home
+    }
+
+    fn step_strike(&mut self, cx: &Context<'_>) -> Order {
         let own = cx.own;
+        self.bay_demand = false;
         let mut order = Order {
             steer: None,
             release: None,
             activity: None,
+            homeward: false,
         };
         if cx.warnings.air_to_air || cx.warnings.surface_to_air {
             self.warned = Some(cx.tick);
@@ -1147,8 +1340,11 @@ impl Strike {
                 return order;
             }
             // The threat has gone: resume when safe, else egress and look
-            // again from the exit distance (spec, "Defend" and "Safe").
-            if self.safe(cx) {
+            // again from the exit distance (spec, "Defend" and "Safe"). On
+            // its way out of a defended target's ring it flies on out.
+            if let Some(ring) = self.leaving {
+                self.leave(cx, ring);
+            } else if self.safe(cx) {
                 self.enter(Phase::Ingress, cx.tick);
             } else {
                 self.withdrawn = true;
@@ -1183,9 +1379,12 @@ impl Strike {
             Phase::Ingress | Phase::Wait => {
                 let point = target_at.or_else(|| objective_point(cx.picture));
                 let near = point.is_none_or(|p| horizontal(own.position, p) <= CHOICE_DISTANCE_FT);
+                // A known ring over the target is not flown into before the
+                // choice (2026-12-27).
+                let ringed = point.is_some_and(|p| self.ring_ahead(cx, p));
                 let waited =
                     self.phase != Phase::Wait || cx.tick.saturating_sub(self.since) >= WAIT_TICKS;
-                if near && waited {
+                if (near || ringed) && waited {
                     self.choose(cx);
                 }
             }
@@ -1205,6 +1404,12 @@ impl Strike {
                     self.choose(cx);
                 }
             }
+            Phase::Exit if self.leaving.is_some() => {
+                if self.left_ring(cx) {
+                    self.leaving = None;
+                    self.go_home(cx);
+                }
+            }
             Phase::Exit => {
                 if let Some(point) = target_at {
                     let away = horizontal(own.position, point);
@@ -1215,18 +1420,28 @@ impl Strike {
                     };
                     if away >= turn_back {
                         if !self.withdrawn {
-                            self.enter(Phase::TurnBack, cx.tick);
+                            // Back for another pass only while it is safe to
+                            // go on (John, 2026-12-27); else home now.
+                            if self.follows_through(cx) && !self.continue_safe(cx, Some(point)) {
+                                self.go_home(cx);
+                            } else {
+                                self.enter(Phase::TurnBack, cx.tick);
+                            }
                         } else if self.safe(cx) {
                             self.withdrawn = false;
                             self.end_stand_off();
                             self.enter(Phase::TurnBack, cx.tick);
                         } else if !self.begin_stand_off(cx, point) {
                             // A takeover stands off instead (slice ST-K).
-                            self.enter(Phase::Home, cx.tick);
+                            self.go_home(cx);
                         }
                     }
                 }
             }
+            // Watching its guided rounds land, and the egress (John,
+            // 2026-12-27).
+            Phase::Assess => self.step_assess(cx),
+            Phase::Egress => self.step_egress(cx),
             Phase::Attack | Phase::Defend | Phase::Home | Phase::Lase | Phase::HoldOff => {}
         }
         // The choice may have changed the target or ended the strike.
@@ -1236,6 +1451,16 @@ impl Strike {
             .or_else(|| self.focus_position(cx));
         match self.phase {
             Phase::Home | Phase::Defend | Phase::Lase | Phase::HoldOff => order,
+            Phase::Assess => {
+                order.steer = Some(self.assess_steer(cx, target_at));
+                order.activity = Some(Activity::Attacking);
+                order
+            }
+            Phase::Egress => {
+                order.steer = Some(self.egress_steer(cx));
+                order.activity = Some(Activity::ReturningToBase);
+                order
+            }
             Phase::Ingress | Phase::Wait => {
                 let point = target_at
                     .or_else(|| objective_point(cx.picture))
@@ -1243,7 +1468,7 @@ impl Strike {
                         self.spot_wait_point(cx)
                             .filter(|_| self.phase == Phase::Wait)
                     });
-                order.steer = point.map(|p| self.cruise_steer(cx, p, SpeedRequest::Corner));
+                order.steer = point.map(|p| self.cruise_steer(cx, p, level_speed(cx)));
                 order.activity = Some(Activity::Pursuing);
                 order
             }
@@ -1258,7 +1483,7 @@ impl Strike {
                 order
             }
             Phase::TurnBack => {
-                order.steer = target_at.map(|p| self.cruise_steer(cx, p, SpeedRequest::Corner));
+                order.steer = target_at.map(|p| self.cruise_steer(cx, p, level_speed(cx)));
                 order.activity = Some(Activity::Pursuing);
                 order
             }
@@ -1334,7 +1559,7 @@ impl Strike {
                 !cx.picture
                     .threats()
                     .hostile_defenses(cx.side)
-                    .any(|d| d.covers_with_missiles(t))
+                    .any(|d| d.covers_with_missiles_for(t, cx.picture.echo()))
             })
     }
 
@@ -1403,6 +1628,7 @@ impl Strike {
                     && b.side != cx.side
                     && b.side != Side(0)
                     && b.kind != BriefedKind::Ordered
+                    && !self.denied(cx, b.id)
                     && cx.mates.iter().filter(|id| **id == b.id).count()
                         >= targeting::STRIKE_ATTACKER_ALLOWANCE as usize
                     && can_attack_target(
@@ -1412,12 +1638,34 @@ impl Strike {
                         spot_assured(cx, b.id),
                     )
             });
+            // Its own or its wing's guided rounds fly at every target it
+            // could take: it watches them land before it goes on or goes
+            // home (John, 2026-12-27).
+            if self.follows_through(cx) && !self.winchester(cx) {
+                let watched = cx
+                    .inputs
+                    .in_flight
+                    .iter()
+                    .filter(|f| standing(cx.picture, f.target))
+                    .find(|f| f.own > 0)
+                    .or_else(|| {
+                        cx.inputs
+                            .in_flight
+                            .iter()
+                            .find(|f| f.covered && standing(cx.picture, f.target))
+                    })
+                    .map(|f| f.target);
+                if let Some(watched) = watched {
+                    self.enter_assess(cx, watched, None);
+                    return;
+                }
+            }
             if waiting && cx.picture.ordered().is_none() {
                 self.enter(Phase::Wait, cx.tick);
+                self.target = None;
             } else {
-                self.enter(Phase::Home, cx.tick);
+                self.go_home(cx);
             }
-            self.target = None;
             return;
         };
         let target_at = known_position(cx.picture, target)
@@ -1426,8 +1674,7 @@ impl Strike {
         let release_at = target_at;
         let threat = cx
             .picture
-            .threats()
-            .level(cx.side, &[target_at, release_at], cx.warnings);
+            .threat_level(cx.side, &[target_at, release_at], cx.warnings);
         let facts = target_facts(cx.picture, target);
         let store = match self.forced_station {
             Some(station) => inputs
@@ -1492,8 +1739,7 @@ impl Strike {
             }
         });
         let Some(store) = store else {
-            self.enter(Phase::Home, cx.tick);
-            self.target = None;
+            self.go_home(cx);
             return;
         };
         if self.target != Some(target) {
@@ -1703,6 +1949,17 @@ impl Strike {
                 c.usable &= allow(c.id.0);
             }
         }
+        for c in &mut candidates {
+            c.usable &= !self.denied(cx, c.id.0);
+        }
+        // Enough guided rounds already fly at it (its own and its wing
+        // mates'): no more are fired at it (John, 2026-12-27), by a
+        // fixed-wing striker or a helicopter.
+        if self.follows_through(cx) || helicopter::follow::follows(self, cx) {
+            for c in &mut candidates {
+                c.usable &= !cx.inputs.covered(c.id.0);
+            }
+        }
         let ordered = candidates
             .iter()
             .any(|c| c.source == StrikeSource::Ordered && c.valid && c.side != cx.side);
@@ -1852,6 +2109,89 @@ impl Strike {
         self.holding = None;
         self.retargeted = false;
         self.enter(Phase::Exit, cx.tick);
+    }
+
+    /// A known defence's ring covers the target and no release of the store
+    /// in hand outside every ring reaches it (T.O.R.E opinionated change
+    /// requested by John on 2026-12-19, docs/spec/ai-strike.md, "Update
+    /// SA6-ABORT"): the striker does not press into the ring. It remembers
+    /// the defence, so no target its ring covers is taken while the defence
+    /// stays known, and takes another target, turning toward it, or with
+    /// none goes home. Either is said on the radio ("Target defended,
+    /// switching targets", "Target defended, RTB").
+    fn abandon(&mut self, cx: &Context<'_>, ring: u32) {
+        let blocked = self.target;
+        if let Err(at) = self.defended.binary_search(&ring) {
+            self.defended.insert(at, ring);
+        }
+        self.release_plan = None;
+        self.plan_dropped = false;
+        self.retargeted = false;
+        let next = self
+            .pick_target(cx)
+            .filter(|id| Some(*id) != blocked)
+            .and_then(|id| known_position(cx.picture, id).map(|at| (id, at)));
+        let decision = match next {
+            Some((id, _)) => {
+                self.target = Some(id);
+                self.pass_number = 0;
+                self.enter(Phase::TurnBack, cx.tick);
+                Decision::Retarget
+            }
+            None => {
+                self.target = None;
+                self.leave(cx, ring);
+                Decision::Home
+            }
+        };
+        self.heli.decide(decision, cx.tick, blocked, Some(ring));
+    }
+
+    /// Flies out of the ring of the defence `ring` on the way home from a
+    /// defended target: straight away from the site, as the exit flies
+    /// (climbing at maximum speed), until it is outside the ring; then the
+    /// strike is done and the mission sends it home.
+    fn leave(&mut self, cx: &Context<'_>, ring: u32) {
+        let own = cx.own.position;
+        self.exit_heading_deg = threat::jet_rings(cx.picture, cx.side)
+            .iter()
+            .find(|r| r.id == ring)
+            .filter(|r| horizontal(r.centre, own) > 1.)
+            .map_or(cx.own.heading_deg, |r| bearing_deg(r.centre, own));
+        self.leaving = Some(ring);
+        self.withdrawn = false;
+        self.holding = None;
+        self.retargeted = false;
+        self.enter(Phase::Exit, cx.tick);
+    }
+
+    /// Leaving a defended target's ring: true once outside it, or once its
+    /// defence is no longer known.
+    fn left_ring(&self, cx: &Context<'_>) -> bool {
+        let Some(ring) = self.leaving else {
+            return true;
+        };
+        threat::jet_rings(cx.picture, cx.side)
+            .iter()
+            .find(|r| r.id == ring)
+            .is_none_or(|r| horizontal(r.centre, cx.own.position) >= r.radius_ft)
+    }
+
+    /// A ring found to deny a target to the stand-off store in hand
+    /// ([`Self::abandon`]) covers the object `id` while its defence is still
+    /// known.
+    fn denied(&self, cx: &Context<'_>, id: u32) -> bool {
+        if self.defended.is_empty() {
+            return false;
+        }
+        let Some(at) = known_position(cx.picture, id) else {
+            return false;
+        };
+        let rings: Vec<_> = threat::jet_rings(cx.picture, cx.side)
+            .into_iter()
+            .filter(|r| self.defended.binary_search(&r.id).is_ok())
+            .collect();
+        standoff::covering(&rings, at).is_some()
     }
 
     /// The striker's target fell before its pass released (T.O.R.E, John,
@@ -2022,6 +2362,7 @@ impl Strike {
             steer: None,
             release: None,
             activity: Some(Activity::Attacking),
+            homeward: false,
         };
         let mut hold = self.hold_ft.unwrap_or(own.position[1]);
         // A glide bomb the sight says cannot reach from here (too high, or
@@ -2032,10 +2373,20 @@ impl Strike {
             hold = (hold - GLIDE_DESCENT_FPS / 120.).max(lowest.min(hold));
             self.hold_ft = Some(hold);
         }
+        // A retarded pack's laydown height is over the ground it flies, not
+        // over the target (BMB-AI2): raised, never lowered, where the run-in
+        // rises above the target's elevation.
+        if pass == Pass::Laydown
+            && self.hold_ft.is_some()
+            && let Some(terrain) = cx.terrain
+        {
+            let ground = laydown_ground_ft(terrain, own.position, aim);
+            hold = hold.max(ground + (hold - target[1]));
+        }
         let speed = if pass == Pass::FastHigh {
             SpeedRequest::Maximum
         } else {
-            SpeedRequest::Corner
+            level_speed(cx)
         };
         let afterburner = pass == Pass::FastHigh;
         let ahead =
@@ -2087,14 +2438,68 @@ impl Strike {
         // A stand-off release outside known rings (John, 2026-10-29): planned
         // again each step before the release; a pass at its plan while its
         // last stand-off round flies ends there.
-        if self.update_release_plan(cx, target, solution) {
-            self.exit(cx);
-            return Order {
-                steer: Some(self.exit_steer(cx, Some(target))),
-                ..order
-            };
+        match self.update_release_plan(cx, target, solution) {
+            PlanStep::EndHere => {
+                self.exit(cx);
+                return Order {
+                    steer: Some(self.exit_steer(cx, Some(target))),
+                    ..order
+                };
+            }
+            // A defence outreaches the store: the striker does not press into
+            // its ring (since 0.2.3, John, 2026-12-19). Inside the committed
+            // window the release goes first, as for any new threat.
+            PlanStep::Blocked { ring } if !self.holds_run(cx.tick) => {
+                self.abandon(cx, ring);
+                // Out of the ring, or toward the next target, from this step.
+                let steer = match (self.phase, self.focus_position(cx)) {
+                    (Phase::TurnBack, Some(next)) => {
+                        Some(self.cruise_steer(cx, next, level_speed(cx)))
+                    }
+                    (Phase::Exit, _) => Some(self.exit_steer(cx, None)),
+                    _ => None,
+                };
+                return Order { steer, ..order };
+            }
+            PlanStep::Blocked { .. } | PlanStep::Fly => {}
+        }
+        // A fire-and-forget guided round has left this pass (John,
+        // 2026-12-27): once the next could go, it goes only while the rounds
+        // flying at the target would not destroy it; when they would, or the
+        // store is empty, the pass is over and it watches them land, or,
+        // winchester, egresses.
+        let follow = self.released > 0 && self.follows_up(cx, pass);
+        if follow && cx.tick >= self.next_release {
+            let more = solution.is_some_and(|s| {
+                !cx.inputs.covered(s.target)
+                    && s.target_alive
+                    && (s.due || self.planned_due(cx, target, &s))
+            }) && self.rounds_left(cx) > 0;
+            if !more {
+                let id = solution.map(|s| s.target).or(self.target);
+                match id {
+                    Some(id) => self.after_release(cx, id, distance),
+                    None => self.exit(cx),
+                }
+                let steer = match self.phase {
+                    Phase::Assess => self.assess_steer(cx, Some(target)),
+                    Phase::Egress => self.egress_steer(cx),
+                    _ => self.exit_steer(cx, Some(target)),
+                };
+                return Order {
+                    steer: Some(steer),
+                    ..order
+                };
+            }
         }
         let pull_out = dive_pull_out_ft(own);
+        // A heavy's stick in progress is not ended by the cue passing the aim
+        // (B2-9): its later bombs fall beyond it; it ends with its count.
+        let stick_going = cx.inputs.class == StrikeClass::Heavy
+            && kind == StoreKind::Bomb
+            && self.released > 0
+            && self.released < HEAVY_STICK_BOMBS
+            && self.rounds_left(cx) > 0;
         let ended = match pass {
             _ if kind == StoreKind::Rocket
                 && self.released > 0
@@ -2114,7 +2519,7 @@ impl Strike {
                             || own.agl_ft < STRAFE_BREAK_AGL_FT))
                     || (kind == StoreKind::Gun && self.rounds_left(cx) == 0)
             }
-        } || (level_like && self.overflown(cx, target, aim, solution))
+        } || (level_like && !stick_going && self.overflown(cx, target, aim, solution))
             || (kind.seeker() && distance < STRAIGHT_EXIT_FT)
             || (kind.level_run() && distance < GUIDED_EXIT_FT);
         if ended {
@@ -2197,7 +2602,16 @@ impl Strike {
                     pitch_deg: pitch.clamp(-2. * STRAFE_DIVE_DEG, STRAFE_DIVE_DEG),
                     speed: SpeedRequest::Corner,
                     afterburner: false,
-                    handling: Handling::STRAFE,
+                    // Its tracking's fine corrections on the rudder, lightly
+                    // (T.O.R.E, John, 2026-12-21).
+                    handling: Handling {
+                        rudder: if rolling_in {
+                            FineRudder::Off
+                        } else {
+                            FineRudder::Gun
+                        },
+                        ..Handling::STRAFE
+                    },
                     bank_deg: None,
                 }
             }
@@ -2219,7 +2633,18 @@ impl Strike {
                         hold.max(own.position[1] - own.agl_ft + floor),
                     )
                 };
-                Steer::plain(heading, pitch, speed, afterburner)
+                let mut steer = Steer::plain(heading, pitch, speed, afterburner);
+                // A level bomb run makes its fine corrections on the rudder,
+                // wings level; a guided or seeker store's run a lighter share
+                // (T.O.R.E, John, 2026-12-21).
+                steer.handling.rudder = if impact.is_some() && kind == StoreKind::Bomb {
+                    FineRudder::LevelBomb
+                } else if kind.unguided() {
+                    FineRudder::Off
+                } else {
+                    FineRudder::Guided
+                };
+                steer
             }
             Segment::Final => {
                 let (heading, pitch, rolling_in) = match solution.and_then(|s| s.impact) {
@@ -2267,8 +2692,25 @@ impl Strike {
                     pull: rolling_in || matches!(pass, Pass::Dive | Pass::PopUp),
                     planned_dive: pass == Pass::Dive,
                     strafe: false,
+                    // The cue's fine corrections on the rudder, lightly, once
+                    // rolled in (T.O.R.E, John, 2026-12-21). Not a bomb's
+                    // dive or pop-up: its cue's pointing already turns the
+                    // track four times the miss's angle over the dive's
+                    // cosine, and the rudder's added turn overshot it (16
+                    // of 21 changed dive runs missed farther; fitted, agent).
+                    rudder: match pass {
+                        _ if rolling_in || solution.and_then(|s| s.impact).is_none() => {
+                            FineRudder::Off
+                        }
+                        Pass::Dive | Pass::PopUp if kind == StoreKind::Bomb => FineRudder::Off,
+                        Pass::Dive | Pass::PopUp => FineRudder::Dive,
+                        _ => FineRudder::Straight,
+                    },
                 };
+                let mut handling = handling;
                 let heading = if !handling.pull && pushes(own, pitch) {
+                    // A push holds the nose where it is: the rudder too.
+                    handling.rudder = FineRudder::Off;
                     own.heading_deg
                 } else {
                     heading
@@ -2308,12 +2750,23 @@ impl Strike {
                 _ => true,
             } || kind != StoreKind::Bomb;
             let first = self.released == 0;
+            // A heavy's free-falling bomb has no maximum range: the record's
+            // zone 1 maximum (the Mk 82's 20,000 ft) is a short bomb's
+            // stand-off, and a heavy's release height under threat (15,000
+            // ft over a defended target, John 2026-10-11) is a slant of more
+            // than that, so the B-2 never released (B2-9, 2026-11-15).
+            let heavy_bomb = cx.inputs.class == StrikeClass::Heavy && kind == StoreKind::Bomb;
+            // Its stick goes on after the first at the record's cadence,
+            // whatever the cue says.
+            let in_stick = heavy_bomb && !first && self.released < HEAVY_STICK_BOMBS;
             let in_zone = !kind.unguided()
                 || s.impact.is_some_and(|i| {
                     let range = slant(own.position, i);
                     self.store(cx).is_none_or(|st| {
                         range >= st.minimum_range_ft
-                            && (st.maximum_range_ft <= 0. || range <= st.maximum_range_ft)
+                            && (heavy_bomb
+                                || st.maximum_range_ft <= 0.
+                                || range <= st.maximum_range_ft)
                     })
                 });
             // The release test (slice ST-T2): the shared gate around the
@@ -2334,16 +2787,39 @@ impl Strike {
                                     horizontal(i, aim) <= release_circle_ft(cx.experience)
                                 }))
                     }
-                    k if k.seeker() => first && (s.due || planned) && !s.guided_in_flight,
+                    // A takeover fires one guided round at a time.
+                    k if k.seeker() && self.takeover.is_some() => {
+                        first && (s.due || planned) && !s.guided_in_flight
+                    }
+                    // The AI's own: only while the rounds flying at the
+                    // target would not destroy it, one after another at the
+                    // store's cadence (John, 2026-12-27).
+                    k if k.seeker() => {
+                        (first || follow) && (s.due || planned) && !cx.inputs.covered(s.target)
+                    }
                     // A takeover drops no second laser weapon while one
                     // guides (slice ST-K).
                     StoreKind::Laser if self.takeover.is_some() => {
                         first && s.due && !s.guided_in_flight
                     }
-                    k if k.unguided() => first && due,
+                    k if k.unguided() => (first && due) || in_stick,
+                    _ if self.follows_through(cx) => {
+                        (first || follow) && (s.due || planned) && !cx.inputs.covered(s.target)
+                    }
                     _ => first && (s.due || planned),
                 };
-            if fire && floor_ok && !s.warning && self.rounds_left(cx) > 0 {
+            let may_fire = fire && floor_ok && !s.warning && self.rounds_left(cx) > 0;
+            // A store in a bay leaves only with the doors open (BMB-AI,
+            // 2026-11-16): the AI asks for them as the release nears, and a
+            // release that comes due with them shut waits for them.
+            let in_bay = self.store(cx).is_some_and(|st| st.bay);
+            let doors_open = !in_bay || own.bay_doors >= crate::combat::bays::DOORS_READY;
+            if in_bay {
+                self.bay_demand = may_fire
+                    || self.released > 0
+                    || self.release_in_s.is_some_and(|t| t <= BAY_LEAD_S);
+            }
+            if may_fire && doors_open {
                 order.release = Some(Release {
                     station: s.station,
                     target: s.target,
@@ -2354,9 +2830,15 @@ impl Strike {
                         .store(cx)
                         .map_or(super::QUARTER_SECOND_TICKS, |st| st.cadence_ticks);
                 self.released_on_plan(cx.tick);
+                // A heavy's stick goes on while its count and bombs last.
+                let stick_on =
+                    heavy_bomb && self.released < HEAVY_STICK_BOMBS && self.rounds_left(cx) > 1;
                 // A bomb, a guided weapon or a seeker leaves once a pass;
                 // the run then exits (a dive climbs out first).
-                if kind != StoreKind::Rocket && pass != Pass::Dive {
+                if stick_on || follow || (first && self.follows_up(cx, pass)) {
+                    // The stick goes on; a fire-and-forget round's pass
+                    // stays on to see whether another is needed.
+                } else if kind != StoreKind::Rocket && pass != Pass::Dive {
                     // A laser weapon on the aircraft's own spot is held on
                     // the target until it lands (slice ST-L).
                     if !(kind == StoreKind::Laser && self.hold_after_release(cx)) {
@@ -2365,6 +2847,8 @@ impl Strike {
                 } else if kind != StoreKind::Rocket {
                     self.segment_to(Segment::Climb, cx.tick);
                 }
+            } else if in_stick && cx.tick > self.next_release + STICK_GRACE_TICKS {
+                self.exit(cx);
             }
         }
         self.update_commit(cx, target, aim, solution);
@@ -2440,7 +2924,7 @@ impl Strike {
             let length = to[0].hypot(to[1]).max(1.);
             let closing = (cx.velocity[0] * to[0] + cx.velocity[2] * to[1]) / length;
             Some(over(
-                slant(own.position, target) - store.fire_range_ft,
+                slant(own.position, target) - store.fire_range_from(own.position[1] - target[1]),
                 closing,
             ))
         };
@@ -2515,7 +2999,17 @@ impl Strike {
         // and can swing it past the unchanged skill gate before release.
         let velocity_bomb = self.kind == Some(StoreKind::Bomb);
         if velocity_bomb || self.pass.is_some_and(Pass::points_cue) {
-            let range = horizontal(own.position, impact).max(CUE_POINT_MIN_RANGE_FT);
+            // The angle the miss subtends from the aircraft. The miss is
+            // the aim's offset across the track, which grows with the aim's
+            // distance, not the cue's: divided by the cue's range alone, a
+            // cue far short of its aim turned the track several times too
+            // far and the run swung from side to side (LINEUP, 2026-12-21).
+            // Near the aim the two ranges meet and the pointing is the
+            // fitted one the release gate was tuned on.
+            let range = cue_point_range_ft(
+                horizontal(own.position, impact),
+                horizontal(own.position, aim),
+            );
             let gain = if velocity_bomb && on_track {
                 BOMB_CUE_TRACK_GAIN / own.flight_path_pitch_deg.to_radians().cos().max(0.25)
             } else {
@@ -2529,7 +3023,16 @@ impl Strike {
             } else {
                 0.
             };
-            let turn = gain * (cross.atan2(range).to_degrees() + BOMB_CUE_DAMPING_S * rate);
+            // A heavy's heading answers its controls slowly, so the cue's
+            // pointing swings past the line at the stronger, shorter-memory
+            // gains and misses the circle (T160-9).
+            let heavy = cx.inputs.class == StrikeClass::Heavy;
+            let (gain, damping) = if heavy && !(velocity_bomb && on_track) {
+                (HEAVY_CUE_POINT_GAIN, HEAVY_CUE_DAMPING_S)
+            } else {
+                (gain, BOMB_CUE_DAMPING_S)
+            };
+            let turn = gain * (cross.atan2(range).to_degrees() + damping * rate);
             let base = if velocity_bomb || on_track {
                 track
             } else {
@@ -3071,6 +3574,28 @@ pub fn release_floor_ft(threat: ThreatLevel) -> f64 {
     }
 }
 
+/// A heavy whose corner speed is under its minimum level-flight speed flies
+/// its level run at this multiple of that minimum (fitted, agent, B2-9).
+pub const HEAVY_BELOW_MINIMUM_MARGIN: f64 = 1.3;
+
+/// The speed a level run and the legs round it are flown at: the corner
+/// speed, except for a heavy whose corner speed is under the minimum speed it
+/// can hold level flight at (`limits.minimum`, the AI's own figure for the
+/// loaded aircraft). The B-2's corner speed, the slow edge of its 3 G row, is
+/// 316 ft/s at 5,000 ft against a minimum of 378, so at the corner speed it
+/// wallowed in 50 degree banks and sank to the ground (B2-9). The C-130's
+/// corner speed (256 ft/s against 227) is above its minimum and is unchanged.
+fn level_speed(cx: &Context<'_>) -> SpeedRequest {
+    let limits = cx.own.limits;
+    if cx.inputs.class == StrikeClass::Heavy && limits.corner.0 < limits.minimum.0 {
+        SpeedRequest::Explicit(super::ScalarSpeed(
+            (HEAVY_BELOW_MINIMUM_MARGIN * limits.minimum.0).min(limits.maximum.0),
+        ))
+    } else {
+        SpeedRequest::Corner
+    }
+}
+
 /// A heavy's minimum release height above the ground (spec, "Heavy
 /// bombers"; John, 2026-10-11): max(5,000 ft, the mission's airborne
 /// height), plus 5,000 ft under Guns and 10,000 ft under Missiles, never
@@ -3202,13 +3727,15 @@ pub fn laydown_height_ft(store: &Store, speed_fps: f64) -> f64 {
 }
 
 fn laydown_height_at(store: &Store, speed_fps: f64, ground: f64) -> f64 {
+    // This nominal height table has only a speed and no flight direction.
+    // The live LOW and FRAG release checks use the actual wind.
     let safe = |height: f64| {
         let release = crate::combat::ballistics::ReleaseState {
             position: [0., ground + height, 0.],
             velocity: [0., 0., speed_fps],
             body: store.bomb_body,
         };
-        let Some(impact) = crate::combat::ballistics::impact_at(release, ground) else {
+        let Some(impact) = crate::combat::ballistics::impact_at(release, ground, [0.; 3]) else {
             return false;
         };
         let fall = impact.seconds;
@@ -3220,6 +3747,26 @@ fn laydown_height_at(store: &Store, speed_fps: f64, ground: f64) -> f64 {
         .map(|i| LAYDOWN_MIN_FT + 50. * f64::from(i))
         .find(|h| safe(*h))
         .unwrap_or(LAYDOWN_MIN_FT + 10_000.)
+}
+
+/// The highest ground on a laydown's run-in (BMB-AI2): the last
+/// [`LAYDOWN_LEAD_FT`] of the line from `from` to `aim` (all of it when the
+/// aircraft is closer), the aim included, at [`LAYDOWN_TERRAIN_SAMPLES`] + 1
+/// points. The pack's release and its fall are inside it.
+pub fn laydown_ground_ft(terrain: &dyn Fn(f64, f64) -> f64, from: Vector, aim: Vector) -> f64 {
+    let reach = horizontal(from, aim);
+    let span = reach.min(LAYDOWN_LEAD_FT);
+    let u = if reach > 1. {
+        [(from[0] - aim[0]) / reach, (from[2] - aim[2]) / reach]
+    } else {
+        [0.; 2]
+    };
+    (0..=LAYDOWN_TERRAIN_SAMPLES)
+        .map(|i| {
+            let back = span * f64::from(i) / f64::from(LAYDOWN_TERRAIN_SAMPLES);
+            terrain(aim[0] + u[0] * back, aim[2] + u[1] * back)
+        })
+        .fold(f64::MIN, f64::max)
 }
 
 /// A gun burst's aim (slice ST-T2): the pass's draw rule ([`aim_draw`])
@@ -3248,6 +3795,19 @@ pub fn steering_frame(own: Vector, point: Vector) -> (f64, f64) {
         pitch = 0.;
     }
     (heading, pitch.clamp(-MAX_DIVE_DEG, MAX_DIVE_DEG))
+}
+
+/// The range a pointed cue's miss across the track is divided by, feet
+/// (LINEUP, 2026-12-21; the near distance fitted, agent). The miss is the
+/// aim's offset across the track, so the angle it subtends from the aircraft
+/// is over the aim's distance; while the aim lies more than
+/// [`CUE_POINT_NEAR_FT`] beyond the cue the range is the aim's distance less
+/// that, and nearer it is the cue's own range, the pointing the release gate
+/// was fitted on, never under [`CUE_POINT_MIN_RANGE_FT`].
+pub fn cue_point_range_ft(cue_ft: f64, aim_ft: f64) -> f64 {
+    (aim_ft - CUE_POINT_NEAR_FT)
+        .max(cue_ft)
+        .max(CUE_POINT_MIN_RANGE_FT)
 }
 
 /// The heading that moves the cue onto the aim across the track (fitted,

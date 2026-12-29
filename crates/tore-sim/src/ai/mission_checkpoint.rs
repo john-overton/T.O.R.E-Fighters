@@ -83,6 +83,8 @@ crate::checkpoint_struct!(StationSpec {
     employment_zone,
     infrared_envelope,
     mount,
+    slew,
+    bay,
 });
 
 crate::checkpoint_struct!(ObservedAttack {
@@ -194,9 +196,10 @@ impl Checkpoint for AiActor {
     fn save(&self, s: &mut Saver, _: Option<&Self>) -> Result<(), CheckpointError> {
         // `adapter`: per-tick scratch and a report. Its `last_requested` is
         // written by `ControlAdapter::controls` for tests and reporting and
-        // read by nothing in the simulation. Its `gun_aim`, `strike_handling`
-        // and defensive handling are cleared by `step_actor` before anything
-        // else and set again before `controls`, in the same step.
+        // read by nothing in the simulation. Its `gun_aim`, `strike_handling`,
+        // defensive handling, wind, `rudder_use` and `landing` (2026-12-21)
+        // are cleared by `step_actor` before anything else and set again
+        // before `controls`, in the same step.
         //
         // `trace` and `journal_memory`: why-records.
         let AiActor {
@@ -225,10 +228,12 @@ impl Checkpoint for AiActor {
             stations,
             guns,
             gun_target,
+            turrets,
             dispensers,
             wing_slot,
             home_airport,
             home_runway,
+            alternate_runways,
             ground_start,
             landing_order,
             bugged_out,
@@ -252,6 +257,8 @@ impl Checkpoint for AiActor {
             lase,
             rotor,
             jet_lift,
+            bay_hold_until,
+            bay_wanted: _,
             trace: _,
             journal_memory: _,
             last_visual: _,
@@ -280,10 +287,15 @@ impl Checkpoint for AiActor {
         stations.save(s, None)?;
         save_guns(s, guns)?;
         gun_target.save(s, None)?;
+        turrets.save(s, None)?;
         dispensers.save(s, None)?;
         wing_slot.save(s, None)?;
         home_airport.save(s, None)?;
         save_runway(s, home_runway)?;
+        s.writer().write_varint(alternate_runways.len() as u64);
+        for runway in alternate_runways {
+            s.shared(runway)?;
+        }
         ground_start.save(s, None)?;
         save_landing_order(s, landing_order)?;
         bugged_out.save(s, None)?;
@@ -319,7 +331,11 @@ impl Checkpoint for AiActor {
         // The rotorcraft and jet-lift laws' memory (slice H1): integrators
         // and regime the next tick flies on.
         rotor.save(s, None)?;
-        jet_lift.save(s, None)
+        jet_lift.save(s, None)?;
+        // The doors' hold after a bay release (BMB-AI, 2026-11-16): the
+        // next step opens or closes them by it. `bay_wanted` is worked
+        // out from it and the strike and weapon service each step.
+        bay_hold_until.save(s, None)
     }
 
     fn load(l: &mut Loader<'_>, _: Option<&Self>) -> Result<Self, CheckpointError> {
@@ -358,10 +374,15 @@ impl Checkpoint for AiActor {
             stations: Checkpoint::load(l, None)?,
             guns: load_guns(l)?,
             gun_target: Checkpoint::load(l, None)?,
+            turrets: Checkpoint::load(l, None)?,
             dispensers: Checkpoint::load(l, None)?,
             wing_slot: Checkpoint::load(l, None)?,
             home_airport: Checkpoint::load(l, None)?,
             home_runway: load_runway(l)?,
+            alternate_runways: {
+                let count = l.reader().read_varint()?;
+                (0..count).map(|_| l.shared()).collect::<Result<_, _>>()?
+            },
             ground_start: Checkpoint::load(l, None)?,
             landing_order: load_landing_order(l)?,
             bugged_out: Checkpoint::load(l, None)?,
@@ -385,6 +406,8 @@ impl Checkpoint for AiActor {
             lase: Checkpoint::load(l, None)?,
             rotor: Checkpoint::load(l, None)?,
             jet_lift: Checkpoint::load(l, None)?,
+            bay_hold_until: Checkpoint::load(l, None)?,
+            bay_wanted: false,
             trace: ActorTrace::default(),
             journal_memory: JournalMemory::default(),
             last_visual: Vec::new(),

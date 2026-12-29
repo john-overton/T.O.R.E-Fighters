@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.skip_macos && '["ubuntu-22.04","windows-2022"]' || '["ubuntu-22.04","windows-2022","macos-14"]') }}
+        os: ${{ fromJSON(inputs.skip_macos && '["ubuntu-22.04","windows-2022"]' || '["ubuntu-22.04","windows-2022","macos-15"]') }}
     # TORE_SELF_HOSTED, a repository variable, lists the platforms that run on
     # the project's own machines instead of GitHub's (docs/CI-RUNNERS.md).
     runs-on: ${{ contains(vars.TORE_SELF_HOSTED, matrix.os) && fromJSON(format('["self-hosted","tore-{0}"]', matrix.os)) || matrix.os }}

@@ -104,13 +104,123 @@ traces is a tripwire, not exhaustive proof for every branch or platform.
 
 ## Variety aircraft checks
 
-`flight-variety-*` checks each of the 23 new identities through real application
-asset loading and 1,200 hybrid flight ticks, with finite motion, no crash and
-bounded fuel/energy output. It is separate from the original roster's fighter
+`flight-variety-*` checks each of the 30 variety identities through real
+application asset loading and 1,200 hybrid flight ticks, with finite motion, no
+crash and bounded fuel/energy output. It is separate from the original roster's fighter
 maneuver and AI acceptance cases. Source-backed powered-lift checks use
 `tore-sim`'s `variety_flight` example; synthetic tests cover hover limits,
 conversion, control release and exact-state continuation. See
 [the variety flight evidence](../baselines/variety-flight.md).
+
+`tore-sim`'s `performance_probe` example is the matching development harness for
+performance numbers: level acceleration at military and afterburner power, an
+afterburner climb on a speed schedule, sustained and instantaneous turns and fuel
+burn for any extracted PT (`PROBE_PAYLOAD`, `PROBE_FUEL`, `PROBE_ALTS`,
+`PROBE_ONLY`). Its pilots are scripted, so it records the model, not a best
+pilot. The Mirage 2000 results are in the
+[variety flight baseline](../baselines/variety-flight.md#mirage-2000-validation-2026-11-10).
+Update (F5E-8, 2026-11-10): the Northrop F-5E results, with the full-stick pull by
+fuel against the Gripen, the F-16A and the Mirage 2000, are in the
+[variety flight baseline](../baselines/variety-flight.md#northrop-f-5e-validation-2026-11-10);
+`f5e` joins the liftoff, approach and internal-fuel tables of `flight.py`.
+
+The F-15E results (clean and default load, a full-aft-stick pull table by fuel,
+liftoff, approach and fuel) are in the
+[variety flight baseline](../baselines/variety-flight.md#f-15e-validation-2026-11-10);
+`flight-liftoff-f15e`, `flight-liftoff-retail-f15e` and `flight-approach-f15e`
+join the liftoff and approach scenarios (F15E-8, 2026-11-10).
+
+Update (GRI-8, 2026-11-10): the Saab Gripen results, with the full-stick pull by
+fuel against the F-16A and the Mirage 2000, are in the
+[variety flight baseline](../baselines/variety-flight.md#saab-gripen-validation-2026-11-10);
+`gripen` joins the liftoff, approach and internal-fuel tables of `flight.py`.
+
+Update (B52-8, 2026-11-15): `b52` joins `VARIETY_AIRCRAFT`, `LIFTOFF_AIRCRAFT` (liftoff,
+retail-stall and approach scenarios) and `HEAVY_AIRCRAFT` (`flight-variety-gcurve-b52`) in
+`flight.py`, with fitted windows (liftoff 150 to 175 kt, approach 150 to 170 kt), a
+9,000 tick takeoff limit (`TAKEOFF_TICKS_MAX`) and a 12,000 ft runway (`THEATER_FOR`,
+Greece airport 1). `--flight-fuel` takes up to 400,000 lb and the `land` probe applies it
+before it works out the approach speed. Results: the
+[variety flight baseline](../baselines/variety-flight.md#boeing-b-52h-validation-2026-11-15).
+
+Update (T160-8, 2026-11-16): `tu160` joins `VARIETY_AIRCRAFT`, `LIFTOFF_AIRCRAFT` (liftoff, retail-stall and
+approach scenarios) and `HEAVY_AIRCRAFT` (`flight-variety-gcurve-tu160`, floor 1.15 G like the B-52's) in
+`flight.py`, with fitted windows (liftoff 155 to 185 kt, recorded 167.8; approach 130 to 160 kt, recorded
+143.6), a 6,000 tick takeoff limit and Athens (`THEATER_FOR`, 12,000 ft). `ai.py` adds
+`ai-heavy-takeoff-tu160-gre-a1` and `ai-heavy-land-tu160-ukr-a2` (see
+[lane-ai](lane-ai.md)). `ai-strike-tu160-stick` now starts 10 nm out, not 12: with the corner speed the stall
+fit lowered, the AI's pass from 12 nm opens the bay a second late and exits without bombing, while 8, 10, 14 and
+16 nm all drop the six (a timing edge of the AI's bay lead, T160-9's). Results: the
+[variety flight baseline](../baselines/variety-flight.md#tupolev-tu-160-validation-2026-11-16).
+
+Update (T95-8, 2026-11-16): `tu95` joins `VARIETY_AIRCRAFT`, `LIFTOFF_AIRCRAFT` (liftoff, retail-stall and
+approach scenarios) and `HEAVY_AIRCRAFT` (`flight-variety-gcurve-tu95`) in `flight.py`, with fitted windows (liftoff
+135 to 165 kt, recorded 137.1; approach 145 to 170 kt, recorded 158.1), a 10,000 tick takeoff limit and 18,000 tick
+run (`TAKEOFF_TICKS_MAX`, `TAKEOFF_RUN_TICKS`) and Greece airport 1 (`THEATER_FOR`). `ai.py` adds
+`ai-heavy-takeoff-tu95-gre-a1` and `ai-heavy-land-tu95-ukr-a2` (90,000 ticks; the landing tolerated off-pavement ticks like
+the B-52's until T95-9, 2026-11-16, which closed its taxi-in: it now demands the pavement). Results: the
+[variety flight baseline](../baselines/variety-flight.md#tupolev-tu-95-bear-h-validation-2026-11-16).
+
+Update (MF1-8, 2026-11-11): the Mirage F1 results, clean and with the default load,
+with the full-stick pull by fuel against the Mirage 2000, the Gripen, the F-5E and
+the F-16A, are in the
+[variety flight baseline](../baselines/variety-flight.md#mirage-f1-validation-2026-11-11);
+`mf1` joins the liftoff, approach and internal-fuel tables of `flight.py` (the
+windows depend on the open default-load decision).
+
+Update (TOR-8, 2026-11-11): the Panavia Tornado IDS results, clean and with the
+default load, with the full-stick pull by fuel against the F-15E, the F-5E, the
+Gripen and the Mirage F1, are in the
+[variety flight baseline](../baselines/variety-flight.md#panavia-tornado-ids-validation-2026-11-11);
+`tornado` joins the liftoff, approach and internal-fuel tables of `flight.py`
+(fitted windows 135 to 165 kt and 140 to 175 kt). Update (TOR-13, 2026-11-12):
+`tornadoc` (the Tornado IDS (Clean), the Tornado without its pods and jammer)
+joins the same tables and the variety, liftoff and approach scenarios with the
+earlier Tornado's recorded figures; `flight-countermeasures-tornado-boz`,
+`flight-countermeasures-tornado-boz-sweep67` and
+`flight-countermeasures-tornadoc-none` (`--countermeasure-preview 2`) check
+that the Combat version's chaff and flares are at the BOZ-107's aft face
+(the `Countermeasure outlet:` and `Countermeasure origin:` lines) at the
+default speed and at 650 kt, and that the Clean version carries and releases
+none.
+
+Update (B2-8, 2026-11-15): the B-2 (`b2`) joins the variety, liftoff, retail-stall and
+approach scenarios of `flight.py` (fitted windows 140 to 165 kt liftoff and 140 to 170 kt
+approach, recorded 158.1 and 166.2 kt at the 373,000 lb default load; the approach
+scenario flies 100,000 lb of fuel, the `--flight-fuel` cap, because 65 percent of the
+B-2's 167,000 lb tank is over it). `performance_probe` gained `PROBE_CLIMB=KEAS,MACH` (a
+bomber's climb on a constant equivalent airspeed, its pitch held by a speed integrator),
+`PROBE_ONLY=brake` (idle deceleration with and without the airbrake) and
+`PROBE_TURN_MACH`. Evidence: the
+[variety flight review](../formats/aircraft-variety.md#b-2-flight-review-b2-8-2026-11-15).
+
+Update (F117-8, 2026-11-15): the F-117A (`f117`) joins the liftoff, retail-stall and approach
+scenarios of `flight.py` (it was already in `VARIETY_AIRCRAFT`): fitted windows 155 to 185 kt
+liftoff and 150 to 180 kt approach, recorded 177.2 and 166.2 kt at the 52,000 lb default
+load, an internal fuel of 18,500 lb (the approach flies 65 percent, 12,025 lb) and the
+ordinary takeoff allowance. Evidence: the
+[F-117 flight review](../formats/aircraft-variety.md#f-117-flight-review-f117-8-2026-11-15).
+
+Update (B1B-8, 2026-11-16): the B-1B (`b1b`) joins the variety, liftoff, retail-stall and approach scenarios of
+`flight.py` (fitted windows 155 to 185 kt liftoff and 145 to 170 kt approach, recorded 168.5 and 166.2 kt at the 477,000 lb
+default load; an internal fuel of 265,274 lb, the approach flying 65 percent of it, 172,428 lb; a 7,000 tick takeoff
+allowance; Athens, GRE 1, because Simferopol's 5,532 ft is shorter than the 5,472 to 5,671 ft run). The AI lane gains
+`ai-heavy-takeoff-b1b-gre-a1`, `ai-heavy-land-b1b-ukr-a2` and `ai-merged-airfield-b1b-wing2`
+([lane-ai](lane-ai.md)). Evidence: the
+[B-1B flight review](../formats/aircraft-variety.md#b-1b-lancer-flight-review-b1b-8-2026-11-16).
+
+Update (F111-8, 2026-11-16): the F-111F (`f111`) joins the liftoff, retail-stall and approach
+scenarios of `flight.py` (it was already in `VARIETY_AIRCRAFT`): fitted windows 150 to 190 kt
+liftoff and 140 to 175 kt approach, recorded 171.8 kt after 2,944 ft at the 99,999 lb default
+load and 166.2 kt (the model's cap) for the approach at 65 percent fuel (21,231 lb), an internal fuel of 32,663 lb and the
+ordinary takeoff allowance. Two AI scenarios join the BMB-AI set, `ai-heavy-takeoff-f111-gre-a1`
+(a wing of two at Athens at the default load: taxi, takeoff, climb-out to `Airborne`, flying on) and
+`ai-heavy-land-f111-ukr-a2` (sent home with 16,000 lb of fuel and the stores: lands at 175 kt or
+slower at Simferopol, rolls out, parks on the pavement); the F-111F's flaps-up minimum is above
+190.5 kt at those weights, so the BMB-AI flaps law and climb-out wait apply and pass unchanged.
+The wing's sweep rate (3 degrees a second) is covered by Rust tests (`swing`, `live`,
+`ai_wings`, `f111_animation`, and `live_checkpoint` for a restore mid-sweep stepping on identically), not by a scenario: no check line shows the sweep. Evidence: the
+[F-111F flight review](../formats/aircraft-variety.md#f-111f-flight-review-f111-8-2026-11-16).
 
 `flight-variety-gcurve-*` sweeps the full-stick G limit of the seven transports
 and airliners from 100 to 750 kt at 5,000 ft (`--maneuver gcurve`). Once the
@@ -146,12 +256,12 @@ weapon slice adds its attack kind as a submodule of `crates/tore-app/src/a2g_run
 | `a2g-rocket-pod` | An A-4E's two LAU-61 pods tapped three times, held for a second and held until empty; two LAU-10 pods held for two seconds | 38 rockets in the pods, one a press; four or five in a second held, a quarter second apart on the game's quarter-second clock; all 38 when held on; the LAU-10 pods hold 8 and fire one however long the trigger is held ([rockets](../spec/air-to-ground.md#rockets)) |
 | `a2g-rocket-smoke` | An A-4E's LAU-61 pod held for a second over `~QUCOL` | The `motors` line: rockets whose motors lit, and missile smoke puffs in the air while they fly (bug B6: rockets have no seeker and smoked nothing before; [smoke](../spec/damage-smoke.md)) |
 | `a2g-gun-key` | `--a2g-run --attack strafe`: an A-4E with an Mk 82 selected, Tab held for two seconds, the trigger never pressed | the gun fires a burst and its ammunition falls round for round, about one round in three a tracer, the selection stays on the bomb, the bomb stays on its pylon ([the gun key](../spec/air-to-ground.md#the-gun-key)) |
-| `a2g-cluster` | Over `~QUCOL` (scenario file [`a2g_cluster.py`](../../tools/battery_scenarios/a2g_cluster.py), attack kind `cluster`): an A-4E CBU-87 and Mk 20 from a level pass and an F-4B RBK-500 from a 30 degree dive | The burst is the type 18 family with no crater; a vehicle inside the record's splash (2,200, 1,600 and 2,500 ft) loses the record's damage times 70 percent, falling in a line to nothing at the edge, and one outside loses none; the 28 bomblet flashes the renderer derives are the same on every derivation, inside 1,200 ft of the burst and start within its first half second ([cluster flashes](../spec/ordnance-presentation.md#cluster-bomb-flashes)) |
+| `a2g-cluster` | Over `~QUCOL` (scenario file [`a2g_cluster.py`](../../tools/battery_scenarios/a2g_cluster.py), attack kind `cluster`): an A-4E CBU-87 and Mk 20 from a level pass and an F-4B RBK-500 from a 30 degree dive | The burst is the type 18 family with no crater; a vehicle inside the record's splash (2,200, 1,600 and 2,500 ft) loses the record's damage times 70 percent, falling in a line to nothing at the edge, and one outside loses none; the 28 bomblet flashes the renderer derives are the same on every derivation, inside 1,200 ft of the burst and start within its first half second ([cluster flashes](../spec/ordnance-presentation.md#cluster-bomb-flashes)); the fitted dispense draws two dispenser halves and bomblet bodies over the same burst, repeatable from the burst's place and inside the pattern ([cluster bomb dispense](../spec/ordnance-presentation.md#cluster-bomb-dispense)) |
 
 `a2g-catalog` (menus lane, [`a2g_catalog.py`](../../tools/battery_scenarios/a2g_catalog.py))
 runs `--validate-ordnance`, whose audit covers the air-to-ground records on the Load
 Ordnance page and the Cheat-only novelty bombs: the normal and Cheat catalogs are checked
-against the station rules on all 36 aircraft, and Boulder and Moose must have no capacity,
+against the station rules on all 70 aircraft (45 when this was written), and Boulder and Moose must have no capacity,
 be refused and fail validation without Cheat loading ([novelty
 rule](../spec/ordnance-presentation.md#novelty-bombs-are-cheat-only)).
 | `a2g-laser-self` | `--attack laser` over `~QUCOL`: an F-16C designates a T-80 from the A-G page (T), its Pave Spike lases automatically with the GBU-10 selected, and the bomb is released from 15,000 ft at 480 kt on the HUD's IN RNG cue; again with Ctrl+L turning the laser off 20 s after the release | The bomb leaves at 90 percent of the speed, guiding on aircraft 0's spot from inside its reach, its time to impact counts down, and it destroys the tank; with the laser off it goes from guiding to blind, falls and misses, and the tank is unhurt ([the laser](../spec/air-to-ground.md#the-laser)) |
@@ -169,6 +279,10 @@ rule](../spec/ordnance-presentation.md#novelty-bombs-are-cheat-only)).
 | `a2g-harm-bore` | Over `~QVRDRI` (seed 4, heavy defenses): an F-4G's AGM-88 with nothing designated, at an SA-6 battery's Straight Flush at ace and at novice experience | The HUD cue lists several emitters with the radar as the BORE candidate; the HARM leaves in BORE at it; the ace radar shuts down within 10 nm and the HARM keeps homing, locked, and kills it; the novice radar stays on and dies |
 | `a2g-harm-page` | The same F-4G on the HARM page (M), T to the Straight Flush | The designation turns the cue to CUED; the HARM leaves in CUED at the radar and kills it |
 | `a2g-antiship` | Over `~QUSFLT`: an F/A-18D's AGM-84A and a Rafale's AM-39 at the Krivak designated on the A-G page | Launched midcourse at the Krivak, the seeker goes active on it and it is hit |
+| `a2g-antiship-b52` (B52-6, 2026-11-15) | Over `~QUSFLT`: two AGM-84E from the B-52's underwing pylons (`--station 1 --count 2`) at the Krivak designated on the A-G page through the B-52's radar | Designated, launched at the Krivak, the ship is hit |
+| `a2g-antiship-tu26` (T26-6, 2026-11-16) | Over `~QUSFLT`: two AS-16 from the Tu-26's outer glove row (`--station 3`) and two from its belly bay (`--station 4`) at the Krivak designated on the A-G page through the Tu-26's radar | Each designated, launched at the Krivak, the seeker goes active, the ship is hit |
+| `flight-b52-tail-gun` (B52-6, 2026-11-15) | `--aircraft f22 --probe-enemy-aircraft b52 --probe-enemy-skill ace --probe-geometry rear --separation 1 --probe-guns --ai-probe-ticks 3000`: a scripted F-22 closes on two AI B-52s from behind | The debrief's `enemy_gun=hits/shots` shows the B-52's slewed M61 firing astern and reaching the F-22 (shots above zero, hits above zero) |
+| `flight-tu26-tail-gun` (T26-6, 2026-11-16) | The same probe against an AI Tu-26 (`--probe-enemy-aircraft tu26`) | The Tu-26's slewed `T23_1.JT` fires astern at the F-22 (shots above zero, hits under 35 percent of them: 4 of 253) |
 | `a2g-sarh` | Over `~QUCOL`: a MiG-23's AS-7 on a tank designated on the A-G page, then the same with the A-G page turned off two seconds after launch | On the track it kills its tank, never unguided; with the page off it loses its target for good (status Lost, unguided) and the tank is not hit |
 | `a2g-sarh-uncued` | A MiG-23 AS-7 released at 0.5 seconds with no A-G track; the page opens at 3 seconds and designation follows | Initial targetless Search without permanent disablement, then Locked on later illumination; `--attack sarh-uncued` uses ordinary player controls |
 
@@ -205,8 +319,11 @@ with `--defenses AAA SAM` and `--surface-seed N` as before.
 | `--buddy ID` | A second seat flies aircraft ID as a buddy (slice ST-L): a scripted pass 1 nm ahead of the striker, 3,000 ft right and 1,000 ft higher, which designates the nearest ground object with Ctrl+X and lases it by hand (Ctrl+L); the striker is ordered onto what it designated and chooses its own store. A striker with no designator drops on the buddy's spot (`spot_owner` on the RELEASE line). `--buddy` with `--buddy-ai` on the player-side `--attack laser` run is the other way round: the AI flies the buddy, is given the wing order's call and lases for the seat's bomb |
 | `--order KIND` | Wing orders: a seat leads a two-ship wing on the pass, designates the target, and gives the wingman (the striker) the order `--order-at S` seconds in (5 by default). Kinds: `engage-my-target`, `engage-from-formation`, `attack-on-contact`, `protect-me`, `disengage`, `bug-out`, `land-selected`, `sort`, and the strike round's `engage-ir-laser` (Alt+F), `engage-class` (Alt+W) and `lase-my-target`. The order is the seat's own command: the world reads the ground target from the seat's designation and its targeting sight, and the wingman takes it or refuses. The driver does not give the wingman its target in an order run, the order does |
 | `--quick-wing` | A Quick Mission's own strike wing: friendly wing 2 is two of `--aircraft`, nobody flies or orders it, and the mission's default role (bomber-class aircraft strike when a ground target is set) sends it. `ROLE` reports the role it was given |
+| `--quick-wing-load` (FOLLOW-THROUGH) | With `--quick-wing`: the wing mate is fitted with the striker's store as well, in place of its default load |
+| `--sole-store` (FOLLOW-THROUGH) | Every station but the fitted one and the guns is emptied, so the fitted store is all the striker has to attack with (its winchester). Also for `--a2g-run` player kinds |
 | `--render OUT.png --render-at S` | One offscreen picture of the striker and its target `S` seconds into an AI run, the chase camera on the target line (slice ST-F) |
 | `--offset FT` | The striker starts this far right of the pass line (negative: left), for the first-pass convergence runs |
+| `--steer-trace` | Every 0.1 s, an `ai-strike: STEER` line: heading, ground track, asked heading, bank, roll stick, airspeed, activity and the bomb cue's offset from the aim along and across the track (`cue=along,across`, feet), for line-up measurements (LINEUP, 2026-12-21). Since 2026-12-21 (flat rudder turns) also the pedal, `yaw=` |
 | `--sead-at S` | A stand-in for a SEAD flight (slice H4): every hostile SAM and gun site but the target is destroyed `S` seconds into the run (`SEAD t= killed=N`), so a helicopter holding off can be seen to resume |
 | `--sead-site ID` | With `--sead-at` or `--sead-after-shot`: the stand-in destroys only this site (repeatable, the id as the SITE lines name it), so a site the helicopter has not met yet stays in place, for laying out an ambush after a resume |
 | `--sead-after-shot S` | The SEAD stand-in goes in by the shot, not the clock (2026-10-29): `S` seconds after the first round one of the `--sead-site` sites (any site when none is named) launches at the striker, they are destroyed (`SEAD t= killed=N`). For an ambusher whose second round, 10 s after its first, would hit as well. Not with `--sead-at` |
@@ -215,6 +332,9 @@ with `--defenses AAA SAM` and `--surface-seed N` as before.
 | `--terrain-map RADIUS_FT,STEP_FT` | Before the first tick prints the ground height on a grid round the target, north row first (`TERRAINMAP` and `TERRAIN` lines, whole feet; a step of at least 100 ft) |
 | `--terrain-nodes RADIUS_FT` | Before the first tick prints the ground height at every node of the imported terrain lattice (8,192 ft apart; the ground between nodes is interpolated from them) within that radius of the target: a `TERRAINNODES` header with the first node's numbers and the grid size, then one `NODE` line per row from the south. For working out sight lines exactly |
 | `--follow-egress` | After the last impact the run goes on, within `--seconds`, until the striker egresses, and settles from the EGRESS line, so its way out is seen (slice HF1) |
+| `--follow-through` (FOLLOW-THROUGH, 2026-12-27) | The run goes on, within `--seconds`, until the striker's strike is over (home, or taken back by the mission) and no round of its flies, and settles 20 s from there, so a watch, a second shot, the next target and the egress are all seen. It replaces `--follow-egress`'s end when both are given |
+| `--site-pass` | Reports how near the striker flew to each hostile SAM site (`SITEPASS id= name= closest_ft=`, horizontal, a quarter-second sample) and how far it was from the nearest one when its bay doors moved (`BAY ... sam_ft=`), for the stealth rings (SAM-3, 2026-11-16) |
+| `--ecm-failed` (RADAR-MERGE, 2026-11-17) | The striker starts with its ECM lost, as damage leaves it: no jammer on its combat row, so it neither jams nor plans its rings with a jammer (an `ECM t=0.000 failed=yes` line). With `--site-pass` every run also prints `SITERING t= id= name= clean_ft= ring_ft= jammer=yes|no` when its picture first holds a hostile SAM site's ring or the ring moves by 100 ft: the ring it plans with and the same with its jammer off |
 | `--follow-threat` | After the last impact the run goes on, within `--seconds`, while a helicopter keeps out of a ring it means to come back from (its latest THREAT is `threat_leave`, or it is holding off), so the resume is seen (slice H2); after a resume it goes on until the next release (slice HF1) |
 | `--mission-altitude FT` | The Quick Mission altitude setting (5,000, 10,000, 20,000 or 40,000 ft), the airborne height a heavy bombs from |
 | `--station N` one past the last | With `--load`, adds an internal bay there: a heavy with no ground station (the C-130) can carry bombs for the level run |
@@ -235,10 +355,12 @@ Every line starts `ai-strike:` and is `key=value` words (the battery reads them 
 | `TAKEBACK` | A `--take-back`: what the human finds (designation, station, mode, laser hand setting, rounds left on the store) |
 | `ACTIVITY name=...` | What the AI says it is doing, each time that changes |
 | `PHASE name=...` | The striker's strike phase (Ingress, Attack, Lase, Exit, TurnBack, Wait, Defend, Home, HoldOff), each time it changes |
+| `MATE plane=N phase=...` (FOLLOW-THROUGH) | A wing mate of the striker (its side and wing) whose strike phase changed, so a run sees each member done (`Egress`, waiting outside the rings) and home. Since FOLLOW-THROUGH `PHASE` also names `Assess` (the watch) and `Egress` |
+| `SITEHOME id= name= closest_ft=F` (SAM check, 2026-12-27) | With `--site-pass`, at the end of the run: how near the striker flew to each hostile SAM site once its strike was over (home, or the strike dropped), a quarter-second sample; `SITEPASS` covers the strike only, as the ground picture it samples with may be gone after it |
 | `TARGET target=T phase=P` | The striker's strike target, each time it changes, with the phase it changed in: an early retarget (a target killed before the pass released, John, 2026-10-28) changes it inside `Attack` |
 | `COMMIT open=yes\|no release_s=S held_defence=yes\|no held_at=T\|none` | The committed-to-release window (John, 2026-10-28) opened or closed: the estimated seconds to the release (`none` once the pass has ended or released, or while the cue is not closing on the aim) and, on closing, whether a missile or gunfire defence was pending while it was open (one the window held back) and when it was first seen (`held_at`, the run's seconds) |
-| `THREAT decision=D target=T ring=R words="..."` | A helicopter's threat decision (slice H4): `threat_hold_off`, `threat_resume`, `threat_retarget`, `threat_home` or `threat_leave`, the target it concerns and the ring that blocked it (a defence's id, `0x0` for an ambush); the replay records each as an `ai.strike` event. Followed by a `RINGS` line |
-| `RINGS n=N rings=id:radius:from_target,...` | The threat rings a helicopter knows (slice H4), with each `THREAT` line and each `PHASE` change of a helicopter: the defence's id, the ring's radius and its distance from the target, feet |
+| `THREAT decision=D target=T ring=R words="..."` | A helicopter's threat decision (slice H4): `threat_hold_off`, `threat_resume`, `threat_retarget`, `threat_home` or `threat_leave`, the target it concerns and the ring that blocked it (a defence's id, `0x0` for an ambush); the replay records each as an `ai.strike` event. Followed by a `RINGS` line. Since SA6-ABORT (2026-12-19) a fixed-wing striker's defended target too: `threat_retarget` or `threat_home` |
+| `RINGS n=N rings=id:radius:from_target,...` | The threat rings a helicopter knows (slice H4), with each `THREAT` line and each `PHASE` change of a helicopter: the defence's id, the ring's radius and its distance from the target, feet. For a fixed-wing striker (SA6-ABORT, 2026-12-19) the rings it plans with, sized for its own echo |
 | `HOLDOFF` | Every ten seconds of a hold-off (slice H4): seconds held, distance from the hold point, height above the ground and range to the target |
 | `NOLAZE decision=manual or rtb` | A striker with laser stores and no laser support decided (slice ST-G): `reason` (`no_laze_manual` or `no_laze_rtb`), the store, station and target, and the `words` on the radio. Once |
 | `SITE` | Once, after `setup`: each standing hostile SAM or gun site of the mission (id, name, class `SAM` or `AAA`, hit points) and its horizontal distance from the target (`target_ft`) and from the start (`start_ft`), for reading a defended run (slice ST-H) |
@@ -291,7 +413,78 @@ adds order kinds.
 | `ai-strike-rockets-popup`, `ai-strike-rockets-dive` | An A-4E's LAU-61 pop-up and dive at skill 2 on `~QUCOL` | Rockets released, within the circle limits with 250 ft of rocket spread |
 | `ai-strike-snakeye` | An A-4E's Mk 82 Snakeye laydown at skills 1 and 2 | Released under 1,000 ft with a lead on the column, within the circle limits |
 | `ai-strike-heavy-level` | A C-130 with an added bay of eight Mk 82 on `~QUFACT`, `--mission-altitude 10000`, starting at 7,000 ft 8 nm out | Released at 9,500 ft or more (the floor is the mission height, not the 5,000 ft base), no lead on the standing factory |
+| `ai-strike-f117` (slice F117-9, 2026-11-15) | An F-117A on a GBU-27 from the left bay station against the Ukraine armored column (`--aircraft f117 --load PAVEWA3 --station 0`), then as a Quick Mission wingman on the factory (`--quick-wing`) | PROFILE level only (no dive, no pop-up), released at 4,500 to 5,500 ft, the bomb guiding on the F-117's own IRADS spot, 150 ft or less from the tank and the tank destroyed (the first run), the wingman given the Strike role (the second), EGRESS, not lost |
+| `ai-strike-heavy-level` update (B2-9, 2026-11-15) | The same run | Its eight bombs now leave as a stick (a quarter second apart), not one a pass |
+| `ai-strike-heavy-level` update (flat rudder turns, 2026-12-21) | The same run | Each bomb after the stick's first may land as much farther from the target as the C-130 flew between the first release and its own (`stick=True`): the stick is about 450 ft long, so the eighth bomb was held to the circle alone and passed at 507 ft of the 526 allowed only on its scatter draw. The flat turns moved the release one tick (8 ms) earlier, every bomb drew a new scatter, and the eighth landed at 531 ft; the first bomb's miss went from 227 to 204 ft |
+| `ai-strike-b2-stick` (B2-9) | An AI B-2 (Heavy) on `~QUCOL` at 20,000 ft, 12 nm out, 32 Mk 82 in the left bay | Eight releases 0.25 s apart from the grid's first eight places (the new `ai-strike: ORIGIN` lines: right, up and forward of the aircraft), all inside the left opening, no two from one place, release above the 15,000 ft threat floor, an impact, egress, not lost |
+| `ai-strike-b2-climb` (B2-9) | The same B-2 starting at 5,000 ft 30 nm out | Releases at 9,000 ft or more, never below 4,000 ft above the ground, an impact, egress, not lost |
+| `ai-strike-b2-paveway` (B2-9) | The B-2's Paveway III row | The release leaves the left bay's first Paveway place (-7.28, -1.79, 6.67), kills the tank, egress |
+| `ai-strike-b52-stick` (B52-9, 2026-11-16) | An AI B-52 (Heavy) on `~QUCOL` at 20,000 ft, 12 nm out, nine Mk 82 in the forward bay row (`--station 2 --count 9`) | The doors open before the first bomb (a `BAY` line), eight releases 0.25 s apart each with `bay=1.00`, from the row's first eight places (4 abreast, outermost first, bottom tier first: right -1.95, 1.95, -0.65, 0.65 ft, up -5.29 then -3.98, forward 13.87), the doors read shut 1.5 to 6 s after the last, an impact, egress, not lost |
+| `ai-strike-b52-pylon` (B52-9) | The same B-52 with six Mk 82 on the wing pylons (`--station 1 --count 6`) | Six releases 0.25 s apart from the two beams, left and right alternating (right -15.96, 15.96, -18.70, 18.70, -17.33, 17.33 ft, up 2.4, forward 10.33), every `bay=0.00` and no `BAY` line, an impact, egress, not lost |
+| `ai-strike-b52-quick-wing` (B52-9) | A Quick Mission with the Ukraine factory as the ground target and a B-52 wing (`--quick-wing --station 2 --count 9`) | `ROLE strike`, the same bay stick of eight with the doors open for it at the 5,000 ft heavy floor, egress, not lost |
+| `ai-strike-b52-quick-wing`, `ai-strike-tu160-quick-wing`, `ai-strike-tu95-quick-wing` since FOLLOW-THROUGH (2026-12-27) | The same Quick Mission wings with `--quick-wing-load`: the wing mate carries the Mk 82 too | With its default stand-off load the mate fires one round a factory and those cover every factory, so the Mk 82 striker had nothing left to bomb (0 releases, measured 2026-12-27; the Tu-160 then went home and was lost landing at 377.7 s). Fitting the mate with the same store keeps these runs on the stick; the checks are unchanged |
+| `ai-strike-wing-home-together` (FOLLOW-THROUGH) | The B-52 quick wing with the mate's default AGM-84E (`--quick-wing --station 2 --count 9 --follow-through`, 600 s) | The mate fires one Harpoon a factory and those cover every factory, so the Mk 82 B-52 releases nothing; `ROLE strike`; the winchester mate waits (`MATE ... phase=Egress`) at least 1 s while the striker is still on the strike, and both go home on the same step |
+| `ai-strike-tu160-antiship`, `ai-strike-tu95-antiship`, `-antiship-beams`, `ai-strike-tu26-as16` since FOLLOW-THROUGH (2026-12-27) | As before | Two AS-16 leave 0.25 s apart (what the Krivak needs: 350 of its 500 hit points each), both hit and the Krivak is destroyed; before, one hit and left it with 150. `ai-strike-stealth-sa6`: the F-117 now watches its Maverick from outside the 18,000 ft ring it plans with instead of flying its exit over the SA-6 |
+| `ai-strike-b52-antiship` (B52-9) | An AI B-52 with two AGM-84E on the pylons (`--station 1 --count 2`), 15 nm from the Ukraine surface fleet's Krivak at 20,000 ft, 60 s | One Harpoon leaves each wing (right -17.33 and 17.33 ft, up 2.3, forward 10.33), the doors never move, both hit the Krivak and it is destroyed. The run stops at 60 s: after the kill the AI searches on and is lost at about 137 s within 8,000 ft of the fleet (cause not traced) |
+| `ai-strike-b52-quick-agm84` (FOLLOW-THROUGH, 2026-12-27) | John's replay of 2026-12-24: a Quick Mission B-52 wing on the Ukraine factories, the driver's B-52 with twelve AGM-84E (`--quick-wing --station 1 --count 12 --follow-through`) | One round at each factory it takes, each at a different factory and at least 0.2 s apart (the replay fired eleven at one in 0.5 s), every round destroys its factory, home after its last release with nothing released after, and its wing mate home on the same step |
+| `ai-strike-follow-miss` (FOLLOW-THROUGH) | An F-15E with four AGM-65G on `~QUCOL` from 14 nm, a lone 2S6 (`--defenses 0 1 --surface-seed 8`) that `--sead-at 45` destroys after the first release | One Maverick, the watch (`Assess`) with no second release, the Maverick misses (about 1,046 ft), a turn back at the miss, a second pass (`pass=2`) whose Maverick kills the tank, then home |
+| `ai-strike-winchester-ff` (FOLLOW-THROUGH) | Two runs with `--sole-store`: a B-52 with one AGM-84E on the Ukraine factory from 12 nm at 20,000 ft, and a B-52 with two on the Krivak from 15 nm | Winchester on fire-and-forget rounds: with no ring known, home within 1 s of its release and no egress; inside the fleet's rings, the egress within 1 s of its last release, then home; neither stays on the strike (no Exit, TurnBack, Attack or Assess after), and both late kills are counted |
+| `ai-strike-winchester-laser` (FOLLOW-THROUGH) | An F-16C with one GBU-10 and nothing else (`--sole-store`), its Pave Spike, 6 nm from `~QUCOL` at 15,000 ft | It lases its own spot from the release to the impact, then goes home within 1 s: no exit and no turn back; the tank dies |
+| `ai-strike-heli-follow` (HELICOPTER FOLLOW-THROUGH, 2026-12-27) | Two runs with `--sole-store --follow-through` on `~QUCOL` from 4 nm at 1,500 ft and 120 kt: a Mi-24 with one AT-2, and a Mi-24 with two AGM-65G (`--station 1`) | AT-2: one release and impact, the exit only after the impact (guided to impact), no turn back or attack after it (home from the exit's end), home; AGM-65G: one release (the T-90 needs one), the exit within 1 s of it (no guiding hold), the kill, home. Neither lost. Before, the AT-2 Mi-24 turned back over the column winchester |
+| `ai-strike-b52-defended-mk82` (SAM check, 2026-12-27) | A B-52 with nine Mk 82 (`--station 2 --count 9`) at 20,000 ft from 20 nm on `~QUCOL`, the lone SA-6 4,000 ft beyond the target (the `ai-strike-stealth-sa6` layout), 300 s, `--site-pass` | No release; its first THREAT is `threat_home` on the SA-6, before the SA-6's first SHOT; not lost. It learns the SA-6 at 91 s when locked, 65,500 ft from it, inside the 69,500 ft ring it plans with; before, it pressed on and was shot at from 62,617 ft |
+| `ai-strike-b52-2s6` (SAM check, 2026-12-27) | A B-52 at 20,000 ft from 14 nm on `~QUCOL` with the lone 2S6 of seed 8 (`--defenses 0 1 --surface-seed 8`), `--site-pass`: four AGM-65G (`--station 1`, `--follow-through`), then nine Mk 82 (`--station 2`, `--follow-egress`), 300 s | It sees the 2S6 at 50 s, about 46,600 ft from it, outside its 23,600 ft ring. AGM-65G: every PLAN and the release outside the ring (35,000 and 33,491 ft), the kill, SITEPASS outside the ring (24,956 ft). Mk 82: no release, first THREAT `threat_home` on the 2S6, SITEPASS outside the ring (46,721 ft). Neither lost. Before, the Mk 82 run bombed from 21,931 ft and passed 3,544 ft from the 2S6 |
+| `ai-strike-b52-2s6` since the SAM check corrections (2026-12-27) | Three runs: AGM-65G at 20,000 ft, then nine Mk 82 at 20,000 ft, then nine Mk 82 at 9,000 ft | AGM-65G as above. Mk 82 at 20,000 ft, above the 2S6's 9,500 ft launch ceiling: releases (eight, from 21,931 ft), no `threat_home`, no SHOT from the 2S6. Mk 82 at 9,000 ft: no release, first THREAT `threat_home` on the 2S6, SITEPASS outside the ring (50,962 ft). None lost |
+| `ai-strike-defended` since the SAM check (2026-12-27) | As before | The F/A-18D sees the column's SAMs in its first seconds and calls `threat_home` at 6 s; no release (loss allowed). Before, it flew the pop-up, released and defended |
+| `ai-strike-defended` since the SAM check corrections (2026-12-27) | As before | The defended-target rule is for heavies only: the F/A-18D flies its pop-up, releases and defends, as before the SAM check (the original row above) |
+| `a2g-ripple-taps` (BMB-AI2) | The human trigger on the B-52's forward bay row (`--a2g-run --attack release`, 8 one-tick presses of a Mk 82 row at 0.2, 0.1 and 0.05 s apart, faster than the doors open) | Eight releases each (4, 1 and 1 before): a press made while the doors open is held and fires when they are open |
+
+| `ai-strike-b1b-mid` (B1B-9, 2026-11-16) | An AI B-1B (Heavy) on `~QUCOL` at 20,000 ft, 12 nm out, 20 Mk 82 in the intermediate bay (`--station 1 --count 20`) | The doors open before the first bomb (a `BAY` line), eight releases 0.25 s apart each with `bay=1.00`, from that bay's first eight places (4 abreast, outermost first, bottom tier first: right -1.95, 1.95, -0.65, 0.65 ft, up -0.62 then 0.68, forward 19.97), every release from station 1, the doors read shut 1.9 s after the last, an impact, egress, not lost, the level profile |
+| `ai-strike-b1b-aft` (B1B-9) | The same B-1B with 20 Mk 82 in the aft bay (`--station 2 --count 20`) | The same stick of eight from the aft bay's grid (forward -13.03 ft), station 2, doors open for it and shut after, an impact, egress, not lost |
+| `ai-strike-b1b-quick-wing` (B1B-9) | A Quick Mission with the Ukraine factory as the ground target and a B-1B wing (`--quick-wing --count 20`) | `ROLE strike`, the forward bay's stick of eight with the doors open for it at 5,079 ft (the 5,000 ft heavy floor), egress, not lost, the level profile (the Heavy class the rule gives a 477,000 lb record) |
+| `ai-strike-tu160-stick-12nm` (T160-9, 2026-11-16) | The 12 nm start T160-8 moved to 10 nm: an AI Tu-160 on `~QUCOL` at 20,000 ft, 12 nm out, six Mk 82 in the forward bay row | The same checks as `ai-strike-tu160-stick`: six releases from the grid's places with the doors open, impacts, egress. The doors were never the cause of the lost pass: the column's corner and the heavy cue pointing (gain 0.4, damping 3 s) were |
+| `ai-strike-tu160-stick-12nm-factory` (T160-9) | The same 12 nm pass over the standing Ukraine factory (`QUFACT`) | The same checks: doors open 0.5 s before the first release, six releases, egress |
+| `ai-strike-tu160-aft` (T160-9) | Six Mk 82 in the aft bay row (`--station 1 --count 6`), 10 nm | Six releases from the aft row's places (right -1.95, 1.95, -0.65, 0.65, then -1.95, 1.95; up 0.72; forward -5.60 then -13.15), doors open, impacts, egress |
+| `ai-strike-tu160-quick-wing` (T160-9; LINEUP, 2026-12-21) | A Quick Mission with the Ukraine factory as the target and a Tu-160 wing (`--quick-wing`), 600 s | `ROLE strike`, the forward row's six Mk 82 at the 5,000 ft heavy floor, doors open, egress, not lost. Since LINEUP the wing's other Tu-160 destroys the factory at 305 s, so the stick falls on the template's next target (515 s; 324 s on the factory before) |
+| `ai-strike-tu160-as16-tank` (T160-9) | An AI Tu-160 with its AS-16 (`--load AS16`), 10 nm from the column's T-90 at 20,000 ft | One AS-16 from the forward row's first place (right -1.59, forward 38.61), released at 20,000 ft or more of slant range, impact, T-90 killed. Before T160-9 the AI never fired it |
+| `ai-strike-tu160-antiship` (T160-9) | The same AS-16 against the Krivak of the Ukraine surface fleet (`QUSFLT --unit`), 15 nm, 115 s | One AS-16 leaves the forward row at 27,500 ft, hits the Krivak (47 ft, 150 of 500 left); the run stops before the fleet shoots the Tu-160 down at 119 s |
+| `ai-strike-f111-laser` (F111-9, 2026-11-16) | An AI F-111F (Attack class) on `~QUCOL` at 5,000 ft with the GBU-28 of the inner wing pylon (`--station 0`) | Level pass, the F-111F lases (its Pave Tack and fixed laser), one release from the held wing's cell (-8.41, -0.50, 2.22 ft: the human's own, `a2g-release-origin-f111`), `guided=Guiding` on its own spot, the tank killed, `bay=0.00` and no `BAY` line, egress, not lost |
+| `ai-strike-f111-pylon` (F111-9) | Three runs, a Mk 82 from rows 6, 7 and 8 (`--station 1`, `2`, `3`, `--count 2`) | One release a pass from (-11.71, -0.35, 1.11), (-15.28, -0.35, -0.08) and (-18.30, -0.35, -1.09), the doors never move, an impact, egress, not lost |
+| `ai-strike-f111-bay` (F111-9) | Two Mk 82 in the bay (`--station 4`; the Pave Tack gives way) | The doors open before the release (`BAY` open, 0.95 or more), one release from the shared grid's first place (-0.65, -2.59, 16.54), the doors read shut 1.5 to 6 s after, an impact, egress, not lost |
+| `ai-strike-f111-maverick` (F111-9) | The default load's four AGM-65G on the outer pylon pair (`--station 2 --count 4`) | One AGM-65G from (-16.13, -0.40, -0.08) on the fast high pass, the tank killed, the doors never move, not lost |
+| `ai-strike-f111-antiship` (F111-9) | Two AGM-84E on the outer pair (`--station 2 --count 2`), 15 nm from the Ukraine surface fleet's Krivak at 20,000 ft, 60 s | One Harpoon a wing (right -15.28 and 15.28 ft, forward -0.08), the doors never move, both hit and the Krivak is destroyed |
+| `ai-strike-f111-quick-wing` (F111-9) | A Quick Mission with the Ukraine column as the ground target and an F-111F wing (`--quick-wing`) | `ROLE strike`, the six retarded Mk 82 of station 1 in the laydown, six impacts, the target killed, egress, not lost. The factory is not used: the wingman is lost to its own bombs over a rise on the way (docs/formats/aircraft-variety.md, F111-9) |
+| `ai-strike-tu26-pylon` (T26-9, 2026-11-16) | An AI Tu-26 on `~QUCOL` at 20,000 ft, 12 nm out, six Mk 82 on the inner glove row (`--station 2 --count 6`) | Six releases 0.25 s apart from the two gloves alternating from the left (right -11.33, 11.33, -12.02, 12.02, -10.64, 10.64 ft, up -4.69 to -4.12, forward 4.33), the doors never move, six impacts, egress, not lost |
+| `ai-strike-tu26-quick-wing` (T26-9) | A Quick Mission with the Ukraine factory as the ground target and a Tu-26 wing (`--quick-wing --station 4 --count 8`) | `ROLE strike`, the bay stick of eight (`ai-strike-tu26-stick`'s cells) at 4,949 ft with the belly doors open before and shut after, the factory killed, egress, not lost |
+| `ai-strike-tu26-antiship` (T26-9) | An AI Tu-26 with two AGM-84E on the inner glove row (`--station 2 --count 2`), 15 nm from the Ukraine surface fleet's Krivak at 20,000 ft, 60 s | One Harpoon leaves each glove (right -11.33 and 11.33 ft, up -4.2, forward 4.33), the doors never move, both hit and the Krivak is destroyed (29 s). The Tu-26's own AS-16 is not flown by the AI at a ship (the T160-9 dependency, [AI strike spec](../spec/ai-strike.md)) |
+| `ai-strike-tu95-stick` (T95-9, 2026-11-16) | An AI Tu-95 (Heavy) on `~QUCOL` at 20,000 ft, 12 nm out, six Mk 82 in the belly bay (`--station 1 --count 6`) | The doors open before the first bomb (a `BAY` line), six releases 0.25 s apart each with `bay=1.00`, from the row's six places (right -1.95, 1.95, -0.65, 0.65 ft at 16.19 ft forward, then -1.95 and 1.95 ft at 8.64 ft; up -2.98), station 1, the doors read shut 1.5 to 6 s after the last, an impact, egress, not lost |
+| `ai-strike-tu95-quick-wing` (T95-9) | A Quick Mission with the Ukraine factory as the ground target and a Tu-95 wing (`--quick-wing --station 1 --count 6`) | `ROLE strike`, the same bay stick of six with the doors open for it at the 5,000 ft heavy floor, the factory killed, egress, not lost |
+| `ai-strike-tu95-antiship`, `ai-strike-tu95-antiship-beams` (T95-9, rewritten in round 7, 2026-11-16) | An AI Tu-95 with two AS-16 on the bay row (`--station 1`) or the wing beams (`--station 2`), 15 nm from the Ukraine surface fleet's Krivak at 20,000 ft, 135 s | The radar missile is selected (`SELECTION kind=RadarAgm`, the station asked for), one AS-16 leaves the row's cell from about 27,500 ft at about 108 s (the bay doors open for it on the belly bay, no door moving on the beams), hits the Krivak (150 of 500 left) and the Tu-95 is not lost. T95-9 pinned `no release` in 90 s; T160-9's shared fire range lifted that |
+| `ai-strike-tu26-as16` (round 7, 2026-11-16) | An AI Tu-26 with only the AS-16 loaded (`--load AS16`, its intake pair, station 1), 15 nm from the Krivak at 20,000 ft, 125 s | One AS-16 leaves the intake row's first cell (-6.33, -4.91, 9.67 ft) from 27,480 ft at 102 s with no door moving, hits the Krivak at 118.6 s (150 of 500 left), the Tu-26 is not lost |
+| `ai-strike-su34-bombs` (SU34-9, 2026-11-16) | An AI Su-34 (Fighter, one bomb a pass) on `~QUCOL` with a Mk 82 from row 6 (`--station 1`) then row 7 (`--station 2`), two runs | The level pass at 4,500 to 5,500 ft, one release from the named station leaving the cell a human's first press leaves from ((-4.50, -3.46, 6.15) and (-18.00, -1.78, -3.40) ft), no bay door moved, an impact inside the skill 1 limit, egress, not lost |
+| `ai-strike-su34-default` (SU34-9) | An AI Su-34 on its default load picks its own store (`--station 1 --choose-store`) | A laser store (the AS-14, `guided=Guiding` on its own spot), landed within 150 ft of the tank, the tank hurt, egress, not lost |
+| `ai-strike-su34-quick-wing` (SU34-9) | A Quick Mission with the Ukraine factory as the ground target and a Su-34 wing (`--station 1 --quick-wing`) | `ROLE strike` from the record's bomber class word, an AS-14 from station 1 guiding on the wing's own spot, landed within 150 ft, something destroyed, egress, not lost |
+| `ai-strike-su34-antiship` (SU34-9) | An AI Su-34 with two AGM-84E on its wing row (`--station 2 --count 2`), 15 nm from the Ukraine surface fleet's Krivak, 40 s | One Harpoon leaves each wing ((-18.00, -1.89, -3.40) and the mirror), both hit and the Krivak is destroyed, no bay door moves, not lost inside the window. The jet is shot down at about 52 s if the run goes on (the lone driver-flown wing flies on in formation: open) |
+| `ai-strike-stealth-sa6` (SAM-3, 2026-11-16) | A B-2, an F-117, a B-52 and an F-15E each strike `~QUCOL` with an AGM-65G, 14 nm out (`--from 14 --site-pass`), with one SA-6 left standing 4,000 ft beyond the target (seed 1's other sites moved 500,000 ft away) | The B-2 and F-117 release, kill and live; the B-2 makes a `PLAN` and stays outside its own 18,000 ft ring (`SITEPASS`) and opens its doors outside the 21,596 ft open-bay ring (`BAY ... sam_ft`); the F-117 flies over the site; the B-52 and F-15E, whose SA-6 ring is the whole 77,000 ft, make no plan and release nothing ([AI strike, update SAM-3](../spec/ai-strike.md#update-sam-3-2026-11-16-stealth-against-threat-rings)). Update (RADAR-MERGE, 2026-11-17): the B-2 plans with its jammer, so its rings are 10,537 and 12,456 ft (`SITERING ... ring_ft=10537 jammer=yes`), and those are what its pass and doors are checked against; the F-117's `SITERING` reads 18,000 with `jammer=no`. Update (SA6-ABORT, 2026-12-19): the B-52 and F-15E each make a `THREAT decision=threat_home` naming the SA-6 no later than its first launch (`SHOT`), plan and release nothing, and the B-52 is not lost ([AI strike, update SA6-ABORT](../spec/ai-strike.md#update-sa6-abort-2026-12-19-defended-targets)) |
+| `ai-strike-stealth-b2-bay` (SAM-3) | A B-2 with an AGM-65G in its bay and an SA-6 8,000 ft short of the target | Its usual release is between the closed-bay and open-bay rings, so it plans farther out (a `PLAN` past 29,500 ft), opens the doors outside the 21,596 ft ring, releases, kills and lives. Update (RADAR-MERGE, 2026-11-17): run with `--ecm-failed`, so the B-2 plans SAM-3's clean rings (`SITERING ... jammer=no`); with a working jammer they would be 10,537 and 12,456 ft, which no AGM-65G release can sit between |
+| `ai-strike-stealth-control-2s6` (SAM-3) | An F-15E (signature 100) with an AGM-65G against a target a lone 2S6 covers (seed 8) | Its plan and its release are outside the 26,000 ft full-size ring, it stays out of the 24,000 ft reach and is not lost: a signature-100 aircraft stands off as before |
+| `ai-strike-jammer-rings` (RADAR-MERGE, 2026-11-17) | A B-1B (Mk 82s in its bays, 20,000 ft) and an F-15E (AGM-65G) each run 14 nm at `~QUCOL` with the lone SA-6 4,000 ft beyond the target, 120 s, `--site-pass` | Each `SITERING` for the SA-6 says `jammer=yes`; the F-15E's ring is its clean one, the B-1B's is held to 55,996 ft, the range the SA-6 burns through its jammer at the worst aspect ([radar guide, RADAR-MERGE](../radar.md#update-radar-merge-2026-11-17-jammed-threat-rings)) |
+| `a2g-release-origin-b2` (B2-6) | The human trigger on the B-2's four bay rows (`--a2g-run --attack release`, 12 presses a Mk 82 row, 4 a Paveway row) | Each release leaves where it hangs: outermost first, alternating sides, front row before back, bottom tier first |
+| `ai-strike-tu160-stick` (T160-6, 2026-11-16) | An AI Tu-160 (Heavy) on `~QUCOL` at 20,000 ft, 12 nm out, the forward bay's six Mk 82 (`--aircraft tu160 --load MK82`) | Six releases from the grid's own places (four abreast at 45.73 then 38.18 ft ahead, -1.95 ft up), doors open for the release, an impact, egress, not lost; the cells equal the human's in `a2g-release-origin-tu160` |
+| `a2g-release-origin-tu160` (T160-6, 2026-11-16) | The human trigger on the Tu-160's bays (`--a2g-run --attack release`, 6 AS-16 a bay, 6 Mk 82 of the forward bay) | Each release leaves where it hangs: AS-16 three abreast (-1.59, +1.59, 0), forward row then back (38.61 and 22.66 ft forward, aft bay -12.73 and -28.68); Mk 82 four abreast |
+| `a2g-antiship-tu160` (T160-6, 2026-11-16) | Over `~QUSFLT`: an AS-16 from the forward bay (`--station 0 --count 6 --from 6`) at the Krivak designated on the A-G page through the Tu-160's radar | Launched CUED at the Krivak, midcourse then Pitbull, the ship hit (150 of 500 left) |
+| `flight-countermeasures-tu160` (T160-6, 2026-11-16) | `--live-fire --aircraft tu160 --jammer-on`, five chaff and three flares | The record's 99 chaff and 99 flares, 94 and 96 left |
+| `a2g-release-origin-tu26` (T26-6, 2026-11-16) | The human trigger on the Tu-26's AS-16 rows (intake pair, both glove pairs, the bay, `--a2g-run --attack release`) and the bay loaded with eight Mk 82 | Each release leaves where it hangs: left then right off the rails and pylons; the bay's AS-16 three abreast then the second tier, its Mk 82 four abreast in two rows (the AI's cells, `ai-strike-tu26-stick`) |
+| `ai-strike-tu26-stick` (T26-6) | An AI Tu-26 (Heavy) on `~QUCOL` at 20,000 ft, 12 nm out, eight Mk 82 loaded into the bay (`--station 4`) | Eight releases 0.25 s apart from the grid's own eight places, inside the bay opening, the doors open at every release, an impact, egress, not lost |
+| `a2g-laser-tu26` (T26-6) | A GBU-16 from the Tu-26's inner glove pair (`--station 2`) at 15,000 ft on the spot of its built-in `SU37L.SEE` designator | Lased, released guiding on its own spot, the tank destroyed |
+| `flight-livefire-tu26-slot1` to `slot5`, `flight-jettison-tu26-slot2` to `slot4`, `flight-countermeasures-tu26` (T26-6) | `--live-fire --aircraft tu26`, `STATIONS["tu26"] = [2000, 2, 2, 2, 0]`; slots 2 to 4 are in `REFUSED_SLOTS` (a surface missile against the practice aircraft) | The gun fires astern, the AS-16 slots fire nothing and keep their rounds, the three AS-16 rows jettison, the bay slot stays empty; 99 chaff and 99 flares, five and three released |
+| `a2g-laser-b2` (B2-6) | A GBU-27 from the left bay at 20,000 ft on the B-2's own laser spot | Guides to within a second of the ground, kills the tank |
+| `flight-livefire-b2-slot1` to `slot4`, `flight-countermeasures-b2` (B2-6) | `--live-fire --aircraft b2`, `STATIONS["b2"] = [32, 32, 0, 0]` | One Mk 82 a slot (the empty Paveway slots fall to the sister bay), 30 chaff and 30 flares |
 | `ai-strike-offset` | Level and dive Mk 82 passes at skill 2 starting 1,000 and 3,000 ft off the attack line (`--offset`) | The first release on pass 1 (the sideways law converges on the first pass) |
+| `ai-strike-lineup-climb` (LINEUP, 2026-12-21) | John's wavy line-up: an AI B-2 climbing from 4,000 ft at 260 kt toward `~QUCOL` 14 nm out, 180 s, `--steer-trace` | Before the release the bank swings across from beyond 10 degrees one way to beyond 10 the other at most 4 times (20 before LINEUP, none after), and the release on pass 1 (about 157 s, at 10,000 ft) |
+| `ai-strike-lineup-level` (LINEUP, 2026-12-21) | An AI B-52 level Mk 82 run at 20,000 ft, 12 nm out and 30,000 ft off the attack line (`--offset`), `--steer-trace` | At most 2 bank swings across 10 degrees each way before the release (6 before LINEUP, 1 after) and the release on pass 1 |
+| `ai-strike-flat-rudder` (flat rudder turns, 2026-12-21) | An AI B-52 level Mk 82 run at 20,000 ft, 12 nm out and 5,000 ft off the attack line, `--steer-trace` | The release on pass 1; in the last 20 s before it the bank stays within 3 degrees (25 before the flat turns, 0.2 after) and the pedal reaches at least 0.05 |
+| `ai-strike-rudder-strafe` (light rudder, 2026-12-21) | An AI A-10's GAU-8 gun run on the column's lighter vehicle at skill 2, `--steer-trace` | The first burst on pass 1; from 3 s before it to the last burst the bank stays within 5 degrees (up to 15, weaving across 5 degrees each way three times, before the light rudder; within 1 after) with no swing across 5 degrees each way, the pedal reaches at least 0.02 and the vehicle is hurt (hurt before, killed since) |
+| `ai-strike-rudder-rockets` (light rudder, 2026-12-21) | An AI A-4E's straight LAU-61 run at skill 2 starting 1,500 ft off the attack line, `--steer-trace` | The release on pass 1 (before the light rudder it fired nothing), at least 0.02 of pedal on the attack before it (0.27 while it captures the line) and the bank within 3 degrees in the last 6 s before it (within half a degree) |
 | `ai-strike-lead-dive`, `ai-strike-lead-level` | John's comparison: the same A-4E Mk 82 dive (level) on the moving column `~QUCOL` and the standing factory `~QUFACT` at every skill | A lead on the moving target and none on the standing one, each within the circle limits; the miss and kill of each run read side by side |
 
 The scenarios' parsing and checks have unit tests in `tools/test_battery_ai_strike.py`, and the
@@ -362,6 +555,117 @@ TORE_BATTERY_PROFILE="$PWD/.local/dev-profile" python3 tools/battery.py --scenar
 
 The profile must contain a current runtime import. Rendering cases use the
 required agent window wrapper; their captures remain local.
+
+## Loaded performance: stores drag (2026-12-19)
+
+John (2026-12-19): "Retail did not include external ordnance drag and everything was approximated,
+we need to test to make sure drag from external stores doesn't cause a plane to be underpowered."
+The `flight-loads-*` scenarios, one per selectable profile (72: the 70 retail records, the F/A-XX
+and the Tornado IDS (Clean)), in
+[`tools/battery_scenarios/flight_loads.py`](../../tools/battery_scenarios/flight_loads.py), run
+`tore-app --loadperf-probe KEY` ([`loadperf_probe.rs`](../../crates/tore-app/src/loadperf_probe.rs)).
+For each aircraft, on the hybrid (default) and the legacy adapter, the probe flies three loads:
+
+- **clean**: every external station, tank and designator pod empty, the internal tank full (or
+  filled to the maximum takeoff weight, the B-52H);
+- **default**: the record's own mission load, as the Load Ordnance page opens it;
+- **heavy**: the heaviest load the Load Ordnance rules accept with the default's fuel: each station
+  takes whichever catalog weapon or tank weighs most at its capacity, then, while the total is over
+  the maximum takeoff weight, the load takes the single change (a lighter store or one fewer) that
+  gives up least. The drag law is a mass law, so the heaviest load is its worst case.
+
+Fuel is held constant through every run. Each line (`loadperf: aircraft=... model=... load=...`)
+reports the weights, the drag factor the model states for the load (`drag_law`, see
+[FLIGHT-MODEL.md](../FLIGHT-MODEL.md#loaded-performance-and-the-stores-drag-law)) and the factor
+measured from the drag trace in every level run, and:
+
+- **Takeoff and climb-out** (hybrid, fixed-wing): a flat sea-level runway, full power (afterburner
+  where fitted), the app's 0.35 back stick (full back stick past 1.3 times the loaded flapped
+  minimum speed if the nose has not come up), gear up once 10 ft up and climbing, then a minute's
+  speed-held climb at 1.2 times the liftoff speed or 1.15 times the loaded minimum level speed. The
+  ground roll and the climb rate 30 to 60 s after liftoff.
+- **Level flight** at a low (1,000 ft) and a medium altitude (15,000 ft fighters, 20,000 ft heavies,
+  5,000 ft rotorcraft) at full military power and full afterburner: the top level speed it settles
+  at (or the envelope edge, or where it can no longer hold altitude) and the best climb rate on the
+  way (specific excess power).
+- **A moderate level turn** at the medium altitude, 2 minutes at 45 degrees of bank (30 for heavies
+  and rotorcraft) holding a cruise speed with the throttle: altitude lost, speed at the end, throttle
+  used, and the lowest envelope G limit met.
+- **Rotorcraft** on the hybrid adapter: a trimmed hover at 1,000 ft and the trimmed top speed in
+  forward flight.
+
+Thresholds (agent decision 2026-12-19, `opinionated`, round numbers for the player's experience,
+not published performance). FAIL is underpowered or a bug; WARN is reported, not failed:
+
+| Check | FAIL | WARN |
+| --- | --- | --- |
+| Ground roll | no liftoff, or over the 12,000 ft merged-field runway | fighters over 5,532 ft (KURILE 3, a typical field) |
+| Climb-out, 30 to 60 s after liftoff | fighters under 500 ft/min, heavies under 200 | fighters under 2,000, heavies under 500 |
+| Best low-altitude climb rate | fighters under 1,000 ft/min, heavies under 300 | fighters under 3,000, heavies under 1,000 |
+| Level top speed, low and medium | under 250 kt (rotorcraft 80) | fighters under 350 kt (rotorcraft 120) |
+| Cruise: full military power at the medium altitude | cannot hold 250 kt (rotorcraft 80) | |
+| Moderate turn | crashed, or lost more than 500 ft | lift-limited (the loaded G limit under the bank's load factor), or the speed bleeds under 250 kt (heavies 180, rotorcraft 60) |
+| Bookkeeping | the flight's carried weight differs from the Load Ordnance total, or a measured drag factor differs from the stated law by over 0.5 percent | |
+
+Two judging rules are agent decisions: a legacy-adapter run that sinks at 85 percent or more of
+the envelope's top speed is a WARN (the legacy adapter has no 1 G floor, a known limit, see
+`check_sprint` in [`flight.py`](../../tools/battery_scenarios/flight.py)); and the AC-130's top
+speed floor is 240 kt, because its record's 1 G row tops out at 261 kt, heavies level out at 0.96
+of it by design ([variety flight](../spec/variety-flight.md)) and its load drag is 0, so 249 and
+246 kt is the same on every load.
+
+Run one aircraft, or all 72 in one process (about 3 minutes in a debug build):
+
+```sh
+TORE_DATA_DIR=<profile copy> target/debug/tore-app --loadperf-probe f18 --no-audio
+TORE_DATA_DIR=<profile copy> target/debug/tore-app --loadperf-probe all --no-audio > loads.log
+python3 tools/battery_scenarios/flight_loads.py loads.log > loads.md   # the Markdown table
+```
+
+Through the battery: `--scenario 'flight-loads-*'` (72 scenarios, 55 s with `--jobs 4`; each one
+takes 1 to 3 s). Development switches on the probe, never read by the game:
+`TORE_LOADPERF_TRACE=1` prints the level and takeoff traces, `TORE_LOADPERF_LAW=retail|nobay|cap:N`
+flies a what-if drag law (by giving the flight's record the `loadedDrag` that makes the game's law
+equal it for the held load), and `TORE_LOADPERF_FIELD=gearDrag=23` flies a what-if PLANE word.
+
+### Results, 2026-12-19
+
+432 rows (72 aircraft, 3 loads, 2 adapters): 374 pass, 57 WARN, 1 FAIL. 44 of the WARNs are only
+the known legacy sink near top speed. The full table is kept outside the repository with the run.
+
+- **No aircraft is made underpowered by stores drag.** Every load of every aircraft leaves the
+  runway, climbs and holds 250 kt or more at full military power at its cruise altitude, except
+  the MiG-17F at its heaviest load (below) and the AC-130 on every load (its record's own speed,
+  above).
+- **The law is applied once, in the right units.** The drag factor measured in every level run
+  equals `1 + (fuel + carried) / empty * loadedDrag / 100` within 0.5 percent on both adapters, and
+  the carried weight the flight sees equals the Load Ordnance total less empty weight and fuel on
+  every load: tanks, bays and the gun are counted as the page counts them.
+- **What stores cost.** The largest factor is the F/A-18's heaviest load, 1.74 (two Mk 84, four
+  missiles and three tanks at its 49,224 lb maximum). Clean to heaviest, the worst top-speed losses
+  at full military power at 1,000 ft are 76 to 77 kt (F-15 at 67,443 lb, 618 to 542 kt; X-31,
+  1,101 to 1,024 kt), the F/A-18 461 to 401 kt, and best climb rates fall by about half. Ground
+  rolls grow with weight, not drag: the longest heavy-load rolls are the Tu-95 (7,893 ft), B-52H
+  (7,739 ft) and B-2 (7,451 ft), inside the 12,000 ft merged runway but longer than most retail
+  fields.
+- **MiG-17F, heaviest load (FAIL, known failure).** With two FAB-1000s (13,064 lb of 13,380) it
+  lifts off but floats in ground effect under the 10 ft gear-up height and never accelerates: its
+  retail `gearDrag` is 179, against 23 or 38 on every other fixed-wing record, so the extended gear
+  is 0.70 of the weight in drag (9,100 lbf against 7,450 lbf of thrust). This is the long-standing
+  "MiG-17F cannot climb away with its drop tanks" finding: with the gear raised once airborne the
+  default load climbs (11,738 ft/min), and the app's scripted takeoff never raises the gear. With
+  `gearDrag` 23 (the A-7A's correction, VAR-2) the heaviest load lifts off in 2,272 ft at 160 kt
+  and climbs 10,716 ft/min. Proposed to John, not applied.
+- **Tu-160, default and heaviest (WARN).** At 600,000 lb the loading divisor holds its G limit to
+  1.14 to 1.15 at 20,000 ft (measured at 309 and 357 kt), under the 1.155 G a 30 degree level bank needs: it loses 650 to 1,100 ft
+  in two minutes with the throttle a third open. A G limit, not thrust.
+- **A-10 (WARN)**: tops out at 346 kt clean and 308 kt with its heaviest load at 1,000 ft. The
+  slowest heavy climb-outs pass: B-2 589 ft/min, E-3 933, Tu-95 1,102 at their safe climb speed,
+  with best climb rates of 3,268 to 3,717 ft/min.
+- **Bay stores** count toward the drag factor like any carried weight (the law counts internal fuel
+  too). Only the Tu-160, Tu-95 and Tu-26 have both a bay load and a nonzero `loadedDrag`; leaving
+  bay stores out would gain them 3 to 7 kt. The F-22, F-22N, F/A-XX, F-117, B-1B, B-2 and B-52H have
+  `loadedDrag` 0, so their stores (the F-22's 7,230 lb on wing pylons included) add no drag at all.
 
 ## What it means for the game
 
@@ -819,6 +1123,24 @@ The art inspection cases below check for blank frames; look at their PPMs:
 | `render-f14-hook-*` | Deployed hook from both sides, half retracted and stowed | The F-22N striped shank and hooked end keep their cutout outline. Retraction stays attached and rigid; zero extension is hidden. |
 | `render-nosewheel-hud-inactive` | F/A-18 takeoff roll past the steering cutoff | NSW authority disappears from the HUD. |
 | `render-mig21-upper-skin` | The MiG-21 in free flight, flight view 2, look `0,-12`, `TORE_WEATHER_TIME=11:00` | The upper wing is plain camouflage: no grey underside shape shows through it. |
+| `render-mig25-skin` | The MiG-25 in free flight, flight view 2, gear down, look `0,60` (top) and `0,-60` (under), `TORE_WEATHER_TIME=12:00`, `--flight-zoom 2` | No underside shape shows through the top and the double-sided wing panels do not z-fight; the two omitted E0 wing-marking decal slots leave no blank or skin-filled patch. |
+| `render-f16a-skin` | The F-16A in free flight, flight view 2, gear down, look `0,60` (top) and `0,-60` (under), `TORE_WEATHER_TIME=12:00`, `--flight-zoom 2` | The shared `F16.SH` draws whole: no underside shape shows through the top and the double-sided wing panels do not z-fight; the five omitted E0 decal slots leave no blank or skin-filled patch. |
+| `render-mig31-skin` | The MiG-31 in free flight, flight view 2, gear down, look `0,60` (top) and `0,-60` (under), `TORE_WEATHER_TIME=12:00`, `--flight-zoom 2` | No underside shape shows through the top and the double-sided wing panels do not z-fight; the two omitted E0 wing-marking decal slots leave no blank or skin-filled patch. |
+| `render-m2000-skin` | The Mirage 2000 in free flight, flight view 2, gear down, look `0,60` (top) and `0,-60` (under), `TORE_WEATHER_TIME=12:00`, `--flight-zoom 2` | The shape draws at its real size (per-axis scale) with no underside showing through the top and no z-fighting on the double-sided panels; the omitted E0 decal slots leave no blank or skin-filled patch. |
+| `render-f15e-skin` | The F-15E in free flight, flight view 2, gear down, look `0,60` (top) and `0,-60` (under), `TORE_WEATHER_TIME=12:00`, `--flight-zoom 2` | The shape draws at its own size with no underside showing through the top and no z-fighting on the double-sided panels; the omitted E0 decal slots leave no blank or skin-filled patch. |
+| `render-gripen-skin` | The Saab Gripen in free flight, flight view 2, gear down, look `0,60` (top) and `0,-60` (under), `TORE_WEATHER_TIME=12:00`, `--flight-zoom 2` | The shape draws at its own true size with no underside showing through the top and no z-fighting on the double-sided panels; the five omitted E0 decal slots leave no blank or skin-filled patch. |
+| `render-f5e-skin` | The F-5E in free flight, flight view 2, gear down, look `0,60` (top) and `0,-60` (under), `TORE_WEATHER_TIME=12:00`, `--flight-zoom 2` | The F-5E draws its own `F5E.SH` and `_F5E.PIC` with no underside showing through the top and no z-fighting on the double-sided panels; the two omitted E0 wing decal slots leave no blank or skin-filled patch. |
+| `render-mf1-skin` | The Mirage F1 in free flight, flight view 2, gear down, look `0,60` (top) and `0,-60` (under), `TORE_WEATHER_TIME=12:00`, `--flight-zoom 2` | The shape draws at its real size (per-axis scale) with no underside showing through the top and no z-fighting on the double-sided panels; the two omitted E0 wing-marking decal slots leave no blank or skin-filled patch. |
+| `render-tornado-skin` | The Tornado IDS in free flight, flight view 2, gear down, look `0,60` (top) and `0,-60` (under), `TORE_WEATHER_TIME=12:00`, `--flight-zoom 2` | The shape draws at its header scale (true size) with no underside showing through the top and no z-fighting on the double-sided panels; the two omitted E0 fin decal slots leave no blank or skin-filled patch. |
+| `render-b52-skin` | The B-52H in free flight, flight view 2, gear down, look `0,60` (top) and `0,-60` (under), `TORE_WEATHER_TIME=12:00`, `--flight-zoom 0.5` (the 185 ft span needs the widest view) | The shape draws at its header scale (true size) with no underside showing through the top and no z-fighting on the 12 double-sided panels; the two omitted E0 wing decal slots leave no blank or skin-filled patch. |
+| `render-tu95-skin` | The Tu-95 in free flight, flight view 2, gear down, look `0,60` (top) and `0,-60` (under), `TORE_WEATHER_TIME=12:00`, `--flight-zoom 0.5` (the 165 ft span needs the widest view) | The shape draws at its header scale (true size) with no underside showing through the top and no z-fighting on the 12 double-sided panels; the two omitted E0 wing decal slots leave no blank or skin-filled patch; the four propeller discs draw as one blur image each. |
+| `render-b2-skin` | The B-2 in free flight, flight view 2, gear down, look `0,60` (top) and `0,-60` (under), `TORE_WEATHER_TIME=12:00`, `--flight-zoom 1.4` | The shape draws at its header scale (1/3 ft a unit, true span) with no underside showing through the top and no z-fighting on the double-sided panels; the one omitted E0 decal slot (`2a73`, beside the cockpit) leaves no blank or skin-filled patch. |
+| `render-f117-skin` | The F-117A in free flight, flight view 2, gear down, look `0,60` (top) and `0,-60` (under), `TORE_WEATHER_TIME=12:00`, `--flight-zoom 2` | The shape draws at its real size (per-axis scale) with no underside showing through the top and no z-fighting on the double-sided panels; the five omitted E0 decal slots leave no blank or skin-filled patch. |
+| `render-b1b-skin` | The B-1B in free flight, flight view 2, gear down, look `0,60` (top) and `0,-60` (under), `TORE_WEATHER_TIME=12:00`, `--flight-zoom 0.5` (the 137 ft span needs the widest view), `--loadout none` (the default load is refused at start, B1B-6/B1B-8) | The shape draws at its header scale (4/3 ft a unit, true size) with the wing spread and no underside showing through the top and no z-fighting on the double-sided panels; the two omitted E0 glove decal slots leave no blank or skin-filled patch. |
+| `render-tu160-skin` | The Tu-160 in free flight, flight view 2, gear down, look `0,60` (top) and `0,-60` (under), `TORE_WEATHER_TIME=12:00`, `--flight-zoom 0.5` (the 181 ft span needs the widest view) | The shape draws at its header scale (8/3 ft a unit, true size) with the wing spread at 20 degrees, no underside showing through the top and no z-fighting on the double-sided panels; the two omitted E0 decal slots (on the fixed glove) leave no blank or skin-filled patch. |
+| `render-f111-skin` | The F-111F in free flight with no stores, flight view 2, wing spread (`--flight-speed 200`), gear down, look `0,60` (top) and `0,-60` (under), `TORE_WEATHER_TIME=12:00`, `--flight-zoom 2` | The shape draws at its real size (per-axis shape scale 0.859, 1.0, 0.827 on the header scale) with no underside showing through the top and no z-fighting on the 19 double-sided panels; the shape has no E0 decal faces, and the fixed glove plates lie inside the spread wing and show nothing. The default load is not used: with the full tank it is over the maximum take-off weight and free flight refuses to start. |
+| `render-tu26-skin` | The Tu-26 in free flight, flight view 2, gear down, look `0,60` (top) and `0,-60` (under), `TORE_WEATHER_TIME=12:00`, `--flight-zoom 1` | The shape draws at its header scale (4/3 ft a unit, 101 ft spread span) with no underside showing through the top and no z-fighting on the double-sided panels; the omitted E0 decal slots leave no blank or skin-filled patch. |
+| `render-su34-skin` | The Su-34 in free flight, flight view 2, gear down, look `0,60` (top) and `0,-60` (under), `TORE_WEATHER_TIME=12:00`, `--flight-zoom 1.4` | The shape draws at its header scale (1/3 ft a unit, 1:1) with no underside showing through the top and no z-fighting on the 41 double-sided panels; the two omitted E0 wing decal slots (`3786`, `48d7`) leave no blank or skin-filled patch. |
 | `render-runway-paint-calm` | The F/A-18 on a UKR ground start (airport 1), takeoff maneuver, 1,300 probe ticks, flight view 1, `TORE_WEATHER_TIME=07:15`, `TORE_WIND=0,0` | The runway paint and joints are whole, with no flicker or z-fighting. |
 
 The synthetic GPU checks run separately with
@@ -843,7 +1165,37 @@ coupled sweep/flap/roll and pitch/roll grids cover its operational interactions.
 Its hook also samples positive near-stow before hiding. A-4E adds 202 samples
 each for gear, hook and brake, plus coupled flap/roll and pitch/roll checks.
 The original stowed A-4E hook stays visible at zero. Exact selection keys
-keep F/A-XX separate from the F22N source donor in reports and scenario matching.
+keep F/A-XX separate from the F22N source donor, and the F-16A from the F-16C,
+in reports and scenario matching. `flight-animation-f16a` expects the `F16.PT`
+key and runs the shared F-16 witness set on its own identity. MiG-31 adds a
+202-value dense gear sweep, a 25-combination flap/roll grid, and brake and
+exhaust endpoints; the gear, brake and plume each carry their own rigid, hinge
+and direction checks. The Mirage 2000 adds the same 202-value dense gear sweep (grounded at gear 1,
+mains inward, nose rearward), a seven-value airbrake sweep that checks the
+closed plate on the spine, and the 25-combination pitch/roll grid; its
+`flight-variety-m2000` scenario flies 1,200 headless ticks.
+The F-5E (F5E-3) adds the 25-combination pitch/roll grid (`flight-animation-f5e`): its stabilators must follow pitch only and its ailerons roll only, each staying put under every other control; its gear, brake and plume follow in F5E-4 (next paragraph).
+The F-5E (F5E-4, 2026-11-10) adds the same 202-value dense gear sweep (grounded at gear 1, mains inward, nose forward) and a seven-value brake sweep that checks the closed plate on the dorsal ridge; `flight-animation-f5e` now also expects the 203-row `dense-gear.csv`, and `flight-variety-f5e` flies 1,200 headless ticks.
+
+The F-15E (F15E-4, 2026-11-10) adds the same 202-value dense gear sweep (grounded at gear 1, legs and nose forward, doors outward) and a seven-value brake sweep that checks the closed piece on the dorsal ridge; its control-surface rows stay `unreviewed` until F15E-3, and `flight-variety-f15e` flies 1,200 headless ticks.
+F15E-3 (2026-11-10) makes elevator, aileron and flaps `required` (whole-panel stabilators with roll, ailerons about their slanted hinges, flaps), rudder `not-applicable` (no rudder motion), and adds the 25-combination pitch/roll grid and 21-value elevator, aileron and flap sweeps to the `flight-animation-f15e` sweep row.
+
+The Gripen (GRI-3, GRI-4) adds a 202-value dense gear sweep, a seven-value airbrake sweep, its gear, brake and exhaust witnesses, and the 25-combination pitch/roll grid over both canards (pitch together, roll against each other) and both elevon wedges, with the rudder, elevator, aileron and flap witnesses; `flight-animation-gripen` is registered and `flight-variety-gripen` flies 1,200 headless ticks.
+
+The Mirage F1 (MF1-3) adds the 25-combination pitch/roll grid (`flight-animation-mf1`): its tailplane must follow pitch only and its aileron panels roll only, each staying put under every other control including the flap lever (the probe records the flap control as not applicable for this aircraft); its gear, airbrake and plume are still the interim rig.
+Update (MF1-4, 2026-11-10): the Mirage F1 adds the same 202-value dense gear sweep (grounded at gear 1, mains forward and inward into the fuselage side, nose rearward), a seven-value airbrake sweep with the closed plate on the ridge line, the exhaust sweep, and is registered in the variety flight scenarios (`flight-variety-mf1` flies 1,200 headless ticks); `flight-animation-mf1` now expects the 203-line dense gear file beside the 26-line grid.
+
+The Tornado (TOR-4, 2026-11-10) adds the same 202-value dense gear sweep (grounded at 7.33 ft at gear 1, three rigid pieces folding forward, near-stow checked against the neutral skin), a seven-value brake sweep (two plates, closed flat at the hinge height) and a seven-value exhaust sweep (two plumes from the exit plane), beside TOR-3's 25-pose grids at 25 and 67 degrees and its 35-pose sweep/flap grid; `flight-variety-tornado` flies 1,200 headless ticks.
+
+The F-117 (F117-3 and F117-4, 2026-11-15) registers `flight-animation-f117`: its two ruddervator assemblies follow pitch (collective) and yaw (differential) in the 25-combination pitch/yaw grid, while aileron, flaps, brake and exhaust must move nothing (the shape has no elevon, flap, airbrake or plume faces, so the probe records them as not applicable); the 202-value dense gear sweep (grounded at gear 1, three legs and three doors, stow checked against the neutral skin) and the 8-value interim bay sweep (`bay-sweep.csv`) must pass every row, and `flight-variety-f117` flies 1,200 headless ticks.
+
+The F-111F (F111-3, 2026-11-15) registers `flight-animation-f111`: the tailerons follow pitch and roll in two 25-combination grids (the wing spread at 200 knots and fully swept at 650), the wing panels turn whole about the pivot by the speed schedule (a 40-pose sweep against speed and flaps, the measured tip turn equal to the schedule within 0.01 degree, flaps holding the wing spread), the root seam, swept span and taileron clearance are written at nine sweep angles (`sweep-seam-span-taileron.csv`, 19 lines, the swept panel never entering the taileron), and the 202-value dense gear sweep, the 8-value dorsal brake sweep and the 7-value plume sweep must pass every row; the hook is not applicable (the record has none) and the bay is unreviewed until F111-5. `flight-variety-f111` flies 1,200 headless ticks.
+
+Update (F117-5, 2026-11-15): the bay sweep now checks the fitted bays (six belly skins whole at 0, no lining; open, 20 lining faces, a vertex on each of the four hinge lines, door free edges `leaf * sin(90 degrees * value)` below the belly), still 8 values. New scenarios: `flight-bay-fire-f117-row4` and `-row5` (windowed, the F-22 one-press release on the F-117's two bays: doors open before the GBU-27 leaves, closed after), `bay-f117-0`, `-0.5` and `-1` (the `--flight-bay` frames, as for the F-22), and `render-f117-bay-clearance` (headless: the default GBU-27s clear the doors, both ends and the trapeze rail by at least 0.05 ft with the doors open).
+
+The Tu-160 (T160-3, 2026-11-15) registers `flight-animation-tu160`: the 25-pose pitch and roll grids at the spread and the fully swept wing (the whole tailplane quads turn about the lateral spindle, pitch plus differential roll), the 36-pose sweep and flap grid (the tip turn of each wing panel against the 20, 35 and 65 degree detents and their smoothstep transitions, flaps holding it spread), the 202-value dense gear sweep (three rigid legs, grounded at gear 1, the stowed legs inside the neutral skin), the swept span and the root seam files (`sweep-span.csv`, `sweep-seam.csv`), and single-sample checks of the rudder strip, the two flap strips with their end caps, the keel plates and the four plumes; every row must pass.
+
+The Su-34 (SU34-3, 2026-11-15) registers `flight-animation-su34`: its two canards (pitch only), two tailerons (a quad and a root triangle a side as one panel, pitch plus differential roll), two outer ailerons, two flap morphs, airbrake, gear and plume must pass every row of the 25-pose pitch/roll grid, the 25-pose flap/roll grid, the dense elevator, aileron and flap sweeps (21 values each), the 7-value brake sweep and the 202-value gear sweep, while the rudder must move nothing (the fins have no rudder face; the probe records it as not applicable).
 
 Run one repaired aircraft before expanding the audit:
 
@@ -897,3 +1249,138 @@ Run both with `python3 tools/battery.py --scenario '*target-select' --jobs 4
 --windows 1 --profile <private-import> --keep-data`. The battery wraps windows
 with `tools/agent-run.sh`. See the
 [target-selection specification](../spec/radar.md#target-selection-keys).
+
+Update (B2-5, 2026-11-15): the B-2's bay sweep (`bay-sweep.csv`, 8 values) joins `flight-animation-b2`
+(the fitted doors: the belly polygon cut open and no lining at 0, 10 lining faces, a vertex on each
+of the four hinge lines, free edges `leaf * sin(90 degrees * value)` below the door plane). New scenarios:
+`flight-bay-fire-b2-row5` and `-row6` (the one-press release through the B-2's two Mk 82 bays),
+`flight-bay-ripple-b2` (16 presses: the bays alternate, each empties its bottom tier first, front to
+back; `TORE_STORES_PREVIEW_PRESSES`), `bay-b2-0`, `-0.5` and `-1` (the `--flight-bay` frames) and
+`render-b2-bay-clearance` (headless: the default 64 Mk 82 clear the doors, ends, sloped roof and top skin by
+at least 0.05 ft with the doors open, and no two touch).
+
+Update (B2-5, 2026-11-15): the B-2's default load is the two Mk 82 bays alone (64 bombs, 32,000 lb), so
+`flight-liftoff-b2` records 155.2 kt after 7,232 ft (was 158.1 kt) and `flight-approach-b2` 167.5 kt (was 166.2 kt);
+the windows (140 to 165 kt and 140 to 170 kt) are unchanged.
+
+Update (B1B-5, 2026-11-16): the B-1B's three fitted bays. `flight-animation-b1b`'s bay row now checks the door
+leaves (belly polygons `3617` and `362e` whole and no lining at 0; 15 lining faces, a vertex on each bay's four
+hinge corners and the lowest edge `3 units * sin(90 degrees * value)` below the belly plane; the old `7b16`
+plates never drawn). `STATIONS["b1b"] = [4, 4, 4]` adds `flight-livefire-b1b-slot1` to `slot3` and
+`flight-jettison-b1b-slot2` and `slot3` (one retarded Mk 82 seven-pack a slot). New scenarios:
+`flight-bay-fire-b1b-row5`, `-row6` and `-row7` (the one-press release through each bay: the doors open to 0.95
+before the pack leaves, then close), `flight-bay-ripple-b1b` (20 Mk 82 in the forward bay, 20 presses: one bomb a
+press from the bottom tier up, outermost first alternating sides; the row's own release points),
+`bay-b1b-0`, `-0.5` and `-1` (the `--flight-bay` frames), `render-b1b-clearance` (headless: 60 Mk 82, 20 a bay, clear
+the door leaves, ends, roof and floor and each other by at least 0.05 ft with the doors open) and
+`render-b1b-clearance-default` (the default 12 seven-packs, centred in the bays). `render-b1b-skin` keeps
+`--loadout none` (its skin check needs no stores; the default load now starts since the start-fuel fix, 6f0277d8).
+
+Update (B1B-6, 2026-11-16): new scenarios for the B-1B's ordnance. `a2g-release-origin-b1b` (six `--a2g-run --attack release` runs: each of the three bays' plain Mk 82 rows, 12
+presses, the first nine places from the grid's cells, 4 abreast, outermost first alternating sides, 1.3 ft a tier; each bay's default seven-pack row, four packs of seven bombs from the
+pack's own place and the retail pack stagger), `ai-strike-b1b-stick` (an AI B-1B, `--load MK82 --count 20` at 20,000 ft: a stick of eight 0.25 s apart from the same cells, the doors open at
+every release) and `ai-strike-b1b-pack` (the default load: four packs of seven, the first bomb of each from the row's own place), `flight-countermeasures-b1b` (the retail `F18.ECM`: 30 chaff
+and 30 flares, five and three released) and `flight-jettison-b1b-slot1` (the forward bay, which the generator's slot-2 start leaves out). No guided store is admitted on the bay rows, so
+there is no `a2g-laser-b1b`.
+
+Update (T160-5, 2026-11-16): the Tu-160's two fitted bays join the bay scenarios. New:
+`flight-bay-fire-tu160-row4` and `-row5` (the one-press release of an AS-16 through each bay: the doors
+open before the missile leaves and close after it), `flight-bay-tu160-0`, `-0.5` and `-1` (the
+`--flight-bay` frames, from `bay-{ac}-{bay}`), `render-tu160-clearance` (headless: the default 12 AS-16
+clear the open bays' walls, door leaves, ends, roof, floor and rail by at least 0.05 ft; the nearest-store
+figure is informational), `flight-livefire-tu160-slot1` and `-slot2` and `flight-jettison-tu160-slot2`
+(`STATIONS["tu160"] = [6, 6]`; the bay stations cannot be jettisoned: the scenario still fires them.
+Corrected in T160-6, 2026-11-16: the AS-16 fired at the practice aircraft only while the Tu-160 had no
+radar; with `TU160R.SEE` enabled both slots are refused slots, as the Su-25's). The probe's `bay` control is `Required` for the Tu-160
+(`flight-animation-tu160`: no lining and nothing hanging below a bay's belly plane at 0; 20 lining faces,
+a vertex on each hinge line and the free edge `3.8 ft * sin(90 degrees * value)` below the plane from a
+sixth of the travel on, every leaf vertex on a hinge line at 1). The glove plates change the
+`render-tu160-skin` top view only at the swept root.
+
+Update (F111-5, 2026-11-16): the F-111F's stations. `f111` joins `STATIONS` (`flight-livefire-f111-slot1` to
+`slot7`: the four wing rows, the bay and the two AIM-9 rails; the bay and rails start empty, and slot 3, the
+AGM-65G row, is a refused surface-missile slot). New scenarios:
+
+| Scenario | Does | Pass when |
+| --- | --- | --- |
+| `flight-bay-fire-f111-row9` | `--stores-preview` actual one-press release of the bay's two Mk 82 (`9=MK82.JT:2`, 20,000 lb of fuel) | the doors open to 0.95 before the bomb leaves and close after, `Stores firing: f111 row=9 PASS` |
+| `flight-bay-fire-f111-pylon-row7` | the same from the fixed outer pylon (`7=MK82P.JT:2`) | a bomb leaves row 7 with the bay doors shut, `Stores firing: f111 row=7 PASS` |
+| `render-f111-clearance` | headless `TORE_STORES_PREVIEW_BAYCLEAR` of the two Mk 82 in the open bay | at least 0.05 ft to the door planes, ends and roof, above the closed belly plane, 0.05 ft between the bombs |
+| `a2g-release-origin-f111` | `--a2g-run` releases of the outer pylon's Mk 82 at 200 and 650 knots and of the default GBU-28 on the inner pylon | each store leaves from where it hangs: 15.46 ft out and 1.31 ft ahead at 200 knots, 15.28 ft out and 0.08 ft aft at 650 (the wing held to 26 degrees by the outer store); the GBU-28 8.30 / 2.38 and 8.41 / 2.22 |
+
+Update (F111-6, 2026-11-16): three scenarios for the F-111F's sensors and guided stores.
+
+| Scenario | Does | Pass when |
+| --- | --- | --- |
+| `a2g-laser-f111` | `--attack laser --aircraft f111 --load GBU28 --station 0` from 15,000 ft at 480 kt: the Pave Tack lases a tank, a GBU-28 leaves the inner wing pylon | Released guiding on aircraft 0's spot with the laser lasing, ends guiding within 40 ft, destroys the tank |
+| `a2g-maverick-f111` | `--attack maverick --load AGM65G --station 2 --count 4` (the outer pylon's four AGM-65G, through the A-G radar channel) | The column's lead truck is killed (`hp 0/200`) |
+| `flight-countermeasures-f111` | `--live-fire --aircraft f111`, five chaff and three flare commands | 30 chaff and 30 flares from the `A6.ECM` row, carried counts fall by the releases (the shared countermeasure check) |
+
+Update (T26-5, 2026-11-16): the Tu-26's bay sweep (`bay` control of `flight-animation-tu26`) now checks the
+fitted bay (17 belly faces whole at 0 with nothing under the keel line and no lining; open, 5 lining
+faces, a vertex on each of the two hinge lines at the outer panels' plane, the lowest leaf point
+`-3 - 2.2125 sin(a) - cos(a)` shape units). New scenarios: `flight-bay-fire-tu26-row5` (windowed, the
+one-press release of eight Mk 82 through the Tu-26's bay: doors open before the bomb leaves, closed
+after), `flight-bay-fire-tu26-pylon-row7` (a Mk 82 from the fixed glove with the doors shut),
+`bay-tu26-0`, `-0.5` and `-1` (the `--flight-bay` frames) and `render-tu26-clearance` (headless: the four
+Kh-15 clear the open bay's doors, walls, roof and floor by 0.05 ft, the six default Kh-15 clear the swing
+panel at every sweep and the gear).
+
+Update (T26-8, 2026-11-16): `tu26` joins `VARIETY_AIRCRAFT` and `LIFTOFF_AIRCRAFT` in `flight.py`
+(`flight-variety-tu26`, `flight-liftoff-tu26`, `flight-liftoff-retail-tu26`, `flight-approach-tu26`) with
+fitted windows (liftoff 150 to 205 kt, recorded 167.3; approach 150 to 175 kt, recorded 166.2; takeoff
+run 3,500 to 5,500 ft and landing roll 3,500 to 5,000 ft through `LIFTOFF_RUN_FT` and `ROLLOUT_FT`), a
+6,000 tick takeoff limit (`TAKEOFF_TICKS_MAX`), Athens (`THEATER_FOR`) and 60 percent fuel (66,138 lb,
+`APPROACH_FUEL_SHARE`; at 65 percent the scripted flare touches down at 12.1 ft/s) for the approach. `ai-heavy-takeoff-tu26-gre-a1` joins the [AI lane](lane-ai.md); the landing twin was
+not added (the AI Tu-26 lands short at Simferopol, see the review). Results: the
+[variety flight baseline](../baselines/variety-flight.md#tupolev-tu-26-backfire-c-validation-2026-11-16).
+
+Update (T95-5, 2026-11-16): the Tu-95's bay, pylons and tail turret join the flight lane.
+`flight-bay-fire-tu95-row7` (the one-press release through the fitted bay with six Mk 82: the doors open
+to 0.95 before the bomb leaves and close after it; the default AS-16 needs a target the stores preview does
+not give it), `flight-bay-fire-tu95-pylon-row8` (an AS-16 leaves the underwing beam with the doors shut, ten
+loaded), `flight-bay-tu95-0`, `-0.5` and `-1` (the `--flight-bay` frames) and `render-tu95-clearance`
+(headless, `TORE_STORES_PREVIEW_T95CLEAR=1`: the six default AS-16 clear the open bay's doors, walls, roof,
+floor, rails and ends by 0.05 ft or more, their fins touching each other being the one accepted exception;
+ten pylon AS-16 clear each other, the inboard propeller disc, the nacelle, the fuselage and the gear).
+`STATIONS["tu95"]` is `[2000, 6, 0]` (the tail turret, the six bay AS-16 and the empty pylon row), so
+`flight-livefire-tu95-slot1` to `-slot3` and `flight-jettison-tu95-slot2` run too. `flight-animation-tu95`
+now requires the bay control (the four belly triangles whole at 0 with no lining; open, the 20 lining
+faces and the leaves hanging on a quarter turn). The menus expected line reads 5,365 weapon placements.
+
+Update (T95-6/7, 2026-11-16): the Tu-95's ordnance, countermeasures and tail turret join the flight lane.
+`STATIONS["tu95"]` is now `[2000, 6, 10]` (the pylon row starts loaded with ten AS-16), so
+`flight-livefire-tu95-slot1` to `-slot3` and `flight-jettison-tu95-slot2` and `-slot3` run; slots 2 and 3 (the
+bay's and the beams' AS-16, surface missiles) are in `REFUSED_SLOTS` (the Weapons window reads `TARGET TYPE`,
+`NO LOCK`, nothing fires). New: `a2g-sarh-as16-tu95` (an AS-16 from the bay and one from the beam each designated
+on the A-G page through the Bear's radar, launched at the lead truck of `~QUCOL` and killing it; the bay's leaves
+at least half a second after the beam's, the door wait), `a2g-release-origin-tu95` (the human's presses leave from
+the bay grid's cells and the beams' rows, each within 0.05 ft of where it hangs; the unit test
+`an_ai_tu95_leaves_the_bay_and_the_beams_from_the_humans_places` pins the AI to the same cells),
+`flight-tu95-tail-gun` (the B-52's scenario with an AI Tu-95: 5 of 180 rounds hit the F-22, the same 35 percent
+ceiling) and `flight-countermeasures-tu95` (99 chaff and 99 flares, five and three released). The `menus` and
+`a2g-catalog` expected lines read 22 recovered weapon stations (from 23).
+
+Update (SU34-5, 2026-11-16): `su34` joins `STATIONS` (`[180, 4, 4, 2]`), so the slot and
+jettison scenarios cover its gun, fuselage, wing and wingtip rows. New scenarios:
+`flight-bay-fire-su34-pylon-row6`, `-row7` and `-row8` (windowed stores-preview fire: a Mk 82 or
+GBU-12 leaves the intake, wing or tip station; nothing opens, the Su-34 has no bay), and
+`render-su34-clearance` and `render-su34-clearance-mk82` (headless: the default and a Mk 82 load
+clip the airframe by at most 0.75 ft, no two stores touch, and every store stays at least 1 ft
+from the gear-down plates).
+
+Update (SU34-6, 2026-11-16): new scenarios `a2g-laser-su34` (the Su-34's built-in laser: an AS-14 from
+row 6 guides to the tank and destroys it, an AT-12 from row 7 guides and hurts it),
+`a2g-release-origin-su34` (AS-14 front pair then rear pair, AT-12 outer then middle pylon, AA-11 tip
+rails, LAU-61 rocket pods on the outer pylon, each from the cell it hangs at, left then right),
+`ai-strike-su34-origin` (an AI Su-34's AS-14, AT-12 and LAU-61 leave from the human's cells, guide and
+egress) and `flight-countermeasures-su34` (the retail `SU27.ECM` row, five chaff and three flare
+releases). `menus-ordnance-availability` expects 5,361 weapon placements (the four rocket pods back on
+row 7).
+
+Update (SU34-8, 2026-11-16): `su34` joins `flight-variety`, `flight-liftoff`, `flight-liftoff-retail` and
+`flight-approach` (liftoff window 110 to 140 kt, recorded 121.5 kt; approach window 115 to 145 kt, recorded
+126.8 kt at 17,339 lb of fuel, 65 percent; the ordinary takeoff tick allowance; Simferopol), and
+`ai-heavy-takeoff-su34-gre-a1` and `ai-heavy-land-su34-ukr-a2` join the AI lane (the heavy-class airfield
+laws do not apply to the Su-34, whose flaps-up minimum is 119.8 kt; the scenarios pin that it takes off,
+lands at 125 kt and parks cleanly). The windows are fitted agent decisions on no published speed.

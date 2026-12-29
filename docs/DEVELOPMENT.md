@@ -191,6 +191,14 @@ Snapshots default to CHOOSEV for repeatability; `--background` overrides it. On 
 
 For the general extractor, use `python3 tools/extract_assets.py --dry-run` followed by `python3 tools/extract_assets.py`. It runs the standalone Rust tool in release mode without the app's window/audio dependencies. See [EXTRACTION.md](EXTRACTION.md) for filters, alternate source directories, and reports.
 
+### Authored models
+
+The equipment pod models (Pave Spike, AAS-38, ALQ-167; John, 2026-11-07) are
+the only authored 3D models in the repository. Their source is a Blender build
+script, `assets/pods/build_pods.py`, whose export is the compiled table
+`crates/tore-app/src/pylons/pod_models.rs`; Blender is needed only to change
+them. See [the pod models' README](../assets/pods/README.md).
+
 ## Data guard
 
 `tools/check_assets.py` scans tracked and non-ignored untracked files. It rejects Git-visible local media/reference directories, retail asset/cache extensions, plausible embedded EALIB archives, and recognizable standalone or embedded PIC headers. A format-name constant in the decoder is allowed; a plausible archive directory/sentinel is rejected. Pass explicit files/directories to inspect artifacts, including ignored outputs.
@@ -686,6 +694,7 @@ review. Omit the aircraft filter to cover the selectable roster.
 the normal Load Ordnance capacity, preserving installed tanks on shared rows.
 `TORE_STORES_PREVIEW_CATALOG=1` prints compatible weapon and tank choices
 and capacities by source row for reproducing alternative loads.
+`TORE_STORES_PREVIEW_SWEEP=25..67` poses a swing wing (the Tornado) at that sweep, with its swivelling stations carried by it; `TORE_STORES_PREVIEW_CLEARANCE=1` prints store-to-store gaps and, for the Tornado, gear and ground clearances; `TORE_STORES_PREVIEW_ALL_VIEWS=1` adds the other camera views to the CPU images. Update (TOR-13, 2026-11-12): `TORE_STORES_PREVIEW_PODCLEAR=1` (CPU, with `TORE_STORES_PREVIEW_SWEEP`) prints the Combat Tornado's outer pods' gaps to the wing panel, flap strips, tailerons, fin, glove plates (Update (TOR-12, 2026-11-12): gone, John's wing review removed them; the same switch now also prints `Wing store clearance:` lines for rows 7 and 8 against each airframe part), fuselage, the other stores and the gear, and the palette entries their colours take; `TORE_STORES_PREVIEW_CAMERAS=NAME:EX,EY,EZ:LX,LY,LZ:FOV|...` (GPU) renders only those cameras (feet right, up, forward of the aircraft) as `SHORT-camera-NAME.png`. Update (TOR-14, 2026-11-13): the same `TORE_STORES_PREVIEW_PODCLEAR=1` also prints `Pylon centre:` lines (each swivelling pylon's centre carried back to the spread wing, against the drawn panel's chord middle there) and `Taileron entry:` lines (how deep a pod, store or pylon crosses a taileron, neutral and deflected), and its `Wing store clearance:` lines cover rows 9 and 10. Update (TOR-14b, 2026-11-13): it also prints `Pod nose:` lines (the pod's forward quarter against each airframe part) and the gap beside each `Taileron entry:`.
 `TORE_STORES_PREVIEW_BAY=0..1` poses the doors. With GPU mode,
 `TORE_STORES_PREVIEW_FIRE=5` instead presses the trigger once for hardpoint
 row 5 and captures actual simulation at ticks 0, 60, release, release +3,
@@ -780,7 +789,7 @@ same source station rows as air-to-air. The name is retained as a snapshot alias
 For a source-backed F-14 tank selection, mass and accepted-restart check without
 a display, run `cargo run --locked -p tore-app -- --validate-tanks --aircraft f14
 --no-audio` with an imported development profile.
-For all 36 retail aircraft, `--validate-ordnance --no-audio` checks supported
+For all 70 retail aircraft, `--validate-ordnance --no-audio` checks supported
 weapon and tank compatibility, source station coverage, old loadouts and
 accepted-load restoration. The battery scenario is `menus-ordnance-availability`.
 Keep captures, logs and imported media under ignored directories. When using
@@ -927,7 +936,7 @@ every that many ticks. These are development harness options, not game behaviour
   world position in feet, heading in degrees and height above the ground. With terrain the
   `extremes:` line adds `min_agl_ft` and `under_ground_ticks`, and a `map_extent_ft:` line gives
   the map's size.
-- `--countermeasure-preview` also prints the chaff and flare counts carried against capacity, and a
+- `--countermeasure-preview` also prints the chaff and flare counts carried against capacity, each device's offset from the aircraft (`Countermeasure origin:`) and where the aircraft's own dispenser pod lets them go, if it has one (`Countermeasure outlet:`, TOR-13), and a
   headless ground start prints a `loadout:` line (empty weight, fuel, carried stores, gross and
   maximum takeoff weight).
 
@@ -1642,7 +1651,7 @@ recovery phase and physical throttle/power/temperature. [Validation](baselines/a
 `--probe-guns` keeps the player attack script on its gun.
 `--probe-ai-guns-only` restricts AI stores to their carried gun without changing
 the player script. It is useful for sustained [gun-employment checks](baselines/ai-gun-implementation.md). `--probe-trace SECONDS` also
-prints enemy observation sources, permission, target and incoming-fire cues. `--probe-fuel-trace SECONDS` prints one `AI fuel:` line per AI aircraft at that interval (tick, aircraft, fuel, endurance, time home, fuel state, activity). `--probe-fuel POUNDS` starts every AI aircraft with that much internal fuel, so a return on low fuel can be probed in a minute. `--probe-rotor-trace SECONDS` prints one `AI rotor:` line per AI helicopter or V-22 at that interval: height over the ground, speed, climb, pitch, bank, heading, nacelles, collective, rotor speed, the rotor adapter's regime and commanded heading, path, speed, climb and nacelles, the requested path, the terrain floor and the envelope maximum (slice HF1).
+prints enemy observation sources, permission, target and incoming-fire cues. `--probe-fuel-trace SECONDS` prints one `AI fuel:` line per AI aircraft at that interval (tick, aircraft, fuel, endurance, time home, fuel state, activity). `--probe-fuel POUNDS` starts every AI aircraft with that much internal fuel, so a return on low fuel can be probed in a minute. `--probe-runway-ft FEET` (2026-12-27) tells every AI aircraft its home runway is that long, the ground unchanged, so a heavy's fuel hold and dump can be probed against a notional length ([too heavy to stop](spec/ai-airfield.md#too-heavy-to-stop-b10)). `--probe-rotor-trace SECONDS` prints one `AI rotor:` line per AI helicopter or V-22 at that interval: height over the ground, speed, climb, pitch, bank, heading, nacelles, collective, rotor speed, the rotor adapter's regime and commanded heading, path, speed, climb and nacelles, the requested path, the terrain floor and the envelope maximum (slice HF1). `--probe-bomber-trace SECONDS` prints one `AI evade:` line per AI aircraft at that interval: heading, speed, height, activity, motion branch (with the bomber pilot's `Straight`, `Extend`, `Jink` or `Break`) and the nearest hostile fighter it holds, its distance and its angle off the tail, 0 dead astern ([B21](spec/ai.md#b21-the-bomber-pilot-2026-12-19)).
 Structural damage without a system fault also prints an `AI damage:` line,
 with its exact `damage_fraction`, so a damaged crash is not labeled undamaged.
 That value is the aircraft's damage before any crash: a ground impact sets
@@ -1677,9 +1686,17 @@ TORE_DATA_DIR="$PWD/.local/dev-profile" cargo run --locked -p tore-app -- \
 ```
 
 `--probe-matrix NEW_DIR` runs and records one encounter per case with one imported
-world: F-22A/F-22N/F/A-XX by every opponent the AI can fly (31 of the 37 selectable
-aircraft, see [AI wingmen](spec/variety-flight.md#ai-wingmen)), four skills, three initial headings
-and both flight adapters. Use `--ai-probe-ticks 360 --separation 1 --verify-render`
+world: F-22A/F-22N/F/A-XX by every fighter and attack aircraft (52 of the 72
+selectable aircraft, the variants included), four skills, three initial headings
+and both flight adapters, 3,744 cases. `--probe-matrix-opponents bombers` flies it
+against the seven bombers instead, `support` against the airliners, transports,
+AWACS and the AC-130, and a comma list of aircraft ids against those;
+`--probe-matrix-skills novice,ace` keeps the skills named. The groups are a
+reviewed test grouping, `AircraftId::probe_group` (the helicopters, the V-22,
+the AV-8 and the Yak-141 are in none the matrix takes; see
+[AI wingmen](spec/variety-flight.md#ai-wingmen)), and the battery's sets are in
+[the AI lane](testing/lane-ai.md#probe-matrices-by-aircraft-group-2026-12-19).
+Use `--ai-probe-ticks 360 --separation 1 --verify-render`
 for close-contact acquisition, or a larger tick budget and the attack options
 for firing. It refuses an existing output directory. The usual actor, trace and
 verification lines are grouped under `AI probe matrix: CASE`. This is an
@@ -1716,6 +1733,21 @@ TORE_DATA_DIR="$PWD/.local/dev-profile" target/release/tore-app --ai-probe-ticks
   --probe-fight 15:15 --separation 5 --probe-attack 600:10 --no-audio \
   --ai-observe-hz 30 --ai-lean-sensors off
 ```
+
+`cargo run --locked -p tore-app -- --aircraft b52 --ai-envelope-probe
+12000:430:0:120 --no-audio` flies one AI aircraft alone with its default
+stores and a full tank from that start (altitude in feet, speed in knots,
+pitch in degrees, seconds), so with no target it flies straight at its
+planned top speed; it prints one `ai-envelope:` line a second (speed, G and
+G limit, overspeed share, planned top speed, throttle, airbrake, stick,
+recovery) and a summary. `--probe-fuel LB` sets the fuel and
+`--probe-flight-model researched` flies it on the hybrid adapter.
+`--ai-envelope-scan` prints, for every fixed-wing AI aircraft at 5,000,
+12,000, 25,000 and 35,000 ft with its stores and without, on both adapters,
+its loading divisor, airbrake, overspeed speed, G edge and planned top speed,
+and what holding level flight at full power from that speed does; set
+`TORE_ENVELOPE_SCAN=B52,TU95` to scan only those records. See
+[staying inside the envelope](spec/ai.md#staying-inside-the-envelope-2026-12-23).
 
 ## Mission recordings for debugging
 
@@ -2187,6 +2219,11 @@ trace prints `rearm` and `refill` lines and the final stock of every followed
 unit. `--no-relocate` traces the template at its retail spot. A launcher in a SAM battery is traced with its battery's radar
 and launchers. It reads the same retail records, weapons and sensors too.
 The `surface-*` engagement battery scenarios run it.
+Update (SAM-2, 2026-11-16): `--gear-down`, `--bay-open` and `--jammer` fly
+with the gear down, the bay open (an aircraft with reviewed bays) or the
+jammer on, and an `echo on|off at N nm sig S` line (with `jamming burn B nm`
+while the jammer radiates) marks each time the radar that sees for the unit
+starts or stops detecting the jet, from the row every radar reads.
 
 `--surface-dump --grounding-sites` extends the flat type audit to actual
 theater and mission placements and every offered Quick Mission template

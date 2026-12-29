@@ -327,6 +327,15 @@ pub enum MotionBranch {
         heading_deg: f64,
         pitch_deg: f64,
     },
+    /// The bomber pilot's move (docs/spec/ai.md, B21): a missile break, or
+    /// an evade of `threat`, on leg `leg` from 0.
+    Bomber {
+        kind: super::bomber::Kind,
+        threat: Option<u32>,
+        leg: u8,
+        heading_deg: f64,
+        pitch_deg: f64,
+    },
     /// A striker's pass, ingress or exit (docs/spec/ai-strike.md).
     Strike {
         heading_deg: f64,
@@ -501,6 +510,17 @@ pub struct ActiveManeuverView {
 // ---------------------------------------------------------------------------
 // Actor trace
 
+/// B11: a fuel dump on this tick.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FuelDumpTrace {
+    /// Dumping down to this internal fuel, lb.
+    pub target_lbs: f64,
+    /// Dumped on this landing so far, lb.
+    pub dumped_lbs: f64,
+    /// The first tick of this landing's dump.
+    pub began: bool,
+}
+
 /// What the mission runtime decided for one actor on its latest step.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ActorTrace {
@@ -539,6 +559,8 @@ pub struct ActorTrace {
     pub stations: Vec<StationView>,
     /// A bingo landing order was issued this tick (B48).
     pub bingo_landing: Option<LandingOrder>,
+    /// B11 (2026-12-27): fuel was dumped this tick.
+    pub fuel_dump: Option<FuelDumpTrace>,
     pub fly: Option<FlyTrace>,
 }
 
@@ -596,6 +618,12 @@ pub struct AirfieldTrace {
     /// What it commanded. The controls it produced are in the actor
     /// trace's `fly` record.
     pub step: Option<Step>,
+    /// B10 (2026-12-27): too heavy for its runway, it diverted to this
+    /// longer one (its object id).
+    pub diverted_to: Option<u32>,
+    /// B10: too heavy for its runway, it began to hold this tick, to land at
+    /// or under this internal fuel, lb.
+    pub fuel_hold_began: Option<f64>,
 }
 
 /// Why an aircraft left a landing sequence.
@@ -663,8 +691,21 @@ pub struct FlyTrace {
     pub rotor: Option<super::rotor_adapter::RotorCommand>,
     /// What the jet-lift law commanded in a hover (slice H1).
     pub jet_lift: Option<super::jet_lift::JetLiftCommand>,
+    /// An envelope recovery this tick (docs/spec/ai.md, "Staying inside the
+    /// envelope", 2026-12-23).
+    pub envelope: Option<EnvelopeTrace>,
     /// The attitude and speed after the flight model stepped.
     pub achieved: Achieved,
+}
+
+/// An envelope recovery as it was flown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EnvelopeTrace {
+    pub recovery: super::envelope::Recovery,
+    /// The recovery flew the attitude too; `false` while a missile or
+    /// gun defense keeps the steering and the recovery only cuts the power
+    /// and puts the airbrake out.
+    pub attitude: bool,
 }
 
 /// The aircraft's attitude and speed after its flight step.

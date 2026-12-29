@@ -51,7 +51,9 @@ Current state (2026-09-17): original menus, the quick-mission creator and
 ordnance screen, all 16 theaters, and twelve aircraft in free flight with
 cockpit, HUD, instrument windows, weather and controller support. The
 [ported roster](spec/ai-experience.md#currently-ported-aircraft) identifies all
-twelve and their AI family bindings. A development
+twelve and their AI family bindings. As of 2026-11-06 `AircraftId::ALL` holds 36
+aircraft (those twelve, the F-22N and 23 further variety aircraft), so the
+roster is wider than this dated statement. A development
 weapons range supports manual weapon testing. Ground contact and landing are
 authored behaviour ([opinionated](behavior-provenance.md)); combat AI has
 spec-derived components and a partial Quick Mission hookup. John requested aircraft and surface AI research
@@ -878,7 +880,7 @@ cap; and decide whether AI launch gates should use the speed-aware estimate.
 These are deferred decisions, not changes authorized by the cost optimization.
 
 A new model changes simulation results. Update the behaviour spec first, then
-review guard references and golden fingerprints, including [CI on `macos-14`](../.github/workflows/ci.yml#L23).
+review guard references and golden fingerprints, including [CI on `macos-15`](../.github/workflows/ci.yml#L23).
 Plan a protocol bump from the current **54**
 ([wire/mod.rs:255](../crates/tore-session/src/wire/mod.rs#L255)), and review the
 [missile checkpoint layout, missiles_checkpoint.rs:43](../crates/tore-sim/src/combat/missiles_checkpoint.rs#L43)
@@ -895,8 +897,8 @@ Requested by John on 2026-09-23: Load Ordnance hides weapons without connected
 flight behaviour. Normal loading shows supported weapons that fit the selected
 aircraft; Cheat shows all imported supported weapons. The
 [catalog specification](spec/ordnance-presentation.md#catalog-availability)
-defines visibility. The current flight support list contains 72 weapons (2026-10-11,
-after the air-to-ground round) and the Cheat-only Boulder and Moose;
+defines visibility. The current flight support list contains 82 weapons (2026-11-06,
+after the AA-6, AA-9, PL-7 and PL-10 pass) and the Cheat-only Boulder and Moose;
 importing the wider [JT inventory](formats/fa-weapons.csv) does not enable the rest.
 
 The agent-selected passes below plan the remaining weapons. Each starts with a
@@ -908,12 +910,12 @@ enabled by the catalog fix.
 
 | Pass | Remaining scope and examples | Acceptance before catalog exposure |
 | --- | --- | --- |
-| W1: Conventional guns, rockets and bombs | **Bombs and rockets delivered 2026-10-11 (air-to-ground round, [evidence](baselines/air-to-ground.md)):** MK84, FAB-250, FAB-500, FAB-1000, the Mk 82 pack and retarded variants and the LAU-10 are loadable; bombs fall on the retail equation, packs release together and pods hold their real rockets. **Remaining:** the aircraft cannon pods ADEN, BK27, GAU-13 and GSh-6-23 (GAU8 is supported already), which nothing loads. Original scope: remaining aircraft cannon and pods such as ADEN, BK27 and GAU8; LAU10 rockets; MK84 and FAB-series bombs | Specify ammunition/pod counts, release cadence, trajectories, impact/fuze behaviour and damage. Exercise manual release, depletion, mass, compatible stations and accepted-load restart. |
-| W2: Remaining air-to-air missiles | AIM7/AIM7E, AIM9B, AA10/AA6/AA9, PL7/PL10 | Resolve each guidance profile, launch limits, support loss, seeker acquisition, motor/lifetime and HUD/audio feedback. Validate against spec numbers and deterministic manual target fixtures. |
+| W1: Conventional guns, rockets and bombs | **Bombs and rockets delivered 2026-10-11 (air-to-ground round, [evidence](baselines/air-to-ground.md)):** MK84, FAB-250, FAB-500, FAB-1000, the Mk 82 pack and retarded variants and the LAU-10 are loadable; bombs fall on the retail equation, packs release together and pods hold their real rockets. **Remaining:** the aircraft cannon pods ADEN, BK27, GAU-13 and GSh-6-23 and the guns 20MM_4 and ADENIN (GAU8 is supported already); nothing loads them because every decoded carrier is outside the imported roster ([why](formats/aircraft-ordnance.md#cannon-records-nothing-mounts-jt-1-2026-11-06)). Original scope: remaining aircraft cannon and pods such as ADEN, BK27 and GAU8; LAU10 rockets; MK84 and FAB-series bombs | Specify ammunition/pod counts, release cadence, trajectories, impact/fuze behaviour and damage. Exercise manual release, depletion, mass, compatible stations and accepted-load restart. |
+| W2: Remaining air-to-air missiles | **Delivered (in `SUPPORTED_WEAPONS`):** AIM7, AIM7E, AIM9B and AA10, then AA6, AA9, PL7 and PL10 on 2026-11-06 (slice JT-4, requested by John). The four use the reviewed semi-active radar behaviour of AA10/R530 or the infrared behaviour of R550/AIM9M, with their own record envelope, seeker and motor numbers ([spec](spec/missiles.md#air-to-air-missiles-enabled-jt-4-2026-11-06), [rows](formats/aircraft-ordnance.md#aa-6-aa-9-pl-7-and-pl-10-jt-4-2026-11-06)). No decoded default carrier is ported, so they load on compatible ported stations. | Resolve each guidance profile, launch limits, support loss, seeker acquisition, motor/lifetime and HUD/audio feedback. Validate against spec numbers and deterministic manual target fixtures. Done for the eight records; the shared acceptance probes remain the baseline. |
 | W3: Surface and anti-ship missiles | **Delivered 2026-10-11 (air-to-ground round, [evidence](baselines/air-to-ground.md)):** AGM65A, AGM84A/AGM84E, AM39, AS15/AS16 and AGM45/AGM88 fly from the ground designations, the A-G track, the HARM boresight cue and the HARM page; online since protocol 23 (slice NA), the HARM cue and the ground pages included. Original scope: AGM65A, AGM84A/AGM84E, AM39, AS15/AS16; AGM45/AGM88 passive-emitter weapons | Connect the required ground/ship targets, designation and emission state first. Validate valid and invalid targets, lost emissions/support, flight, impact and damage without granting hidden target knowledge. |
-| W4: Designator and unresolved guidance | **Delivered 2026-10-11 (air-to-ground round, [evidence](baselines/air-to-ground.md)):** the laser bombs and laser missiles home on the aircraft's own laser spot or a same-side buddy's (John's addition) and go blind when the spot ends; the AT-2 is command guided. Remaining: a JDAM "release at the bar" mode on the level T and a viewer overlay for laser spots. Original scope: GBU10/GBU10A, GBU28, PAVEWAY/PAVEWA3; AS14, AS30, AT12 and AT2 | Specify the actual guidance and designation requirements before selecting a model. Connect acquisition, release, loss of designation and terminal impact; do not substitute a radar or heat seeker for an unresolved contract. |
-| W5: Special payloads and delivery variants | **Delivered 2026-10-11 except AEMP1 (air-to-ground round, [evidence](baselines/air-to-ground.md)):** the cluster bombs (retail wide splash and presentation-only flashes), the Mk 82 variants and the JDAMs (John's choice: fly to the point designated at release, where retail homes on the object). **Remaining:** AEMP1, an air-to-air EM pulse that nothing loads. Original scope: CBU87/CBU89, MK20, RBK250/RBK500, MK82 variants, GBU29/GBU29P/GBU30 and AEMP1 | Resolve each record's payload and release behaviour. Implement the applicable submunition, retarding, penetration or special damage effect with numerical tests; keep unresolved and internal novelty records hidden. |
-| W6: Ground and naval weapons | Remaining surface gun rounds, SAM/ship missiles, ASROC and other held surface roles in the inventory | Built for air defense on 2026-10-10 with John's authorization: the surface gun rounds with the AAA tuning table, flak, the 13 radar and 6 infrared SAM and ship missile profiles, fired by surface units only ([surface defenses](spec/surface-defenses.md)). Held: ASROC and the SS-N-9 anti-ship missile (surface against surface is out of scope). |
+| W4: Designator and unresolved guidance | **Delivered 2026-10-11 (air-to-ground round, [evidence](baselines/air-to-ground.md)):** the laser bombs and laser missiles home on the aircraft's own laser spot or a same-side buddy's (John's addition) and go blind when the spot ends; the AT-2 is command guided. Remaining: a JDAM "release at the bar" mode on the level T and a viewer overlay for laser spots. Original scope: GBU10/GBU10A, GBU28, PAVEWAY/PAVEWA3; AS14, AS30, AT12 and AT2 | Specify the actual guidance and designation requirements before selecting a model. Connect acquisition, release, loss of designation and terminal impact; do not substitute a radar or heat seeker for an unresolved contract. The fixed designator, FLIR and jammer pods (Pave Spike, AAS-38, ALQ-167) now draw as fitted bodies, their records naming no shape (EQ-2, 2026-11-06, [why](spec/stores-on-pylons.md#designator-flir-and-jammer-pod-bodies-eq-2-2026-11-06)). |
+| W5: Special payloads and delivery variants | **Delivered 2026-10-11 except AEMP1 (air-to-ground round, [evidence](baselines/air-to-ground.md)):** the cluster bombs (retail wide splash and presentation-only flashes; their fitted dispenser opening and bomblet flight were added on 2026-11-06, JT-7, [why](spec/ordnance-presentation.md#cluster-bomb-dispense)), the Mk 82 variants and the JDAMs; the MK-82 AIR's fitted retarder fins were added on 2026-11-06, JT-8 ([why](spec/ordnance-presentation.md#retarder-fins)); the GBU-28's record lacks the armour-piercing flag and its penetration behaviour stays unknown (John's choice: fly to the point designated at release, where retail homes on the object). **Remaining:** AEMP1, an air-to-air EM pulse that nothing loads. JT-5 (2026-11-06) decoded the record and found no effect data or consumer for its EM pulse, so the effect stays unknown ([evidence](spec/missiles.md#aemp-1-electromagnetic-pulse-jt-5-2026-11-06)). Original scope: CBU87/CBU89, MK20, RBK250/RBK500, MK82 variants, GBU29/GBU29P/GBU30 and AEMP1 | Resolve each record's payload and release behaviour. Implement the applicable submunition, retarding, penetration or special damage effect with numerical tests; keep unresolved and internal novelty records hidden. |
+| W6: Ground and naval weapons | Remaining surface gun rounds, SAM/ship missiles, ASROC and other held surface roles in the inventory | Built for air defense on 2026-10-10 with John's authorization: the surface gun rounds with the AAA tuning table, flak, the 13 radar and 6 infrared SAM and ship missile profiles, fired by surface units only ([surface defenses](spec/surface-defenses.md)). Held: ASROC. The SS-N-9 anti-ship missile was held here at first (surface against surface was out of scope) and has fired at ships of the other side since 2026-10-11, when John asked that opposing units in range shoot at each other ([surface defenses](spec/surface-defenses.md)). ASROC stayed held on 2026-11-06 (JT-6 rework): John called it an anti-submarine weapon with no submarine target, and the Ticonderoga's two ASROC rails now carry a fitted derived SM-2 with the SA-6's numbers ([the derived store](spec/missiles.md#asroc-and-the-ticonderogas-sm-2-jt-6-2026-11-06), [the decode](formats/missiles.md#asroc)). |
 
 Every pass updates the shared flight support list only for weapons that have
 working behaviour, plus the feature matrix and one feature baseline. Check both
@@ -1188,6 +1190,14 @@ connected to simulation, rendering and recordings. The
 from the remaining animation and wider systems acceptance. No new AI pilot
 behavior or new-family AI acceptance is claimed.
 
+Update (VAR-4, 2026-12-18): the retail roster stands at 70 identities (72 selectable
+profiles with the F/A-XX and the Tornado IDS (Clean)). The last 16 are the variants
+batch: the F-15J, A-7A and F/A-18C and thirteen desert, forest, snow and naval skins
+of the F-16, X-31, F-5E, Mirage 2000, Rafale, Su-35, Su-27 and MiG-29, each its own
+identity ([acceptance](baselines/aircraft-variants.md)). Drones and the other
+unimported records are not flyable yet (John, 2026-12-18: "we will cross that
+bridge later").
+
 [Selectable external tanks](spec/external-fuel-tanks.md) now separate installed
 quantities, shell mass and fuel. The F-14 source probe validates zero, one and
 two tanks through accepted-load restoration. The F-4J gun pod likewise keeps
@@ -1360,6 +1370,13 @@ Deferred, with no round yet:
 
 This is the base game.  Tagged as 1.0.
 
+**Status (2026-12-19):** in development. The "remaining aircraft" item is well
+under way and ships in v0.2.3: 70 reviewed retail aircraft plus the F/A-XX
+concept, 72 selectable profiles, including the bombers (with the retail
+bomber pilot and one AI gunner per turret), transports, radar aircraft,
+airliners and the variants. Missions, campaigns, carrier operations and the
+encyclopedia are still to come.
+
 Work:
 - Importer: M, MT, and campaign structures across all Anthology titles, plus Pro Mission Creator files.
 - Mission loader, triggers, objectives, scoring, and events.
@@ -1370,6 +1387,10 @@ Work:
 - Carrier operations: launch, recovery, deck.
 - Remaining aircraft imported and validated in batches.  Coverage table shows what is flyable per title.
 - Encyclopedia and video playback where media is complete.
+- Player fuel dump, after v0.2.3 (John, 2026-12-27): a control that dumps fuel
+  quickly to reach a safe landing weight, with a key, a cockpit indication and
+  multiplayer support. It is to share the AI heavies' fuel dump, planned for
+  v0.2.3. Not started.
 
 Deliverable: every retail campaign playable start to finish, with multiplayer
 support for campaigns and single missions.
@@ -1475,6 +1496,6 @@ Formats: ESA, LIB, DCL, PAL, PIC, FNT, DLG, MNU, LAY, XMI, MUS, 5K, 11K, T2, PT,
 | Working title | Whenever, before M1 tag |
 | TS repo stays runnable as reference or is archived at M0 | M0 |
 | Multiplayer sequencing | Settled 2026-09-23 by John: starts in M2, see [rollout](#milestone-2-multiplayer) |
-| Initial aircraft scope | Expanded to the twelve ported aircraft listed in M1c |
+| Initial aircraft scope | Expanded to the twelve ported aircraft listed in M1c; the ported roster has since grown to 36 (see the ai-experience roster), and to 70 retail identities by 2026-12-18 (the variants batch, [acceptance](baselines/aircraft-variants.md)) |
 | Save format and mod manifest schema | M4 |
 | Installer scope: mounted disc or folder, proper installers, unsigned first builds | Settled 2026-09-21, see M1g |

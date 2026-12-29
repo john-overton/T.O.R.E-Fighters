@@ -28,7 +28,7 @@ use crate::ai::Experience;
 use crate::ai::engagement::{OPPORTUNITY_RADIUS_FT, StrikeObjective, StrikeRole};
 use crate::ai::targeting::{ObjectId, Side, StrikeCandidate, StrikeSource};
 use crate::attitude::Vector;
-use crate::sensors::{FEET_PER_NAUTICAL_MILE, GroundObject, track};
+use crate::sensors::{FEET_PER_NAUTICAL_MILE, GroundObject, surface::PlannedEcho, track};
 
 /// The ground lists are rebuilt every 6 seconds (retail page cadence).
 pub const GROUND_REBUILD_TICKS: u64 = track::GROUND_REBUILD_STEPS;
@@ -77,6 +77,15 @@ pub struct DefenseFacts {
     pub rotor_reach_ft: f64,
     /// The farthest its guns fire, feet; 0 with none.
     pub gun_reach_ft: f64,
+    /// The band of the radar that guides its missiles, feet: the record's
+    /// range against a signature-100 aircraft, which a stealthy aircraft is
+    /// seen inside of (docs/spec/ai-strike.md, "Stealth against threat
+    /// rings"). 0 when its missiles do not all guide by radar (infrared
+    /// SAMs, a mixed load) or it has none: the reach stays whole.
+    pub missile_band_ft: f64,
+    /// The same for its guns: a radar-directed gun's band, 0 for guns that
+    /// aim by eye.
+    pub gun_band_ft: f64,
     /// A radar: its own search radar or a battery's.
     pub radar: bool,
     /// It can guide what it fires: its own seeker, or its battery's radar
@@ -84,6 +93,15 @@ pub struct DefenseFacts {
     pub working: bool,
     /// A ship (retail ignores ship threats beyond 40,000 ft).
     pub ship: bool,
+    /// The highest above its launcher any of its missiles may be launched
+    /// at an aircraft, feet: the launch zones' maximum relative altitude
+    /// (the record's `zone1` `maxAlt`, which the surface launch gate holds
+    /// to, spec-derived). `None` with no missiles, or when a record gives
+    /// no limit (SAM check, 2026-12-27).
+    pub missile_ceiling_ft: Option<f64>,
+    /// The same for its guns: the highest its guns fire at an aircraft
+    /// above it, feet.
+    pub gun_ceiling_ft: Option<f64>,
     /// Hull heading, degrees (0 north, clockwise): the nose of retail's
     /// threat geometry.
     pub heading_deg: f64,
@@ -204,9 +222,70 @@ impl KnownDefense {
             && self.facts.missile_reach_ft > 0.
             && distance(self.position, point) <= self.facts.missile_reach_ft
     }
+    /// It can fire at an aircraft `height_ft` above it (sea-level feet)
+    /// with something it has, to within `margin_ft`: its missiles' or its
+    /// guns' launch ceiling over its own height, or a weapon with no known
+    /// ceiling (SAM check, 2026-12-27). A site with neither missiles nor
+    /// guns reaches nothing.
+    pub fn reaches_height(&self, height_ft: f64, margin_ft: f64) -> bool {
+        let above = height_ft - self.position[1];
+        let reaches = |reach_ft: f64, ceiling: Option<f64>| {
+            reach_ft > 0. && ceiling.is_none_or(|c| above <= c + margin_ft)
+        };
+        reaches(self.facts.missile_reach_ft, self.facts.missile_ceiling_ft)
+            || reaches(self.facts.gun_reach_ft, self.facts.gun_ceiling_ft)
+    }
+    /// Its missiles can be launched at an aircraft `height_ft` above it, to
+    /// within `margin_ft` ([`Self::reaches_height`] for its missiles).
+    pub fn missiles_reach_height(&self, height_ft: f64, margin_ft: f64) -> bool {
+        self.facts.missile_reach_ft > 0.
+            && self
+                .facts
+                .missile_ceiling_ft
+                .is_none_or(|c| height_ft - self.position[1] <= c + margin_ft)
+    }
     /// A gun defence covers `point`: within its guns' reach.
     pub fn covers_with_guns(&self, point: Vector) -> bool {
         self.facts.gun_reach_ft > 0. && distance(self.position, point) <= self.facts.gun_reach_ft
+    }
+    /// How far its missiles reach an aircraft that shows `echo`, feet: its
+    /// launch reach, or for a radar-guided missile the range its radar
+    /// detects that aircraft at when that is less
+    /// ([`PlannedEcho::ring_reach_ft`]). With `bay_open` the aircraft is
+    /// planned with a bay open (the release point of a store from a bay).
+    pub fn missile_reach_for(&self, echo: &PlannedEcho, bay_open: bool) -> f64 {
+        echo.ring_reach_ft(
+            self.facts.missile_reach_ft,
+            self.facts.missile_band_ft,
+            bay_open,
+        )
+    }
+    /// [`Self::missile_reach_for`] for the reach at a helicopter
+    /// ([`DefenseFacts::rotor_reach_ft`]).
+    pub fn rotor_reach_for(&self, echo: &PlannedEcho, bay_open: bool) -> f64 {
+        echo.ring_reach_ft(
+            self.facts.rotor_reach_ft,
+            self.facts.missile_band_ft,
+            bay_open,
+        )
+    }
+    /// [`Self::missile_reach_for`] for its guns.
+    pub fn gun_reach_for(&self, echo: &PlannedEcho, bay_open: bool) -> f64 {
+        echo.ring_reach_ft(self.facts.gun_reach_ft, self.facts.gun_band_ft, bay_open)
+    }
+    /// [`Self::covers_with_missiles`] for an aircraft that shows `echo`: a
+    /// radar site covers a point only out to where its radar would see the
+    /// aircraft. An aircraft shown at full size ([`PlannedEcho::FULL`]) is
+    /// covered exactly as before.
+    pub fn covers_with_missiles_for(&self, point: Vector, echo: &PlannedEcho) -> bool {
+        self.facts.working
+            && self.facts.missile_reach_ft > 0.
+            && distance(self.position, point) <= self.missile_reach_for(echo, false)
+    }
+    /// [`Self::covers_with_guns`] for an aircraft that shows `echo`.
+    pub fn covers_with_guns_for(&self, point: Vector, echo: &PlannedEcho) -> bool {
+        self.facts.gun_reach_ft > 0.
+            && distance(self.position, point) <= self.gun_reach_for(echo, false)
     }
     /// Retail's reaction to it for an aircraft at `own`.
     pub fn retail_attention(&self, own: Vector) -> RetailAttention {
@@ -318,13 +397,24 @@ impl ThreatPicture {
     /// The perceived threat level against `points` (the target point and the
     /// planned release point; any number).
     pub fn level(&self, own: Side, points: &[Vector], warnings: RecentWarnings) -> ThreatLevel {
-        let covers = |test: fn(&KnownDefense, Vector) -> bool| {
+        self.level_for(own, points, warnings, &PlannedEcho::FULL)
+    }
+    /// [`Self::level`] for an aircraft that shows `echo`: a radar site
+    /// threatens a point only out to where it would see the aircraft.
+    pub fn level_for(
+        &self,
+        own: Side,
+        points: &[Vector],
+        warnings: RecentWarnings,
+        echo: &PlannedEcho,
+    ) -> ThreatLevel {
+        let covers = |test: fn(&KnownDefense, Vector, &PlannedEcho) -> bool| {
             self.hostile_defenses(own)
-                .any(|d| points.iter().any(|p| test(d, *p)))
+                .any(|d| points.iter().any(|p| test(d, *p, echo)))
         };
-        if warnings.surface_to_air || covers(KnownDefense::covers_with_missiles) {
+        if warnings.surface_to_air || covers(KnownDefense::covers_with_missiles_for) {
             ThreatLevel::Missiles
-        } else if covers(KnownDefense::covers_with_guns) {
+        } else if covers(KnownDefense::covers_with_guns_for) {
             ThreatLevel::Guns
         } else if warnings.air_to_air || !self.fighters.is_empty() {
             ThreatLevel::Air
@@ -375,6 +465,10 @@ pub struct GroundPicture {
     /// The hidden sites first known by their launch, ascending id, while
     /// they stand.
     unmasked: Vec<Unmasked>,
+    /// What a radar site is planned to see of the aircraft that holds this
+    /// picture; the host sets it every step from the aircraft's own row
+    /// ([`Self::set_echo`]).
+    echo: PlannedEcho,
 }
 
 impl GroundPicture {
@@ -390,6 +484,7 @@ impl GroundPicture {
             briefed: Vec::new(),
             threats: ThreatPicture::default(),
             unmasked: Vec::new(),
+            echo: PlannedEcho::FULL,
         }
     }
     pub fn role(&self) -> StrikeRole {
@@ -459,6 +554,26 @@ impl GroundPicture {
     }
     pub fn threats(&self) -> &ThreatPicture {
         &self.threats
+    }
+    /// What a radar site is planned to see of this aircraft: every threat
+    /// ring and cover this aircraft plans with reads it
+    /// (docs/spec/ai-strike.md, "Stealth against threat rings").
+    pub fn echo(&self) -> &PlannedEcho {
+        &self.echo
+    }
+    /// The host's value for this step, from the aircraft's own row.
+    pub fn set_echo(&mut self, echo: PlannedEcho) {
+        self.echo = echo;
+    }
+    /// The perceived threat level against `points` for this aircraft
+    /// ([`ThreatPicture::level_for`] with its own echo).
+    pub fn threat_level(
+        &self,
+        own: Side,
+        points: &[Vector],
+        warnings: RecentWarnings,
+    ) -> ThreatLevel {
+        self.threats.level_for(own, points, warnings, &self.echo)
     }
     /// When a hidden site that nothing else had shown became known by its
     /// launch (the refresh's tick), while it stands.

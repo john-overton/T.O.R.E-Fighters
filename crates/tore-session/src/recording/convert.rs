@@ -25,7 +25,7 @@ use tore_sim::{
 };
 use tore_world::snapshot::{
     AircraftPose, DEVICES, Damage, DebrisPose, Draw, EffectPose, Engine, MarkPose, PilotPose,
-    ProjectilePose, RenderSnapshot,
+    ProjectilePose, RenderSnapshot, StorePose,
 };
 use tore_world::surface::{SurfacePose, UnitId};
 
@@ -1034,6 +1034,22 @@ fn angle_far(a: f64, b: f64) -> bool {
     !near
 }
 
+/// How near a replayed device must be to the live one, and the range a
+/// change record keeps it in, by slot: the recording's own precision
+/// (`tore_replay::predict`'s slot kinds). The signed slots are the control
+/// surfaces (6 to 8), the thrust-vectoring yaw (12) and the gun mounts' angles
+/// (15 to 20, an AC-130's guns or, since 2026-12-19, an AI bomber's turrets);
+/// the gun group (21) is a whole number. Before 2026-12-19 the yaw and the gun
+/// angles were judged as 0 to 1 devices, which a turret's negative angle failed.
+fn device_tolerance(slot: usize) -> (f64, f64, f64) {
+    match slot {
+        6..=8 | 12 | 15..=20 => (tolerance::SIGNED_DEVICE, -1., 1.),
+        9 => (tolerance::SPEED, f64::MIN, f64::MAX),
+        21 => (0.5, 0., 7.),
+        _ => (tolerance::UNIT_DEVICE, 0., 1.),
+    }
+}
+
 fn aircraft_difference(live: &AircraftPose, replayed: &AircraftPose) -> Option<String> {
     let who = if live.id == 0 {
         "the player".to_owned()
@@ -1062,11 +1078,7 @@ fn aircraft_difference(live: &AircraftPose, replayed: &AircraftPose) -> Option<S
         (None, None) => {}
         (Some(a), Some(b)) => {
             for slot in 0..DEVICES {
-                let (limit, low, high) = match slot {
-                    6..=8 => (tolerance::SIGNED_DEVICE, -1., 1.),
-                    9 => (tolerance::SPEED, f64::MIN, f64::MAX),
-                    _ => (tolerance::UNIT_DEVICE, 0., 1.),
-                };
+                let (limit, low, high) = device_tolerance(slot);
                 // Change records keep devices within their range; key
                 // records keep the exact value.
                 let near = |truth: f64| (truth - b[slot]).abs() <= limit;
@@ -1138,6 +1150,35 @@ fn aircraft_difference(live: &AircraftPose, replayed: &AircraftPose) -> Option<S
     None
 }
 
+/// Whether two lists of stores are the same, leaving out the swinging wing's
+/// turn on a swivelling station ([`tore_sim::combat::hardpoints::Rack::turn`])
+/// and the swing spec the host gives the F-111F's racks
+/// ([`tore_sim::combat::hardpoints::Rack::swing`], F111-9, 2026-11-16: the
+/// drawing sets it again from the aircraft's identity, so a recording does not
+/// carry it either).
+/// The host sets it every tick from the aircraft's speed and flaps and the
+/// drawing sets it again from the same two devices ([`tore_world::snapshot::DEVICES`]
+/// slots 9 and 1), so a recording does not carry it; the devices are compared
+/// within their precision, which keeps the drawn sweep of a replayed Tornado
+/// within a few hundredths of a degree of the flown one (TOR-9, 2026-11-11).
+fn same_stores(live: &[StorePose], replayed: &[StorePose]) -> bool {
+    if live == replayed {
+        return true;
+    }
+    let bare = |stores: &[StorePose]| -> Vec<StorePose> {
+        stores
+            .iter()
+            .cloned()
+            .map(|mut store| {
+                store.rack.turn = 0.;
+                store.rack.swing = None;
+                store
+            })
+            .collect()
+    };
+    bare(live) == bare(replayed)
+}
+
 /// The first difference between a live snapshot and the one a recording
 /// rebuilt, beyond the format's documented precision, in plain words.
 /// `None` means both draw the same picture. Ground objects are left out:
@@ -1153,7 +1194,7 @@ pub fn difference(live: &RenderSnapshot, replayed: &RenderSnapshot) -> Option<St
     if let Some(d) = aircraft_difference(&live.player, &replayed.player) {
         return Some(d);
     }
-    if live.player.stores != replayed.player.stores {
+    if !same_stores(&live.player.stores, &replayed.player.stores) {
         return Some(format!("aircraft {}'s stores differ", live.player.id));
     }
     let aircraft: Vec<&AircraftPose> = live
@@ -1175,7 +1216,7 @@ pub fn difference(live: &RenderSnapshot, replayed: &RenderSnapshot) -> Option<St
         if let Some(d) = aircraft_difference(a, b) {
             return Some(d);
         }
-        if a.stores != b.stores {
+        if !same_stores(&a.stores, &b.stores) {
             return Some(format!("aircraft {}'s stores differ", a.id));
         }
     }
@@ -1285,4 +1326,24 @@ pub fn difference(live: &RenderSnapshot, replayed: &RenderSnapshot) -> Option<St
         }
     }
     None
+}
+
+#[cfg(test)]
+mod device_tolerance_tests {
+    use super::*;
+
+    /// A turret's barrel pitch recorded at the signed step (1/127) passes the
+    /// render check (the `replay-rec-tu95-2v2` case, 2026-12-19: live
+    /// -0.00395, recorded -1/127).
+    #[test]
+    fn a_gun_angle_is_judged_at_the_signed_step() {
+        for slot in 15..=20 {
+            let (limit, low, high) = device_tolerance(slot);
+            assert_eq!((low, high), (-1., 1.));
+            assert!((-0.003_953_387_762_532_867_f64 - -1. / 127.).abs() <= limit);
+        }
+        assert_eq!(device_tolerance(12).1, -1.);
+        assert_eq!(device_tolerance(0).1, 0.);
+        assert_eq!(device_tolerance(21).2, 7.);
+    }
 }

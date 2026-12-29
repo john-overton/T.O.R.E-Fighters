@@ -55,6 +55,7 @@ pub(super) fn lau61() -> Weapon {
 fn carrying(weapon: Weapon, count: u16, mount: Vector) -> State {
     let mut config = fixture(false).own().configuration().clone();
     config.stations = vec![Station {
+        slew: Default::default(),
         weapon,
         mount,
         count,
@@ -86,6 +87,7 @@ fn pass(altitude: f64, knots: f64, dive: f64) -> Launcher {
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     }
 }
 
@@ -133,6 +135,176 @@ fn horizontal(a: Vector, b: Vector) -> f64 {
     (a[0] - b[0]).hypot(a[2] - b[2])
 }
 
+/// B2-5: the B-2's two Mk 82 bays through the shared release. One press is
+/// one bomb; the bays alternate, each bay's bottom tier goes before the next
+/// tier up, and each bomb leaves from the place it hung at.
+#[test]
+fn a_b2_ripple_alternates_its_bays_and_empties_each_from_the_bottom_tier_up() {
+    use tore_formats::aircraft::{AircraftId, Hardpoint};
+    let row = Hardpoint {
+        location: 3,
+        flags: 0x1100,
+        position: [0; 3],
+        store: None,
+        count: 32,
+        weight_class: 160,
+        slew: [0; 4],
+    };
+    let mut config = fixture(false).own().configuration().clone();
+    config.stations = [5, 6]
+        .map(|hardpoint| {
+            let (mount, rack) =
+                crate::combat::hardpoints::placed_on(AircraftId::B2, hardpoint, &row, None);
+            // The drawn Mk 82's real size (7.3 ft, 1.27 ft fins) sets the grid.
+            let mut weapon = mk82();
+            weapon.shape = Some("MK82.SH".into());
+            Station {
+                slew: Default::default(),
+                weapon,
+                mount,
+                count: 32,
+                internal: false,
+                rack,
+            }
+        })
+        .to_vec();
+    let mut s = State::new(config, true).unwrap();
+    let launcher = pass(5_000., 450., 0.);
+    let mut bays = Vec::new();
+    for press in 0..20 {
+        let station = press % 2;
+        let before = u32::from(s.own().rounds(station));
+        let want = s.own().configuration().stations[station].next_release_point(before);
+        step(&mut s, true, launcher);
+        step(&mut s, false, launcher);
+        assert_eq!(s.own().selected, 1 - station, "press {press}");
+        assert_eq!(u32::from(s.own().rounds(station)), before - 1);
+        let bomb = s.projectiles.last().expect("a bomb left");
+        // It left the place it hung at (it has flown a tick since).
+        // Where it left, before its first step (scatter bends the path after).
+        let at = [0, 1].map(|k| bomb.previous[k] - launcher.position[k]);
+        assert!(
+            (at[0] - want[0]).abs() < 0.4,
+            "press {press}: {at:?} want {want:?}"
+        );
+        assert!(
+            (at[1] - want[1]).abs() < 0.4,
+            "press {press}: {at:?} want {want:?}"
+        );
+        bays.push(want);
+    }
+    // 20 presses: ten a bay, the bay's first eight the bottom tier.
+    for bay in 0..2 {
+        let own: Vec<_> = bays.iter().skip(bay).step_by(2).collect();
+        assert_eq!(own.len(), 10);
+        assert!(own[..8].iter().all(|p| (p[1] - own[0][1]).abs() < 1e-9));
+        assert!(own[8][1] > own[0][1] + 1.2 && (own[8][1] - own[9][1]).abs() < 1e-9);
+        // Front to back within the tier.
+        assert!(own[0][2] > own[7][2]);
+    }
+    assert!(bays[0][0] < 0. && bays[1][0] > 0.);
+}
+
+/// The B-2's two bays, as the ripple test above builds them.
+fn b2_bays(count: u16) -> State {
+    use tore_formats::aircraft::{AircraftId, Hardpoint};
+    let row = Hardpoint {
+        location: 3,
+        flags: 0x1100,
+        position: [0; 3],
+        store: None,
+        count: i32::from(count),
+        weight_class: 160,
+        slew: [0; 4],
+    };
+    let mut config = fixture(false).own().configuration().clone();
+    config.stations = [5, 6]
+        .map(|hardpoint| {
+            let (mount, rack) =
+                crate::combat::hardpoints::placed_on(AircraftId::B2, hardpoint, &row, None);
+            let mut weapon = mk82();
+            weapon.shape = Some("MK82.SH".into());
+            Station {
+                slew: Default::default(),
+                weapon,
+                mount,
+                count,
+                internal: false,
+                rack,
+            }
+        })
+        .to_vec();
+    State::new(config, true).unwrap()
+}
+
+/// Presses `presses` times, one tick each, `gap` ticks apart with the doors
+/// shut, then opens them at tick `open`; returns the ticks (from the first
+/// press) at which a store left, and the rounds spent.
+fn tapped_ripple(mut s: State, presses: usize, gap: usize, open: usize) -> (Vec<usize>, u32) {
+    let rounds = |s: &State| -> u32 { (0..2).map(|i| u32::from(s.own().rounds(i))).sum() };
+    let before = rounds(&s);
+    let mut shut = pass(5_000., 450., 0.);
+    shut.bay_ready = false;
+    let ready = pass(5_000., 450., 0.);
+    let mut left = Vec::new();
+    for tick in 0..open + presses * gap + 40 {
+        let launcher = if tick < open { shut } else { ready };
+        let held = tick < presses * gap && tick % gap == 0;
+        let events = step(&mut s, held, launcher);
+        for e in events {
+            if matches!(e, Event::Fired { .. }) {
+                left.push(tick);
+            }
+        }
+    }
+    (left, before - rounds(&s))
+}
+
+/// BMB-AI2: a press made while the bay doors are still opening is held, not
+/// folded into the one before it. Eight taps 0.1 s apart (the doors take
+/// about 0.8 s) gave one release; now the doors' opening lets all eight go,
+/// a tick apart, on the one bay and on the B-2's two.
+#[test]
+fn presses_made_while_the_bay_doors_open_are_held_and_fire_one_a_tick() {
+    let one = carrying(mk82(), 12, [0.; 3]);
+    let (left, spent) = tapped_ripple(one, 8, 12, 100);
+    assert_eq!(spent, 8, "{left:?}");
+    assert_eq!(left, (100..108).collect::<Vec<_>>());
+    let (left, spent) = tapped_ripple(b2_bays(16), 8, 12, 100);
+    assert_eq!(spent, 8, "{left:?}");
+    assert_eq!(left, (100..108).collect::<Vec<_>>());
+    // Presses after the doors are open are one store each, as before.
+    let (left, spent) = tapped_ripple(carrying(mk82(), 12, [0.; 3]), 8, 12, 0);
+    assert_eq!((spent, left.len()), (8, 8));
+    // A press that never sees the doors open lapses with every press behind
+    // it, after 3 seconds, and holds nothing for the next time.
+    let mut s = carrying(mk82(), 12, [0.; 3]);
+    let mut shut = pass(5_000., 450., 0.);
+    shut.bay_ready = false;
+    for tick in 0..400 {
+        step(&mut s, tick < 36 && tick % 12 == 0, shut);
+    }
+    assert!(!s.bay_demand(400));
+    assert_eq!(s.own().rounds(0), 12);
+    step(&mut s, false, pass(5_000., 450., 0.));
+    assert_eq!(s.own().rounds(0), 12, "nothing was held");
+}
+
+/// A station that is not in a bay never waits: its presses are one store each
+/// and nothing is held (BMB-AI2: no non-bay aircraft changes).
+#[test]
+fn a_station_outside_a_bay_holds_no_presses() {
+    let mut s = carrying(mk82(), 12, [0.; 3]);
+    s.own_mut().config.stations[0].rack.location = 0;
+    let mut shut = pass(5_000., 450., 0.);
+    shut.bay_ready = false;
+    for tick in 0..60 {
+        step(&mut s, tick % 6 == 0 && tick < 48, shut);
+    }
+    assert_eq!(s.own().rounds(0), 12 - 8);
+    assert!(!s.bay_demand(60));
+}
+
 #[test]
 fn a_released_bomb_follows_the_shared_flight_model() {
     let mut s = carrying(mk82(), 4, [0.; 3]);
@@ -178,6 +350,7 @@ fn a_released_bomb_follows_the_shared_flight_model() {
 fn mk82_from_5000_ft_level_at_450_kt_lands_where_the_numbers_say() {
     let w = mk82();
     let station = Station {
+        slew: Default::default(),
         weapon: w,
         mount: [0.; 3],
         count: 1,
@@ -208,6 +381,7 @@ fn retard_deploys_after_release_and_all_bombs_inherit_aircraft_velocity() {
     cluster.movement.maximum_speed = 2933;
     let at = |w: &Weapon, knots: f64| {
         let station = Station {
+            slew: Default::default(),
             weapon: w.clone(),
             mount: [0.; 3],
             count: 1,
@@ -269,6 +443,22 @@ fn the_mean_path_lands_on_the_predicted_point_within_a_foot() {
             }
         }
     }
+}
+
+#[test]
+fn a_crosswind_carries_the_live_store_to_the_sights_prediction() {
+    let mut s = carrying(mk82(), 2, [0.; 3]);
+    s.devices.wind = [20., 0., 0.];
+    let launcher = pass(5_000., 450., 0.);
+    step(&mut s, false, launcher);
+    let sight = s.own().delivery.as_ref().unwrap().ccip.unwrap();
+    assert!(sight.impact[0] > sight.release.position[0] + 10.);
+    step(&mut s, true, launcher);
+    // Compare the live fall to the mean path without release scatter.
+    s.bombs
+        .insert(s.projectiles[0].id, BombMotion::new(sight.release));
+    fall(&mut s, 30.);
+    assert!(horizontal(ground_bursts(&s)[0], sight.impact) < 1.);
 }
 
 #[test]
@@ -470,6 +660,7 @@ fn a_bomb_pack_survives_a_checkpoint_mid_fall_and_lands_identically() {
     let mut w = mk82();
     w.burst.game_rounds_in_burst = 6;
     let mut s = carrying(w, 3, [0.; 3]);
+    s.devices.wind = [20., 0., -8.];
     step(&mut s, true, pass(4_000., 420., -15.));
     for _ in 0..90 {
         step(&mut s, false, away());

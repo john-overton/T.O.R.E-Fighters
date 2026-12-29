@@ -40,6 +40,7 @@ fn lau61() -> Weapon {
 
 fn station(weapon: Weapon) -> Station {
     Station {
+        slew: Default::default(),
         weapon,
         mount: [0.; 3],
         count: 4,
@@ -64,6 +65,7 @@ fn pass(altitude: f64, knots: f64, dive: f64) -> Launcher {
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     }
 }
 
@@ -88,6 +90,7 @@ fn solved(
             mode,
             target,
             target_velocity: [0.; 3],
+            wind: [0.; 3],
             clock: CLOCK,
             falling: None,
             ballistic: false,
@@ -191,6 +194,7 @@ fn solved_over(
             mode: DeliveryMode::Level,
             target: Some(target),
             target_velocity: velocity,
+            wind: [0.; 3],
             clock: CLOCK,
             falling: None,
             ballistic: false,
@@ -212,7 +216,9 @@ fn the_level_t_brings_the_bomb_down_on_the_targets_ground() {
     let release = ReleaseState::from_station(&launcher, &s, 0);
     for height in [400., -400.] {
         let ground = move |_: f64, z: f64| if z > 6_000. { height } else { 0. };
-        let lands = ballistics::impact_at(release, height).unwrap().position;
+        let lands = ballistics::impact_at(release, height, [0.; 3])
+            .unwrap()
+            .position;
         let target = [lands[0], height, lands[2]];
         let d = solved_over(&s, &launcher, target, [0.; 3], ground);
         // The pipper (slice ST-G) now meets the same ground the path does.
@@ -430,6 +436,7 @@ fn rockets_get_a_pipper_and_never_the_level_release() {
             mode: DeliveryMode::Ccip,
             target: None,
             target_velocity: [0.; 3],
+            wind: [0.; 3],
             clock: CLOCK,
             falling: None,
             ballistic: false,
@@ -451,6 +458,7 @@ fn solved_beyond(station: &Station, launcher: &Launcher) -> Option<Delivery> {
             mode: DeliveryMode::Ccip,
             target: None,
             target_velocity: [0.; 3],
+            wind: [0.; 3],
             clock: CLOCK,
             falling: None,
             ballistic: false,
@@ -599,6 +607,7 @@ fn the_ccip_pipper_lays_on_a_target_on_a_rise_or_in_a_hollow() {
                 mode: DeliveryMode::Ccip,
                 target: None,
                 target_velocity: [0.; 3],
+                wind: [0.; 3],
                 clock: CLOCK,
                 falling: None,
                 ballistic: false,
@@ -608,7 +617,7 @@ fn the_ccip_pipper_lays_on_a_target_on_a_rise_or_in_a_hollow() {
         )
         .expect("a bomb station");
         let pipper = d.ccip.unwrap();
-        let lands = ballistics::impact_at(release, height).unwrap();
+        let lands = ballistics::impact_at(release, height, [0.; 3]).unwrap();
         assert!(
             (pipper.impact[2] - lands.position[2]).abs() < 1e-6,
             "{height}"
@@ -617,10 +626,10 @@ fn the_ccip_pipper_lays_on_a_target_on_a_rise_or_in_a_hollow() {
         assert_eq!(pipper.impact[1], height);
         // The AI's CCIP cue is the pipper's point; in LVL it is the path
         // brought down to the target's ground, the same point here.
-        let cue = d.cue(height).unwrap();
+        let cue = d.cue(height, [0.; 3]).unwrap();
         assert_eq!(cue.position, pipper.impact);
         // Retail's reading would have missed by the slope's offset.
-        let retail = ballistics::predict_impact_flat(release, ground).unwrap();
+        let retail = ballistics::predict_impact_flat(release, [0.; 3], ground).unwrap();
         let miss = (retail.position[2] - lands.position[2]).abs();
         assert_eq!(miss > 300., height != 0., "{height}: {miss}");
     }

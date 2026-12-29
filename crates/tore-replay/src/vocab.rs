@@ -94,6 +94,11 @@ pub mod kind {
     pub const AIRCRAFT_FLAMEOUT: &str = "aircraft.flameout";
     /// Fuel ran out. Subject: the aircraft.
     pub const AIRCRAFT_FUEL_OUT: &str = "aircraft.fuel_out";
+    /// Its radar jammer started or stopped radiating, so radars and warning
+    /// receivers began or stopped hearing it (SAM-2, 2026-11-16): a human's
+    /// switch, or the AI's jammer rule. Subject: the aircraft. Fields: `on`
+    /// (Bool). Absent from recordings made before live jammers.
+    pub const AIRCRAFT_JAMMER: &str = "aircraft.jammer";
     /// The flight model changed departure mode. Subject: the aircraft.
     /// Fields: `from`, `to` (Text), `reason`.
     pub const FLIGHT_DEPARTURE: &str = "flight.departure";
@@ -538,6 +543,7 @@ pub mod kind {
         STORES_ITEMS,
         AIRCRAFT_HUD,
         AIRCRAFT_SIGHT,
+        AIRCRAFT_JAMMER,
     ];
 }
 

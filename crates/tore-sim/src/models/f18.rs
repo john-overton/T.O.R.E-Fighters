@@ -11,7 +11,12 @@ pub struct F18FlightModel {
 }
 impl F18FlightModel {
     pub fn from_aircraft(a: &tore_formats::aircraft::Aircraft) -> tore_formats::Result<Self> {
-        let supported = a.name == "F/A-18D" && a.shape == "F18.SH";
+        // The F/A-18C shares the shape and flies this model (VAR-1,
+        // 2026-12-18); its record is single seat, which the configuration
+        // reads from the record's own flags.
+        let supported = (a.name == "F/A-18D"
+            || (a.id == tore_formats::aircraft::AircraftId::F18c && a.name == "F/A-18C"))
+            && a.shape == "F18.SH";
         #[cfg(test)]
         let supported = supported || (a.name == "Synthetic" && a.shape == "TEST.SH");
         if !supported {

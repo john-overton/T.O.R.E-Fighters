@@ -18,6 +18,10 @@ fn weapon(name: &str) -> Weapon {
             | "AS15.JT"
             | "SA6.JT"
             | "SEA_SPAR.JT"
+            | "SM2.JT"
+            | "AA6.JT"
+            | "AA9.JT"
+            | "PL10.JT"
     ) {
         0x241
     } else {
@@ -26,7 +30,7 @@ fn weapon(name: &str) -> Weapon {
     w.seeker.signature = match name {
         "AGM45.JT" | "AGM88.JT" => 4,
         "R27T.JT" | "R27ET.JT" | "AIM9M.JT" | "AIM9B.JT" | "AIM9X.JT" | "AA11.JT" | "AA11B.JT"
-        | "AA2.JT" | "AA8.JT" | "R550.JT" | "AGM65G.JT" | "AGM65A.JT" | "AGM84E.JT" => 2,
+        | "AA2.JT" | "AA8.JT" | "R550.JT" | "AGM65G.JT" | "AGM65A.JT" | "AGM84E.JT" | "PL7.JT" => 2,
         _ => 3,
     };
     w
@@ -239,6 +243,55 @@ fn all_nine_activation_thresholds_and_no_false_pitbull() {
         assert!(Profile::reviewed(name));
     }
 }
+/// The fitted derived SM-2 (JT-6 rework, 2026-11-06): a surface record whose
+/// numbers are the SA-6's, so its reviewed profile is identical. It is not
+/// ASROC (held) and not Sea Sparrow.
+#[test]
+fn the_fitted_sm2_has_the_sa6_profile() {
+    let sm2 = Profile::for_weapon(&weapon("SM2.JT")).expect("SM-2 profile");
+    let sa6 = Profile::for_weapon(&weapon("SA6.JT")).expect("SA-6 profile");
+    assert_eq!(sm2, sa6, "the SM-2 is the SA-6's profile");
+    assert_eq!(sm2.guidance, Guidance::Supported);
+    assert_eq!(sm2.role, TargetRole::Aircraft);
+    assert!(Profile::reviewed("SM2.JT"));
+    assert!(!Profile::reviewed("ASROC.JT"));
+    assert!(
+        Profile::reviewed("SEA_SPAR.JT"),
+        "Sea Sparrow is its own record"
+    );
+}
+/// The four decoded air-to-air records enabled in slice JT-4 (John,
+/// 2026-11-06). Each now resolves a reviewed profile from its own seeker
+/// class, modelled on the same-class live stores: AA6, AA9 and PL10 beside
+/// AA10/R530 (semi-active radar) and PL7 beside R550 (infrared). None takes
+/// an active-radar activation distance. docs/spec/missiles.md,
+/// "Air-to-air missiles enabled".
+#[test]
+fn the_reviewed_air_to_air_missiles_have_profiles_from_their_seeker_class() {
+    for (name, guidance, independent, boresight) in [
+        ("AA6.JT", Guidance::Supported, false, false),
+        ("AA9.JT", Guidance::Supported, false, false),
+        ("PL10.JT", Guidance::Supported, false, false),
+        ("PL7.JT", Guidance::Infrared, true, true),
+    ] {
+        let w = weapon(name);
+        let profile = Profile::for_weapon(&w)
+            .unwrap_or_else(|| panic!("{name} must have a reviewed flight profile"));
+        assert!(Profile::reviewed(name), "{name} must report reviewed");
+        assert_eq!(profile.guidance, guidance, "{name} guidance");
+        assert_eq!(profile.role, TargetRole::Aircraft, "{name} role");
+        assert_eq!(profile.activation_ft, None, "{name} has no A transition");
+        assert_eq!(profile.independent(), independent, "{name} independence");
+        assert_eq!(profile.supports_boresight(), boresight, "{name} boresight");
+        assert_eq!(
+            profile.guidance_ticks,
+            u64::from(w.movement.remove_t) * 30,
+            "{name} guidance lifetime follows its removal timer"
+        );
+        assert_eq!(profile.memory_ticks, MEMORY, "{name} memory");
+        assert!(!profile.radar_emissions, "{name} is not an emitter seeker");
+    }
+}
 #[test]
 fn a_passed_intercept_cannot_make_an_amraam_circle_but_reacquisition_still_works() {
     let sensors = fixture(true).own().sensors.clone();
@@ -321,6 +374,7 @@ fn boresight_live_release_without_sensor_equipment_and_next_round_reset() {
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     };
     s.own_mut().config.sensors.radar = None;
     s.own_mut().config.sensors.infrared = None;
@@ -453,6 +507,7 @@ fn bay_safe_empty_and_failed_gates_survive_uncued_mode() {
         body_present: true,
         bay_ready: false,
         controls: Default::default(),
+        deployed: Default::default(),
     };
     // A closed bay is not an inhibit: the trigger opens it.
     assert_eq!(s.own_view().readiness(l), Readiness::Ready);
@@ -563,6 +618,7 @@ fn mounted_lock_is_not_boresight_release_permission() {
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     };
     assert_eq!(s.own_view().readiness(l), Readiness::Ready);
     assert!(!s.own_view().can_lock(l));
@@ -590,6 +646,7 @@ fn render_cadence_and_pause_do_not_change_missile_state() {
             alive: true,
             body_present: true,
             controls: Default::default(),
+            deployed: Default::default(),
         };
         s.range_target(0, l);
         let mut remainder = 0;
@@ -695,6 +752,7 @@ fn check_update_freezes(source: &str, flags: u32) {
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     };
     s.range_target(0, l);
     s.targets[0].position = [0., 1000., 40000.];
@@ -809,6 +867,7 @@ fn a_radar_missile_goes_quiet_inside_minimum_range() {
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     };
     let tone_at = |distance: f64| {
         let mut s = fixture(true);
@@ -847,6 +906,7 @@ fn automatic_bore_release_and_radar_search_start_without_designation() {
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     };
     let mut s = fixture(true);
     s.own_mut().config.stations[0].weapon = weapon("AIM120.JT");
@@ -1120,6 +1180,7 @@ fn range_launcher() -> Launcher {
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     }
 }
 

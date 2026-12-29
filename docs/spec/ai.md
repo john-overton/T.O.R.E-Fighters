@@ -48,7 +48,7 @@ sharing are separate, still incomplete contracts.
 | B01 | Target ahead means the larger of absolute heading-to-target error and pitch-to-target error is strictly less than 90 degrees. Off-beam is that larger error, expressed in degrees. | Executable-confirmed. This is not a circular cone measured by one 3D vector angle. |
 | B02 | Target facing means its absolute horizontal bearing error toward this aircraft is at most 90 degrees. | Executable-confirmed. The evaluator uses the heading output, not the target's pitch error; equality differs from B01. |
 | B03 | Target distance is spatial separation; horizontal distance removes altitude separation. Own `alt` is height above the queried surface. | Executable-confirmed, with the existing fixed8 feet contract. Keep AGL and absolute altitude distinct. Terrain/object query eligibility is not fully recovered. |
-| B04 | Climbing is permitted by the script predicate when current speed is at least current minimum speed plus 75 ft/s (about 44 knots). Better-speed means own maximum speed exceeds the target's by at least 75 ft/s. | Executable-confirmed. AI speed is feet per second; the HUD shows the same value in knots (times 3600, divided by 6076). Minimum and maximum are the aircraft's loaded envelope limits at its current altitude, so the thresholds move with altitude and loading. Fitted (agent decision, 2026-09-29): the minimum is never below the speed at which the loaded aircraft can hold 1 G in its flap setting (`flight::State::minimum_level_speed`; the envelope rows alone reach down to the 0 G row's slow edge), and the maximum never above the fastest envelope row that still leaves 1.2 G after the loading (near the top speed only the 1 G row holds, and the legacy flight model divides it by the loading, so a loaded fighter at full power sank into flat ground). |
+| B04 | Climbing is permitted by the script predicate when current speed is at least current minimum speed plus 75 ft/s (about 44 knots). Better-speed means own maximum speed exceeds the target's by at least 75 ft/s. | Executable-confirmed. AI speed is feet per second; the HUD shows the same value in knots (times 3600, divided by 6076). Minimum and maximum are the aircraft's loaded envelope limits at its current altitude, so the thresholds move with altitude and loading. Fitted (agent decision, 2026-09-29): the minimum is never below the speed at which the loaded aircraft can hold 1 G in its flap setting (`flight::State::minimum_level_speed`; the envelope rows alone reach down to the 0 G row's slow edge), and the maximum never above the fastest envelope row that still leaves 1.2 G after the loading (near the top speed only the 1 G row holds, and the legacy flight model divides it by the loading, so a loaded fighter at full power sank into flat ground). Update (2026-12-23, opinionated, T.O.R.E, John; margins agent): the maximum now also stays 4 percent under the speed where the loaded G limit falls under 1.2 G and at most 95 percent of the overspeed speed, and an aircraft at or past either edge recovers ([staying inside the envelope](#staying-inside-the-envelope-2026-12-23)). |
 | B05 | Better thrust-to-weight means the own-minus-target performance evaluator is at least 10. `corner` and `cornerSpeed` return the same aircraft query. | Executable-confirmed. The thrust-to-weight scale is not established here; do not interpret 10 as a physical ratio of ten or an invented ten-percent bonus. |
 | B06 | The fighter can distinguish human-controlled targets, fighter versus other aircraft, wing combat/approach state, and its own resolved experience. | Source use and executable accessors inspected. Human-control accessor reads the target's control flag. Network/control ownership and wing-state production remain open. |
 
@@ -270,7 +270,7 @@ Family binding and catalog counts remain in the experience spec.
 | --- | --- | --- |
 | F-117 | Shares fighter air combat; ground pass requests a 5000 vertical offset and speed operand 300 while target remains ahead/valid | Target pose, maximum/minimum speed and attack path; offset axes are the [steering frame](../formats/ai.md#strike-maneuvers-steering-frame-and-orbit); release timing is the weapon service's gates ([weapons](../formats/weapons.md#ai-release-against-ground-targets)) |
 | Helicopter | Shares IR/radar response entry, distinct pursuit and pop-up attack; missile response turns toward a target with off-beam below 90 degrees, otherwise chooses a +/-90-degree break | Helicopter motion limits and target geometry; do not reuse fighter aerobatic trajectories. T.O.R.E builds the break (beamed to the threat, at speed and height, with terrain masking) as [helicopter defence](ai-strike.md#helicopter-defence) |
-| Bomber | Aircraft attack handler exits; ground attack uses a high pass; IR/radar reactions choose a +/-90-degree break | Target type, altitude, available stores, wing state and evasion limits; exit does not prove that defensive weapons cannot fire |
+| Bomber | Aircraft attack handler exits; ground attack uses a high pass; IR/radar reactions choose a +/-90-degree break | Target type, altitude, available stores, wing state and evasion limits; exit does not prove that defensive weapons cannot fire. Built as [the bomber pilot (B21)](#b21-the-bomber-pilot-2026-12-19) |
 | AC-130 | Ground attack repeatedly requests a circle with speed halfway between corner and maximum | Target pose and orbit parameters; the six circle arguments (left, 4,000 ft radius, 2,000 ft up, 35 degrees of bank capped by `maxBank`, speed, 5 s) and the gun arcs are in [Strike maneuvers, steering frame and orbit](../formats/ai.md#strike-maneuvers-steering-frame-and-orbit); the hit test is open |
 | Large/airliner | Handles hit and evade; hit requests a downward pitch from 0 through -24 degrees and speed operand 2000 | Damage event and aircraft limits; positive speed clamp prevents assuming literal 2000-unit achieved flight |
 | MOTH | Fighter-derived air behavior with distinct ground attack and shorter egress operands | Exact special-aircraft configuration and maneuver consumers; no ordinary aircraft alias |
@@ -288,6 +288,66 @@ orbits with its radius and height taken from its guns' reach, and the bombing
 class taken from the imported record rather than a list), see
 [AI strike](ai-strike.md#bombing-class), [heavy bombers](ai-strike.md#heavy-bombers)
 and [AC-130](ai-strike.md#ac-130).
+
+## B21: The bomber pilot (2026-12-19)
+
+Before this section every AI aircraft flew the fighter/strike family, so an AI
+B-52 with a fighter at its six turned to fight it and threw away the tail
+gunner's arc. Retail's bomber script `B.AI` never attacks an aircraft: it runs
+from fighters, breaks from missiles and ignores hits. T.O.R.E now flies it.
+
+**Who flies it.** The family comes from the aircraft record's behaviour script
+(its NPC `ctName`), not from a list of aircraft: a record naming `b.BI` flies
+the bomber pilot, every other record keeps the fighter/strike family it had.
+In the retail catalog ([fa-aircraft.csv](../formats/fa-aircraft.csv),
+`ai_script`) `b.BI` is bound to exactly six records: B-2 (`B2.PT`), B-52
+(`B52.PT`), Tu-160 (`TU160.PT`), Tu-26 (`TU26.PT`), Tu-95 (`TU95.PT`) and the
+base gun record `~BGUN.PT` (not imported, not an aircraft a player meets). The
+B-1B (`B1.PT`) names the fighter script `f.BI` in retail, so it keeps the
+fighter/strike family. A unit test reads the catalog and pins the set.
+
+| Rule | Provenance |
+| --- | --- |
+| A bomber never attacks or hunts an aircraft: it does not pursue, acquire, search for or orbit toward one. It still picks a target, so a tail gun can aim (the gunner is separate work) | Retail-backed (`B.AI` plane attack: exit, "this should never happen") |
+| A hostile fighter close enough starts an evade. Each evade first rolls the skill's "go straight" chance: 40, 25, 10 or 5 percent (Novice, Average, Experienced, Ace) to hold its heading at maximum speed for 6 s | Retail-backed (`B.AI` evade: `chance 40251005`, `move h ... maxSpeed 6`) |
+| Otherwise, fighter 30,000 ft or more away: fly directly away from it (the bearing to it plus 180), level, at maximum speed, for 3 s | Retail-backed (`move htotgt + 180 0 any maxSpeed 3`) |
+| Otherwise, inside 30,000 ft: jink away. Four legs of 4 s at maximum speed, centred on directly away. 65 percent of jinks weave in pitch: a centre pitch drawn from -7 to +7 degrees, negated to a dive when above 20,000 ft or when above 5,000 ft and slower than minimum speed plus 75 ft/s, halved beyond 10,000 ft, with the legs alternating 10 degrees above and below it. The rest weave in heading: the legs alternate between directly away and 15 degrees to one side (8 beyond 10,000 ft), the side drawn, pitch weaving 10 degrees either side of level. Every leg keeps the fighter within 15 degrees of dead astern | Retail-backed (`B.AI` jink operands; the script asks for `4 + random 4` legs, which the jink clamps to four) |
+| After each evade, choose again: an evade continues while the fighter is still a threat | Retail-backed (the script loops on the evade reason) |
+| A missile launched at it (IR or radar warning): break 90 degrees left or right (even odds) at corner speed and tell the wing to break the same way; the break ends at the new heading | Retail-backed (`%a=90; if percent 50 %a=-90; wm_break %a engageP; move h + %a engageP any corner 0`) |
+| The break ends within 5 degrees of the new heading, or after 15 s | Fitted (agent): retail's `move ... 0` runs until the heading is reached |
+| A hit is no reason: the bomber flies on. Observed incoming gunfire does not start the shared gun break ([visual awareness under fire](visual-awareness-under-fire.md)) either | Retail-backed for the hit (`B.AI` hit: exit); the gunfire break is suppressed as an agent decision (the fighter firing is inside the evade range, so the evade already flies) |
+| **Evade start: a hostile fighter within 20,000 ft** | **Opinionated (agent proposal, accepted by the coordinator on 2026-12-19).** Retail's mission reaction masks decide whether a fighter is evaded at all; T.O.R.E has no masks, so a distance stands in |
+| Once started, the evade keeps choosing while retail's threat perception would still evade that fighter: inside 20,000 ft at any aspect, or out to 158,400 ft (30 statute miles) while the bomber is within 100 degrees of the fighter's nose. A fighter that turns away or opens past 30 miles is let go | Native ([threat perception](../formats/ai.md), `Ignore()`); this is what lets the 30,000 ft extend branch run at all |
+| The shared missile defense (beam, notch, last-ditch, [missile defense flown by AI](#missile-defense-flown-by-ai)) and damage recovery still fly first when they engage, as for fighters | Opinionated (John, 2026-10-25, the shared defense), unchanged |
+| A wing order's maneuver flies over an evade (not over a break) | Fitted (agent) |
+| Draws come from the controller's seeded decision channel and the maneuver in flight is part of the AI checkpoint, so replays, network clients and checkpoints repeat it | Required by determinism |
+
+**Strike.** A bomber flying a strike keeps the strike: the strike's own
+steering has priority. The strike hands the flying back under its existing
+[Defend](ai-strike.md#egress-re-attack-and-going-home) test (a missile or gun
+defence, or a fighter inside 5 nm within 45 degrees of its nose, except in the
+5 s committed-to-release window). The bomber pilot then flies: it evades a
+fighter inside 20,000 ft and otherwise flies on. The strike resumes on its
+existing quiet-and-safe test (agent decision, so the strike and stand-off
+planning stay as they are).
+
+**No strike task** (for example an enemy bomber wing in Quick Mission, which
+is a CAP wing, with a fighter attacking it): it evades as above; with no
+fighter close, a leader flies back to its patrol area or route (now even with
+a fighter selected, which a fighter leader would chase), a wingman holds
+formation, and with nothing else it flies straight on. It goes home on fuel,
+damage or mission end as before (agent decision).
+
+While it evades the bomber reads Evading, and while it breaks Defending,
+even while its tail gun fires (the gun's own label would flip it every few
+ticks); with no evade, a leader with no task reads Idle, not Searching, since
+it never searches (agent decisions).
+
+The motion branch shows as `bomber` in the replay thought tree
+(`Straight`, `Extend`, `Jink` or `Break`, the fighter, the leg, heading and
+pitch). The probe option `--probe-bomber-trace SECONDS` prints `AI evade:`
+lines (heading, speed, branch, the nearest hostile fighter's distance and its
+angle off the tail).
 
 ## B30: Surface behavior
 
@@ -1528,7 +1588,32 @@ the AI's G limit plus 1 s of sink, bottoming out 1,000 ft over the highest
 ground ahead) instead of the floor above. Other motions use the plain handling
 above except for the [missile defensive turn policy](#missile-defense-flown-by-ai).
 Invert the model's loaded stick-to-G mapping, with low-speed authority floored
-at 0.01 only for division, and clamp pitch input to [-1, 1]. Rudder stays zero.
+at 0.01 only for division, and clamp pitch input to [-1, 1]. Rudder stays zero,
+with one exception: since 2026-12-21 a committed level, laydown or fast-high
+bomb run makes its fine corrections as flat rudder turns with the wings held
+level (opinionated, T.O.R.E, John, 2026-12-21: real bombers made the final
+bomb-run corrections that way; the law and its numbers are fitted, agent;
+[flat rudder turns](ai-strike.md#how-the-ai-flies-a-pass)). Since the same
+day the other attack runs (straight bomb and rocket runs, rocket dives and
+pop-ups, gun runs on the ground, guided and seeker store runs) make theirs on
+the rudder lightly: half the pedal, wings level on the bank law or only
+trimming what the roll and pull leaves, never beyond 5 degrees of error
+(opinionated, T.O.R.E, John, 2026-12-21: "yes lightly, and within reason";
+fitted, agent; [light rudder](ai-strike.md#how-the-ai-flies-a-pass)). One law
+flies every use, each a parameter set (`steering_adapter::fine_turn`,
+`RudderLaw`, `FineRudder`). Since the same day the rudder also flies
+outside the attack runs (opinionated, T.O.R.E, John, 2026-12-21: "Aircraft
+should also make use of rudder when gunning (in air or ground strafe),
+landing, and in general flight maneuvers"; the laws and their numbers are
+fitted, agent; [the rudder in flight](#the-rudder-in-flight-2026-12-21)):
+air-to-air gun tracking trims the pipper, general flight away from a fight
+keeps the ball centred and makes its small heading corrections flat, and the
+approach and final line up and decrab on it. The rest of a fight (acquiring,
+pursuing, attacking, defending, evading, breaking) and missile defence keep
+the pedal centred. On 2026-12-22 a fight was made to keep the ball centred
+too; later the same day John took that out again (superseded, opinionated,
+T.O.R.E, John, 2026-12-22: pilots do not fly to the ball in a manoeuvring
+fight; [the fights rows](#the-rudder-in-flight-2026-12-21)).
 For the researched model, this includes its flap-adjusted minimum speed,
 continuous low-speed positive-G ceiling, current flap lift and carried mass.
 Using the clean-aircraft mapping with flaps extended caused repeated floating
@@ -1550,6 +1635,154 @@ was held below 1 G and flew into the ground short of the runway). Actual axis-sp
 also act through the shared flight model. [Fault responses](systems-damage.md#ai-pilot-response-to-faults)
 end offensive engagement when recovery is needed and add protective power,
 speed and maneuver requests. These never overwrite achieved flight motion.
+
+### The rudder in flight (2026-12-21)
+
+A departure from retail, whose AI never moves the pedal in flight (B44):
+John asked on 2026-12-21 that "Aircraft should also make use of rudder when
+gunning (in air or ground strafe), landing, and in general flight
+maneuvers" (opinionated, T.O.R.E, John, 2026-12-21). The ground strafe
+already had it ([light rudder](ai-strike.md#how-the-ai-flies-a-pass)). The
+three uses below are parameter sets of the same law (`fine_turn`,
+`RudderLaw`, `FineRudder` in `tore_sim::ai::steering_adapter`), chosen each
+step by `mission::rudder_use` and the airfield's guidance; every law, gate
+and number is fitted, agent. The pedal is the flight model's own rudder, so
+it is drawn, sent in every snapshot (`devices[8]`, `surfaces[2]`), recorded
+and replayed as any rudder is, with no new bytes. The adapter's use and
+decrab are per-step scratch, cleared before every actor update, so a
+checkpoint needs nothing new.
+
+| Update | Decision |
+| --- | --- |
+| Update (air-to-air gun tracking, 2026-12-21) | While the gun tracks an air target (`gun_aim` set, not a striker's attack steer), the rudder trims the pipper onto the lead point lightly: half the pedal (`AIR_GUN_PEDAL`), never beyond 5 degrees of error (`AIR_GUN_REACH_DEG`), trim only (the bank and pull keep flying the whole turn and the rudder adds its small turn). Its error is read in the bank law's own frame: the tracking lead of 0.6 s (`AIR_GUN_BANK_LEAD_SECONDS`) and the aim's heading rate as the feed-forward, so the rudder turns only what the bank does not already turn (a first try in a different frame cross-controlled). It is whole while the wings are within 30 degrees of level (`AIR_GUN_BANK_DEG`) and fades out by 60, since a banked pedal turns the nose less and moves it in pitch. The `gun_aim` gate that kept the pedal centred is relaxed for this use only; the 1.2 times stall, terrain floor, defence and explicit bank gates stay. **Measured** (320 probe runs: ten pairs, F/A-18 v MiG-21, A-4E v Su-25, F-14 v MiG-23, X-31 v Rafale, Su-35 v F-22N, F-16C v MiG-29, MiG-29 v F-15, F-22 v Su-27, MiG-21 v F-4E and Rafale v F/A-18, at every skill; 1v1 head-on, from astern and from the side with only guns, 2:2 and 4:4 fights, on the default and the researched flight models; base 4090aaa5): gun hits 1,219 to 1,784 (up at every skill: Novice 220 to 418, Average 289 to 464, Experienced 354 to 396, Ace 356 to 506; 54 runs more hits, 29 fewer), gun kills 33 to 44, bursts 924 to 972; the pipper's error from the lead point while firing 0.32 to 0.24 degrees RMS, while tracking within 5 degrees 1.21 to 1.05 degrees across and 1.60 to 1.51 vertical; time within 1 degree of the lead point up 21%. The slip while tracking is unchanged (0.50 degrees RMS) |
+| Update (general flight, 2026-12-21) | Away from a fight (formation, cruise, a route, a search, a rejoin, the way home, the airfield's flight before the approach) the pedal keeps the ball centred and makes small heading corrections flat. Coordination (`coordinate`): slip under 0.5 degrees is left alone (`COORDINATE_DEADBAND_DEG`), beyond it the pedal takes it out at 1 a second (`COORDINATE_GAIN_PER_S`) on top of the airframe's own weathercock and side force, within half the pedal. Heading corrections (`RudderLaw::CRUISE`): half the pedal, wings level on the bank law, within 3 degrees (`CRUISE_RUDDER_REACH_DEG`, a band of about 1.1 degrees, gone by twice that), so a level-off or a small waypoint change is a flat turn rather than a bank and a roll-out. The 1.2 times stall, terrain floor, defence and explicit bank gates hold. **What the flight model already does:** it models no adverse yaw, and the slip comes mostly from rolling at an angle of attack; the airframe takes it out in under a second (about 1.5 a second), so in the gun fights the slip was 0.56 degrees RMS, 5.1% of the time over 1 degree and never over 5. The coordination is therefore small: on the approach (calm, 30 aircraft) the slip fell from 0.53 to 0.47 degrees RMS and the time over 1 degree from 9.1% to 6.1%. **Restricted in a fight** (agent decision, superseded on 2026-12-22 by the fights row below, which was itself superseded the same day, so this restriction holds again: see the row after it): keeping the ball centred while acquiring, pursuing, attacking, defending, evading or breaking cut the fight sample's kills (455 `ai-fight`, `ai-pair`, `ai-skill`, `ai-mission`, `ai-objective`, `ai-separation` and `ai-fuzz` runs: kills 925 to 880, gun kills 30 to 20, enemy losses 742 to 687) for a slip the airframe already holds near zero (0.72 to 0.69 degrees RMS), so there the pedal stays centred, as B44 has it, except for gun tracking above. **Measured** with that restriction on the same 455 runs against base 4090aaa5: kills 925 to 955, friendly losses 625 to 619, enemy losses 742 to 750, gun hits 715 to 1,117, gun kills 30 to 49, missiles fired 2,755 to 2,740 and their hits 2,179 to 2,134; 384 runs ended with the same losses, 35 better for the friendly side, 32 worse, 4 mixed. Turn performance and energy hold: mean speed 482 to 484 kt, mean load 1.67 to 1.65 G, the turn rate above 3 G 11.18 to 11.19 degrees a second at 400 to 403 kt, and while defending 389 to 393 kt, 3.14 to 3.20 G and 8.2 to 8.4 degrees a second; the slip 0.72 to 0.71 degrees RMS, over 2 degrees 2.5% to 2.2% of the time |
+| Update (fights, 2026-12-22) | **Superseded later on 2026-12-22** by the next row: this use was taken out and a fight keeps the pedal centred again. Kept as the record of the try. John decided on 2026-12-22: "Should the AI keep the ball centred in fights anyway? Yes." (opinionated, T.O.R.E, John, 2026-12-22). In a fight (acquiring, pursuing, attacking, defending, evading, breaking) away from gun tracking, which keeps its own use above, the pedal keeps the ball centred and does nothing else: no heading corrections on the rudder (`RudderLaw::FIGHT`, `FineRudder::Fight`). The coordination is general flight's: slip under 0.5 degrees left alone, beyond it taken out at 1 a second, within half the pedal (`FIGHT_COORDINATE_PEDAL`). It is left out while the nose is within 3 degrees of the heading wanted (`FIGHT_COORDINATE_FROM_DEG`) and grows to the whole of it by 6 (`FIGHT_COORDINATE_FULL_DEG`, `fight_coordination_share`), and it flies in the missile defence too (the defence gate the other uses keep is lifted for this use only); the terrain floor, 1.2 times stall and explicit bank gates hold. Every number is fitted, agent. **Why the try of 2026-12-21 cost kills** (measured on the fight sample, the 446 runs `ai-fight-*`, `ai-pair-*`, `ai-skill-*`, `ai-mission-*`, `ai-objective-*`, `ai-separation-*` and `ai-fuzz-*` match today, against base 79b94718; 394 of them are distinct fights, the rest repeat one exactly, mostly `ai-objective-*`; two runs with a constant 0.001 pedal in fights give the noise of a fight that merely diverges): coordinating everywhere in a fight cut enemy losses from 480 to 445 on the distinct fights (the noise runs 480 and 484) and kills from 700 to 678 (707, 691); fewer enemy aircraft were lost in 22 distinct fights and more in 3 (in the noise runs fewer in 10 and 11, more in 14 and 10). It was not the defence (the missile defence had no pedal then), not the hardest turns (fading the pedal out between 2 and 3 G changed nothing: 436), not the merges or the gun (gun tracking keeps its own use; gun hits and kills vary more between the two noise runs than between the variants), and only partly energy: it was the pointing. The bank law steers on the nose's heading and banks about 20 degrees for each degree of it at 400 kt, so a pedal that yaws the nose while it is within a degree or two of a target, a lead point or a launch moves the bank and the aim; in the biggest fights (15 v 15, 11 v 13, 12 v 12, 10 v 10) the friendly AI fired 535 missiles instead of 593 while the enemy fired 923 instead of 857. Left out within 3 degrees of the heading wanted, coordination cost nothing measurable (enemy losses 485, friendly 366, kills 699); a stronger gain (2 a second) brought the cost back (450) with the speed loss of a harder turn (acquiring 404 kt, 410 before), and a softer law without the gate (1 degree deadband, 0.5 a second) cost less (475) but centred almost nothing (time over 1 degree 14.4%, 14.5% before). Coordinating in the missile defence as well cost nothing more (enemy losses 483) and centres the ball most where it slips most. **Measured** (the chosen law, the same 446 runs and settings; distinct fights in brackets): kills 1,126 to 1,147 (700 to 706; noise 707 and 691), friendly losses 619 to 609 and the player 88 to 87 (381 to 381; 384, 363), enemy losses 751 to 756 (480 to 483; 484, 480), missiles fired 3,208 to 3,255 and hit 2,495 to 2,545 (1,670 to 1,668), missile kills 992 to 1,069 (631 to 653), gun shots 4,256 to 3,885, gun hits 1,041 to 919 (691 to 626; 569, 530) and gun kills 72 to 27 (31 to 18; 27, 20): the gun numbers move with the noise, the gun kills at its low edge, most of the full sample's fall in nine repeats of the same few `ai-objective` fights. Of the distinct fights 347 ended with the same losses, 17 better for the friendly side, 25 worse and 5 mixed (noise runs 15, 16 and 3; 20, 11 and 5). In a fight the slip fell from 0.85 to 0.81 degrees RMS, over 1 degree 14.5% to 13.0% of the time and over 2 degrees 4.4% to 3.4%; in the missile defence 1.36 to 1.27 degrees RMS, over 2 degrees 11.7% to 7.7%; the pedal is in use 18% of fight time (2% before, gun tracking). Energy and turning hold: in a fight 416 to 414 kt (noise 414, 414), 2.16 to 2.15 G, 5.13 to 5.14 degrees a second, above 3 G 11.28 to 11.30 degrees a second at 398 to 397 kt; while defending 390 to 387 kt (390, 390), 3.19 to 3.13 G (3.16, 3.18), 8.73 to 8.56 degrees a second (8.64, 8.70), above 3 G 12.72 to 12.69 at 400 to 398 kt |
+| Update (fights superseded, 2026-12-22) | John decided later on 2026-12-22 to take the ball-centring out of fights, missile defence included (opinionated, T.O.R.E, John, 2026-12-22). The reason: research on real air combat found that pilots do not fly to the ball in a manoeuvring fight (fly-by-wire jets coordinate themselves), and nothing prescribes rudder in missile defence; coordination matters at the moment of firing a gun, which the next row takes up. `FineRudder::Fight`, `RudderLaw::FIGHT`, `fight_coordination_share`, its three constants and the relaxed defence gate are gone: a fight (acquiring, pursuing, attacking, defending, evading, breaking) away from gun tracking flies `FineRudder::Off` again, as before the row above, and the defence gate holds for every use. **Measured** (the fight sample of 446 runs, the same settings on both binaries, base ff40df85; 395 of them distinct fights, in brackets; two noise runs with a constant 0.001 and -0.001 pedal on every centred-pedal step of the new binary): kills 1,145 to 1,124 (718 to 715; noise 714, 711), friendly AI losses 609 to 619 and the player 87 to 88 (450 to 451 together; 451, 430), enemy losses 756 to 751 (489 to 488; 494, 495), missiles fired 3,254 to 3,207 and hit 2,544 to 2,494 (1,697 to 1,698), missile kills 821 to 788 (524 to 514), gun rounds 3,784 to 4,153, gun hits 896 to 1,018 (603 to 687; noise 520, 561) and gun kills 26 to 64 (17 to 33; 24, 30). Of the distinct fights 347 ended with the same losses, 25 better for the friendly side, 17 worse and 6 mixed (the noise runs against the base: 29, 20 and 5; 32, 19 and 3). These are the numbers of the base before the row above, within the sample's noise. In a fight the slip is 0.87 to 0.90 degrees RMS and over 2 degrees 3.4% to 4.4% of the time (noise 4.6%, 4.6%); in the missile defence 1.28 to 1.36 degrees RMS, over 2 degrees 7.5% to 11.5%; the pedal is in use 18% of fight time before, 2% now (gun tracking). Energy holds: in a fight 414 to 416 kt and 2.15 G as before; while defending 387 to 390 kt and 3.13 to 3.19 G. No scenario changed its pass or fail |
+| Update (gun firing, 2026-12-22) | John asked on 2026-12-22 that while the AI's guns fire (trigger down) in air-to-air gun tracking the pedal pull the slip toward zero, so the rounds leave where the pipper says, the pipper's trim flying as before between bursts (opinionated, T.O.R.E, John, 2026-12-22). **Not shipped** (agent recommendation, pending John's decision): in T.O.R.E a round leaves along the barrel at a scalar launch speed and does not carry the aircraft's velocity, and the pipper and the AI's lead are worked out the same way, so slip makes no difference to where the rounds go relative to the aim ([how a round leaves](ai-gun-employment.md#physical-bursts-and-aiming)). The rule was tried as measured here: with the burst's cycle in `Phase::Fire` the pedal stopped trimming and drove the slip toward zero at 2 a second, no deadband, within the tracking's half pedal and 5 degree band and faded by the bank as the trim is (fitted, agent). **Measured** against the binary without it (the 320-run gun-tracking sample defined in [the lane record](../testing/lane-ai.md#the-rudder-in-fights-taken-out-and-the-firing-moment-2026-12-22); each binary also ran twice with a constant 0.001 and -0.001 pedal on every centred-pedal step, given in brackets): the slip while firing 0.34 degrees RMS (0.35, 0.35) to 0.32 (0.32, 0.31); time firing 50,506 ticks (53,859, 48,855) to 39,766 (46,964, 41,132), as the nose drifts off the lead point without the trim and ends the burst sooner; rounds 10,444 (10,518, 10,052) to 9,418 (9,600, 8,952); hits 2,813 (2,983, 2,714) to 2,839 (2,828, 2,729); gun kills 35 (35, 27) to 46 (35, 37); the pipper's error while firing 0.35 degrees RMS (0.30, 0.20) to 0.34 (0.26, 0.28). In the 1v1 runs, which the noise hardly moves, rounds 5,203 to 4,629, hits 1,464 to 1,429 and gun kills 4 to 4. On the fight sample 385 of 446 runs were identical and the rest within the noise (gun rounds 4,153 to 3,841, hits 1,018 to 897, gun kills 64 to 59). So the rule neither helps nor harms the hits, cuts the rounds fired by a tenth and does not do what it is for; it would matter only if rounds carried the aircraft's velocity, a change to every gun |
+| Update (landing, 2026-12-21) | On the approach and final, with the gear down (`GEAR_DOWN_FOR_LANDING_RUDDER`, 0.99 of its travel), the landing's own gate replaces the 1.2 times stall one (which the bomb runs keep): the final flies at about 1.1 times its minimum speed. The rudder lines the aircraft up for the last few degrees (`RudderLaw::LANDING`: the whole pedal, wings level, within 5 degrees), also with the wings held level below 50 ft (an explicit bank of 0 is allowed for this use only), and keeps the ball centred beyond. The final crabs into a crosswind as before (`correction = -asin(crosswind / speed)`), and the decrab (`decrab`, `LandingRudder`, `airfield::decrab_share`) takes the crab out over the last 2 s before the wheels at the present sink (`DECRAB_START_S`), all of it from 0.5 s (`DECRAB_FULL_S`): the pedal moves from the line-up's turn to holding the nose on the track wanted, whatever slip that takes, so the wheels touch with the nose down the runway; on the ground the airfield's ground rudder takes over as before. The whole pedal holds about 5 degrees of slip, so a bigger crab is only partly taken out. A decrab begun earlier (3 s) let the aircraft drift downwind before the wheels (track 4 to 5 degrees off), one begun later (1 to 1.5 s) left more of the crab; no wing-low bank, as the flight model's side force would need about 26 degrees of bank to hold 5 degrees of slip. The airfield's flight now passes the wind to the adapter, so its slip is read through the air. **Measured** (180 probe landings at Simferopol, runway course about 360: 20 fighters and attack jets with 4,000 lb of fuel and the B-52, B-1B, Tu-95, Tu-160, F-111, Su-34, Tu-26, F-117, B-2 and C-130 at a landing weight, each in the default weather, calm, and 20 and 30 ft/s straight across from either side; base 4090aaa5; at the last airborne tick): every run touched down and none went around (165 before: 15 heavies, the B-52, B-2, C-130, Tu-26, Tu-95 and Tu-160, calm included, went around 300 ft or more off the centre line within 6,000 ft of the landing point, still banked 33 to 58 degrees in their line-up, and did not land in the run, two Tu-26s hitting the ground in the go-around); heading off the runway 4.67 to 1.10 degrees on the mean (worst 11.9 to 6.3); the side speed 17.8 to 8.9 ft/s (worst 30 to 22); drift (track less heading) 5.06 to 2.54 degrees; sink 7.0 ft/s as before. By wind: default weather heading 1.98 to 0.13 degrees, side 7.7 to 3.4 ft/s; 20 ft/s heading 5.2 to 0.65, side 20 to 8.3; 30 ft/s heading 7.9 to 2.6 (the pedal's limit), side 30 to 16.8; calm unchanged. The track drifts about 2 degrees downwind in the decrab (0.4 before), so the centre-line offset at the wheels is about the same (5.6 to 6.1 ft on the mean, worst 28 to 26). No AI carrier landing exists to compare (none in the airfield code or the battery) |
+
+### Staying inside the envelope (2026-12-23)
+
+A departure from retail, John's rule (opinionated, T.O.R.E, John,
+2026-12-23): "the AI should not intentionally fly a plane outside its
+envelope or dangerously hit the edge of it's envelope, all the AI had to was
+cut throttle and add brakes and recover, but instead it ejected... Can we have
+the AI properly recover as best as it can from at limit issues like this?"
+The margins and the recovery law below are agent decisions (2026-12-23),
+kept by John on 2026-12-23 ("Keep as is"), together with the AC-130 player
+orbit hold and the airfield marshal and transit speeds sharing the capped
+planned maximum. The
+flight model is unchanged, the player's aircraft included: the AI only asks it
+where its limits are, through `flight::State::positive_g_limit_at(speed)`
+(the loaded positive G limit the stick law would give at another speed, at the
+present altitude, flaps, fuel and stores; a query added for this, no maths
+copied) and `flight::State::overspeed_limit_fps`. The code is
+`tore_sim::ai::envelope`.
+
+**What happened.** John's playtest of 2026-12-23: Ukraine Quick Mission, an
+Experienced AI B-52 with twelve AGM-84E on the legacy adapter (single-player
+AI flies it), the player in a Gripen. After its one release the B-52 had no
+target, so as a lone leader it flew straight (`fitted::straight_flight`) at
+`SpeedLimits::maximum`. That maximum was the top of the fastest envelope row
+leaving 1.2 G after the loading (B04, 2026-09-29), with no speed margin:
+about 408 kt at 12,000 ft, the 2 G row's top. Just past it only the 1 G row
+covers the aircraft, and the legacy model divides that 1 G by the loading
+(1 / 1.63 = 0.61 G). The throttle law has no brake, so at the edge the B-52
+hunted across it, sank, and at idle in the descent kept gathering speed until
+the overspeed rule broke it up at 104 s (432 kt, pitch -21). The stick read
+-0.24: the steering adapter inverted the capped 0.61 G through the stick
+law's negative branch. Under a cap below 1 G every stick from -0.24 aft gives
+the same 0.61 G, so the nose-down stick was G-equivalent to full aft, but it
+read as a push.
+
+**Avoidance** (`envelope::safe_maximum`, applied in `speed_limits_with_flaps`
+to every fixed-wing aircraft, so to every activity's asked speed: cruise,
+formation, strike, egress, chase, the defence's extension). The planned
+maximum is the smallest of:
+
+- the envelope maximum as before;
+- 96 percent (`EDGE_SPEED_MARGIN`, 4 percent) of the **G edge**: the fastest
+  speed at which the loaded positive G limit is still 1.2 G (`EDGE_G`, the B04
+  margin), or 1 G (`LEVEL_G`) when no speed gives 1.2 G. The G limit changes
+  only at a row's edge, so the edge is found by reading the limit just inside
+  and just past each row's top speed (`fast_g_edge`). On the hybrid adapter
+  the fast-side hold keeps the row's G past its top, so there is no G edge
+  and only the overspeed margin binds;
+- 95 percent (`OVERSPEED_PLAN_RATIO`, where the overspeed buffet starts) of
+  the overspeed speed at the present altitude;
+
+and never under the minimum. For the replay's B-52 at 12,000 ft that is
+391 kt instead of 407 kt. The G edge is read at the altitude rounded to the
+nearest 100 ft and with the weight of fuel and stores rounded up to the next
+500 lb (`EDGE_ALTITUDE_STEP_FT`, `EDGE_WEIGHT_STEP_LB`, agent decision), and
+kept per thread for those values, so an aircraft works it out about once a
+second in a fight instead of every tick; reading it every tick cost about 30
+percent of a 15 v 15 probe's time. Everything built from the planned top
+speed follows it: the airfield sequence's transit and marshal speeds
+(marshal at (maximum + corner) / 2, so about 2 percent slower), and the
+AC-130 orbit hold, which plans with the AI gunship's numbers
+(`speed_limits_of`, its orbit speed (corner + maximum) / 2), the player's
+console hold included. Rotorcraft keep their own limits (the rotor
+adapter) and are left out.
+
+**Recovery** (`envelope::recovery`, flown in `AiActor::fly` for a fixed-wing
+aircraft in flight). It starts when either:
+
+- the airspeed is 98 percent of the overspeed speed or more
+  (`RECOVERY_OVERSPEED_RATIO`), or
+- the loaded positive G limit is under 1 G (`RECOVERY_G`) and the aircraft is
+  at or past the fast-side 1 G edge (the slow side is the stall's, and slowing
+  would not help there; an aircraft above its loaded ceiling at every speed
+  has no fast edge either, and sinks back into its envelope as before).
+
+While it lasts the aircraft flies, in place of the activity's manoeuvre: its
+present heading, wings level (an explicit bank of 0), a flight path of
+5 degrees nose up (`RECOVERY_PITCH_DEG`) or the activity's own if steeper, its
+minimum speed asked, no afterburner, no formation; and the power at idle with
+the afterburner off and the airbrake out when it has one (drag above zero;
+the A-10, 747 and F-117 have none). The stick asks for all the G the limit
+allows. A recovery that put the airbrake out goes on (`Reason::Slowing`) until
+the aircraft is back under its planned maximum, so the airbrake is not
+flicked in and out at the edge; then the airbrake comes in and the activity
+flies again. The airbrake itself is the memory, so the recovery adds no
+checkpoint, wire or recording field (in free flight the AI never commanded
+the airbrake before).
+
+**Priorities.** The terrain floor stays above the recovery: the recovery
+flies under the general floor (a striker's own pull-out clearance gives way
+for those ticks, with its pass handling). A missile or gun defence keeps the
+steering: during a defence the recovery only cuts the power and puts the
+airbrake out (`EnvelopeTrace::attitude` is false). Damage protection's
+throttle cut still applies after it.
+
+**The stick under a cap below 1 G** (fitted, agent, 2026-12-23): when the
+loaded limit is below 1 G and the G wanted is at least that limit, the
+adapter commands the stick full aft instead of inverting the cap through the
+negative branch. The G is the same; the stick no longer reads as a push.
+
+**Shown in the replay.** The thought tree's steering branch has an "Envelope
+recovery" node with the reason (past the G edge, near overspeed, slowing to
+the planned maximum), the G limit, the overspeed share and whether the
+airbrake is out.
+
+**Not covered.** The airfield sequence's own air guidance (takeoff climb-out,
+approach, the vertical types' hover) has no recovery; it flies well inside the
+envelope. Rotorcraft are excluded. An actor with no motion intent keeps
+neutral controls.
+
+**Measured** (2026-12-23, base 393fe306): the
+[roster scan and the flights](../testing/lane-ai.md#staying-inside-the-envelope-2026-12-23).
+In short: held level at full power from the planned top speed on the legacy
+adapter, 44 of the 66 fixed-wing AI aircraft scanned pass their G edge at some
+altitude and load, 29 also reach overspeed and 28 break up (the B-52, B-2,
+F-22, F-22N and Yak-141 at all four altitudes scanned, the C-130, AC-130 and
+E-2 at all three under their ceiling); none does on the hybrid adapter. Flying each AI
+aircraft straight at its planned top speed for 180 s at 5,000, 12,000, 25,000
+and 35,000 ft (256 flights each), the base lost five (the B-52 at every
+altitude, 46 to 56 s, and the E-2 at 5,000 ft) and spent time under a 1 G
+limit in 33; with the change none is lost, and only three need a recovery
+(about a second each, the A-7, A-7 (V) and F-117 sinking from above their
+loaded ceiling at 35,000 ft).
 
 ### Rotorcraft and jet-lift control
 

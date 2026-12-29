@@ -158,6 +158,7 @@ fn launcher_of(pose: &AircraftPose) -> Launcher {
         alive: !pose.crashed,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     }
 }
 

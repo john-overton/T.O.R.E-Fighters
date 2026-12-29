@@ -256,6 +256,7 @@ fn options(shot: &Shot) -> Options {
         target: 2,
         station: None,
         count: Some(4),
+        sole_store: false,
         hold: 0.,
         repeat: 1,
         gap: 0.5,
@@ -339,12 +340,13 @@ fn pose(scene: &Scene, shot: &Shot, speed: f64) -> AppResult<(Vector, f64)> {
             let pitch = -dive.to_radians();
             let forward = [0., pitch.sin(), pitch.cos()];
             let through = if tore_sim::combat::ballistics::is_bomb(weapon) {
-                ReleaseState::onto_body(
+                ReleaseState::onto_body_in_wind(
                     point,
                     forward,
                     speed,
                     altitude,
                     tore_sim::combat::bomb_flight::Body::of(weapon),
+                    scene.world.terrain.wind(),
                 )
                 .position
             } else {
@@ -361,12 +363,13 @@ fn pose(scene: &Scene, shot: &Shot, speed: f64) -> AppResult<(Vector, f64)> {
             seconds,
             right,
         } => {
-            let through = ReleaseState::onto_body(
+            let through = ReleaseState::onto_body_in_wind(
                 point,
                 [0., 0., 1.],
                 speed,
                 altitude,
                 tore_sim::combat::bomb_flight::Body::of(weapon),
+                scene.world.terrain.wind(),
             )
             .position;
             (

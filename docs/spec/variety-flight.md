@@ -178,8 +178,8 @@ landing](ai-airfield.md#vertical-takeoff-and-landing)).
   strikes. See [AI strike](ai-strike.md#ai-helicopters-in-quick-mission), "Who
   strikes".
 - The probe options `--probe-enemy-aircraft` and `--probe-friendly-aircraft` take
-  all six; `--probe-matrix` (fighters against fighters) still leaves them out as
-  opponents.
+  all six; `--probe-matrix` (fighters against fighters, or against the bombers or
+  support types it is told to take) still leaves them out as opponents.
 - How the AI flies the helicopters (their start height, the fuel schedule, the
   strike passes and the defence) is in
   [AI strike](ai-strike.md#ai-helicopters-in-quick-mission) and
@@ -476,6 +476,621 @@ the keys held at 85 percent lever from a 1,000 ft hover: on the downstops in
 16 s, 200 KCAS in 27 s, height within 124 ft, never outside the corridor;
 airplane-mode top speed 273 kt at sea level; slowest wingborne level flight
 117 kt; stall warning at 110 KCAS.
+
+## MiG-25 (M25-8, 2026-11-07)
+
+The MiG-25 is the batch's eighteenth conventional aircraft. It flies the
+hybrid adapter's own `variety` configuration, not a shared fighter's, and its
+`M25.PT` (`MIG25.SH`) record supplies every value: empty 48,221 lb, internal
+fuel 37,320 lb, maximum takeoff 90,830 lb, 38,800 lbf military and 49,382 lbf
+afterburner thrust, G limits +5/-2 and a 68,000 ft ceiling. The shared
+conventional flight, ground contact, actuator and loaded-mass rules apply
+unchanged. No new fit was needed, and `fitted_envelopes` leaves the record
+untouched.
+
+The 1 G row's fast edge is 2,740 ft/s at 36,000 ft, 1,623 kt, against the
+published 3,000 km/h (1,620 kt) at 13,000 m. The 0.2 percent difference is
+inside the decoded envelope, so no `fitted_envelopes` entry is added: this is
+the source's top speed, not a fit. The sea-level 1 G edge is 1,100 ft/s,
+652 kt, and the shared loaded-drag rule makes full internal fuel settle at
+90.1 percent of the edge at 1,000, 10,000, 20,000 and 30,000 ft and 90.0
+percent at 36,000 ft, inside the fighters' 87 to 96 percent band. The G
+limits are the source's +5/-2 rows, so the loaded 5 G row gives 3.86 G at the
+default gross weight, through the shared loaded-elevator divisor (38 percent
+loaded elevator, 0.863 loading).
+
+The record's fuel flows are 2 lb/s at military power and 12 lb/s at full
+afterburner. That is 6 and 2.8 times below the real R-15B-300's specific fuel
+consumption (1.12 and 2.45 lb/(h lbf)), so the tank's endurance is far longer
+than the real aircraft's. The M25-0 audit lists the flows for John; the tank
+is left as retail, so the flow stays with the record rather than a fitted
+value. Changing it would be a record correction, and the flight model only
+consumes the record's flow.
+
+The hybrid researched default is the validated path. The legacy
+`--legacy-flight` adapter and the restricted `--native-flight-tables` path
+stay separate and are not changed.
+
+## F-16A (F16A-6, 2026-11-08)
+
+The F-16A is the batch's nineteenth conventional aircraft. It flies the hybrid
+adapter's own `variety` configuration, built from its own `F16.PT` (`F16.SH`)
+record, not from the F-16C identity. `F16.PT` and `F16C.PT` are identical in
+every flight field, so the F-16A's numbers equal the F-16C's: empty 14,567 lb,
+internal fuel 6,972 lb, maximum takeoff 33,000 lb, 17,687 lbf military and
+32,000 lbf afterburner thrust, 14 envelope rows from -4 to +9 G and a 60,000 ft
+ceiling. The shared conventional flight, ground contact, actuator and
+loaded-mass rules apply unchanged, and no new fit was needed.
+
+The 1 G row's fast edge is 1,933 ft/s at 36,000 ft, 1,145 kt, against the
+published 2,074 km/h (1,120 kt) at 36,000 ft (Aeropedia and Aero Web, in the
+[F-16A published audit](../formats/aircraft-variety.md#published-audit)) and
+inside the published 1,147 to 1,176 kt band at 40,000 ft the F-16C already
+flies against. The 2 percent difference is inside the decoded envelope, so no
+`fitted_envelopes` entry is added: this is the source's top speed, not a fit.
+The sea-level 1 G edge is 794 kt, the same as the F-16C's and 0.1 percent under
+the published 795 kt. The shared loaded-drag rule makes full internal fuel
+settle at 93.5 percent of the edge at 1,000, 10,000, 20,000 and 40,000 ft and
+92.1 percent at the 60,000 ft ceiling, inside the fighters' 87 to 96 percent
+band. The G limits are the source's -4 to +9 rows, and the shared
+loaded-elevator divisor reduces the usable limit with weight: at the default
+gross weight the envelope limit at 1,000 ft is 7.55 G.
+
+The only aircraft-to-aircraft difference on the ground is the default ordnance
+load (the F-16A station record, [F16A-4](../formats/aircraft-ordnance.md)):
+the F-16A carries 3,894 lb of stores (25,433 lb gross) against the F-16C's
+4,854 lb (26,393 lb gross). Both are under the record's 33,000 lb maximum. With
+an identical loadout the two identities fly identical ground probes, so the
+difference is stores, not a flight field.
+
+The hybrid researched default is the validated path. The legacy
+`--legacy-flight` adapter and the restricted `--native-flight-tables` path
+stay separate and are not changed.
+
+## MiG-31 (M31-8, 2026-11-08)
+
+The MiG-31 is the batch's twentieth conventional aircraft. It flies the hybrid
+adapter's own `variety` configuration, built from its own `MIG31.PT`
+(`MIG31.SH`) record. Its values: empty 48,115 lb, internal fuel 30,865 lb,
+maximum takeoff 91,725 lb, 33,510 lbf military and 48,500 lbf afterburner
+thrust, environment rows -2 to +4 G and a 68,000 ft ceiling. The shared
+conventional flight, ground contact, actuator and loaded-mass rules apply
+unchanged, and no new fit was needed.
+
+The 1 G row's fast edge is 2,743 ft/s at 36,000 ft, 1,625 kt, against the
+published 3,000 km/h (1,620 kt) at 17,500 m, 0.3 percent over. The sea-level
+1 G edge is 1,370 ft/s, 812 kt, against the published 810 kt, 0.2 percent over.
+Both are inside the decoded envelope, so `fitted_envelopes` leaves the record
+untouched: this is the source's top speed, not a fit. The shared loaded-drag
+rule makes full internal fuel settle at 0.915 to 0.916 of the edge at 1,000,
+10,000, 20,000, 30,000 and 36,000 ft, inside the fighters' 87 to 96 percent
+band. The G limits are the source's +4/-2 rows, so the loaded 4 G row gives
+3.25 G at the default gross weight, through the shared loaded-elevator divisor
+(36 percent loaded elevator, 0.735 loading). The positive limit is one G under
+the real aircraft's published +5 supersonic limit; it stays retail.
+
+The record's fuel flows are 6 lb/s at military power and 36 lb/s at full
+afterburner. That is, as plain arithmetic, about 85.7 minutes of military power
+or 14.3 minutes of afterburner from the internal tank, far longer than the real
+D-30F6's specific fuel consumption allows. The record rule keeps the flow with
+the tank, which is left as retail: this is a gap for John, not a correction.
+The afterburner thrust is 29 percent under the real engines, and the aircraft
+still reaches its decoded envelope: the full-afterburner climb tops 77,009 ft
+before the tank runs dry, and the sprint reaches 842.3 kt at 5,000 ft, 0.940 of
+the edge there.
+
+The MiG-31 also carries a default ordnance load of four AA-9s and two AA-8s, so
+its gross weight is above the clean record weight; the flight model reads the
+loaded mass from the shared rules and no flight field changes with the stores.
+
+The hybrid researched default is the validated path. The legacy
+`--legacy-flight` adapter and the restricted `--native-flight-tables` path
+stay separate and are not changed.
+
+## Mirage 2000 (M2K-8, 2026-11-10)
+
+The Mirage 2000 flies the hybrid adapter's own `variety` configuration, built
+from `M2000.PT` (`M20.SH`). Its values: empty 17,100 lb, internal fuel 6,346 lb,
+maximum takeoff 37,480 lb, environment rows -4 to +8 G and a 59,000 ft ceiling
+as decoded, with the one-engine override of John's decision 2 (2026-11-09):
+14,455 lbf military and 21,380 lbf afterburner thrust, one engine, applied where
+the record is read ([aircraft record corrections](aircraft-records.md)). The
+shared conventional flight, ground contact, actuator and loaded-mass rules apply
+unchanged, and no new fit was needed.
+
+The 1 G row's fast edge is 2,130 ft/s at 36,000 ft, 1,262 kt, against the
+published Mach 2.2 (1,261 kn, Wikipedia, "Dassault Mirage 2000"); the sea-level
+edge is 693 kt against a published 600 kn (most sources) to 729 kn
+(GlobalSecurity). Both stay as decoded, so `fitted_envelopes` leaves the record
+untouched. The shared loaded-drag rule settles full internal fuel at 0.948 of the
+edge at every altitude (1,197 kt, Mach 2.09, at 36,000 ft). The `climb` maneuver
+tops out at 64,422 ft, 1.092 of the 59,000 ft ceiling.
+
+The hybrid drag law reaches the reference thrust at the top speed, so cutting
+the thrust from the Rafale template's 32,000 lbf to the real M53-P2's 21,380
+lbf leaves every top speed where the record puts it and lowers acceleration and
+climb in proportion. At full internal fuel and afterburner the peak specific
+excess power is 418 to 435 ft/s (25,100 to 26,100 ft/min), against 699 ft/s for
+the Rafale record at the same weight, and the best sustained climb is 454 ft/s
+(27,200 ft/min). Level acceleration at 1,000 ft from 363 kt takes 10 s to 460 kt
+and 31 s to 590 kt; military power gives half the excess power (213 to 240 ft/s)
+and settles at 551 kt at 1,000 ft and 984 kt (Mach 1.71) at 36,000 ft. The
+published sea-level climb rate is 56,100 ft/min (285 m/s, test weight not
+stated); the model gives about 45 percent of it, because of the drag law and the
+absence of any ram thrust gain, not because of the thrust or the weight (see the
+[validation](../baselines/variety-flight.md#mirage-2000-validation-2026-11-10)).
+Raising the thrust to close the gap would take about 2.2 times the real thrust,
+so it is reported, not changed.
+
+The G limits are the record's -4 and +8 rows through the shared
+loaded-elevator rule (40 percent): a full-stick pull peaks at 7.05 to 7.08 G on
+a clean aircraft and 6.60 G with the default stores, the full-stick push at -3.5
+G. The real aircraft is quoted at +9 and -3.2 G. The record's fuel flows (2 and
+16 lb/s, 0.50 and 2.69 lb/lbf/h against the override's thrust) are kept as retail
+with the tank: they give 52.9 minutes at military power and 6.6 minutes at
+afterburner, against about 29 and 8.5 minutes at the M53-P2's published specific
+fuel consumption for the same tank. The empty weight (17,100 lb, real 16,535 lb)
+and the 6,346 lb tank (real about 6,970 lb) stay retail; at full fuel the clean
+aircraft is within 60 lb of the real one.
+
+The default load takes off at 130.3 kt after 1,026 ft and approaches at 145.2 kt
+at 65 percent fuel (real approach 140 kt, Dassault), touches down at 132.6 kt
+and stops; the record has no arrestor hook. The liftoff and approach ranges the
+battery checks are fitted windows (agent decisions, 2026-11-10).
+
+The hybrid researched default is the validated path. The legacy
+`--legacy-flight` adapter and the restricted `--native-flight-tables` path
+stay separate and are not changed.
+
+## F-15E (F15E-8, 2026-11-10)
+
+The F-15E flies the hybrid adapter's `variety` configuration built from
+`F15E.PT`. Its flight words are the F-15C record's (John kept retail, decision 1,
+2026-11-10): empty 28,600 lb, internal fuel 13,662 lb, maximum takeoff 68,000 lb,
+two engines at 32,558 lbf military and 47,860 lbf afterburner, environment rows
+-4 to +9 G and a 100,000 ft ceiling. The shared conventional flight, ground
+contact, actuator and loaded-mass rules apply unchanged; no new fit was needed,
+and the numbers equal the F-15C's on the same load.
+
+The record's 1 G fast edge is 2,420 ft/s at 36,000 ft, 1,434 kt (Mach 2.5, the
+Jane's text and the published figure); the sea-level edge is 806 kt (published:
+about Mach 1.2, 800 kt CAS). Both stay as decoded. The shared loaded-drag rule
+settles full internal fuel at 0.916 of the edge at every altitude (1,313 kt,
+Mach 2.29, at 36,000 ft; 750 kt at 1,000 ft). The record's ceiling is 100,000 ft
+and the model holds level flight to about 95,000 ft, against a published service
+ceiling of 60,000 ft (Jane's) to 65,000 ft; the `climb` maneuver tops out at
+108,921 ft. This is the retail copy, left as is.
+
+At full internal fuel and afterburner the peak specific excess power is 588 to
+594 ft/s (35,300 to 35,600 ft/min) clean and 436 to 453 ft/s with the default
+load, and the best sustained climb is 36,000 ft/min against the published
+50,000 ft/min or more: about 71 percent, because of the shared drag law (drag
+equals the reference thrust at the top speed, no ram thrust gain), the same
+cause as the Mirage but a smaller shortfall since the F-15E's thrust to weight
+is 1.13 clean. Level acceleration at 1,000 ft from 363 kt takes 7 s to 460 kt
+and 19 s to 590 kt; military power halves the excess power and settles at 619
+kt at 1,000 ft and 1,083 kt (Mach 1.89) at 36,000 ft.
+
+The G limits are the record's -4 and +9 rows through the shared loaded-elevator
+rule (43 percent): a full-aft-stick pull at 461 kt and 1,000 ft peaks at 7.57 G
+at full fuel, 8.28 at half, 8.69 at a quarter and 9.10 at 300 lb (clean); the
+default stores give 6.73 to 7.91 G; the push is -2.5 to -3.0 G. A scripted
+sustained turn at 461 kt and 1,000 ft reaches 5.74 G and 12.8 deg/s clean. The
+record's fuel flows (4 and 24 lb/s, 0.442 and 1.805 lb/lbf/h) are kept: 56.9
+minutes at military power and 9.5 minutes at afterburner, against about 35
+minutes at the real F100-PW-220's 0.73 lb/lbf/h.
+
+The default load (gross 52,202 lb) takes off at 149.1 kt after 1,155 ft and
+approaches at 156.1 kt at 65 percent fuel; the clean aircraft lifts off at 127.3
+kt after 673 ft and approaches at 140.4 kt (Jane's: take-off run 274 m,
+approach 125 kt CAS, landing run 1,067 m, for the F-15C). The battery's liftoff
+and approach windows are fitted (agent decisions, 2026-11-10; see the
+[validation](../baselines/variety-flight.md#f-15e-validation-2026-11-10)).
+
+The hybrid researched default is the validated path. The legacy
+`--legacy-flight` adapter and the restricted `--native-flight-tables` path stay
+separate and are not changed.
+
+## Saab Gripen (GRI-8, 2026-11-10)
+
+The Saab Gripen flies the hybrid adapter's own `variety` configuration, built
+from `GRIPEN.PT` (`gri.SH`). Its values are the record's own, a real JAS 39A:
+empty 14,599 lb, internal fuel 5,000 lb, maximum takeoff 27,560 lb, one engine at
+12,140 lbf military and 18,100 lbf afterburner, environment rows -4 to +9 G and a
+60,000 ft ceiling as decoded. No record correction applies, and John kept the
+ceiling and the -4 limit (decision 10, 2026-11-10). The shared conventional
+flight, ground contact, actuator and loaded-mass rules apply unchanged, and no new
+fit was needed.
+
+The 1 G row's fast edge is 1,145 kt at 36,000 ft (Mach 2.0), matching the
+published Mach 2 (Wikipedia, "Saab JAS 39 Gripen"); the sea-level edge is 739 kt
+at 1,000 ft (Mach 1.10), under the published Mach 1.15 to 1.2. Both stay as
+decoded. The shared loaded-drag rule settles full internal fuel at 0.952 of the
+edge (1,090 kt, Mach 1.90, at 36,000 ft; 704 kt at 1,000 ft) and level flight
+holds to the 60,000 ft ceiling (933 kt); the `climb` maneuver zooms to 68,470 ft,
+1.141 of the ceiling. The published ceiling is 50,000 ft.
+
+At full internal fuel (19,599 lb, thrust to weight 0.92) and afterburner the peak
+specific excess power is 402 to 445 ft/s (26,700 ft/min at sea level) and the
+best sustained climb 427 to 432 ft/s (about 25,800 ft/min), with 36,000 ft in
+107 to 123 s. Level acceleration at 1,000 ft from 363 kt takes 9 s to 460 kt and
+27 s to 590 kt; military power gives half the excess power (about 225 ft/s). The
+shape matches the Mirage 2000's (418 to 435 ft/s at 0.91), because both use the
+shared drag law, in which drag equals the reference thrust at the top speed and
+grows with the square of speed and no ram thrust gain is modelled. No published
+sea-level climb rate exists for the JAS 39C/D, so no ratio to a published figure
+is claimed; see the
+[validation](../baselines/variety-flight.md#saab-gripen-validation-2026-11-10).
+
+A full-stick pull at 461 kt and 1,000 ft peaks at 8.00 G with full fuel (7.26 G
+with the default load) and 9.03 G with 300 lb of fuel, against the F-16A's
+7.67 to 9.09 G and the Mirage 2000's 7.96 to 9.09 G for the same four fuel states
+(the loaded-elevator rule scales the limit with the fuel and stores carried). The
+full-stick push is -3.55 G clean. The sustained level turn at 461 kt and 1,000 ft
+is 4.8 G and 10.4 deg/s from the scripted pilot (a lower bound), two thirds of
+the F-16A record's. The real limits are +9 and -3 G. The record's fuel flows (2
+and 14 lb/s) are kept: the 5,000 lb tank lasts 41.7 minutes at military power and
+6.0 minutes at afterburner, against about 29 and 9.3 minutes at the RM12's
+published specific fuel consumption.
+
+The default load (23,809 lb) takes off at 132.1 kt after 1,097 ft (334 m; Saab
+quotes 400 m) and approaches at 147.5 kt, touching down at 142.0 kt at 65
+percent fuel and stopping 589 m later (Saab quotes 500 to 600 m); the record has no
+arrestor hook, which is right for the real aircraft. The liftoff and approach
+ranges the battery checks are fitted windows (agent decisions, 2026-11-10).
+
+## Northrop F-5E (F5E-8, 2026-11-10)
+
+The F-5E Tiger flies the hybrid adapter's own `variety` configuration, built from
+`F5E.PT` (`f5e.SH`). Its values are the retail record's with John's B5-2
+corrections ([aircraft record corrections](aircraft-records.md)): empty 9,558 lb,
+internal fuel 4,400 lb (retail 6,240 lb), maximum takeoff 24,664 lb, two engines
+at 7,000 lbf military and 10,000 lbf afterburner in all, environment rows -4 to +7
+G (the retail +8 row, a repeat of the -4 row, is retired) and a 51,800 ft ceiling
+(retail 42,000 ft). The shared conventional flight, ground contact, actuator and
+loaded-mass rules apply unchanged, and no new fit was needed.
+
+The 1 G row's fast edge is 1,090 kt at 36,000 ft (Mach 1.90), against the
+published Mach 1.63 (939 kn, Wikipedia, "Northrop F-5"); the sea-level edge is 731
+kt at 1,000 ft (no published sea-level figure was found). Both stay as decoded. The
+shared loaded-drag rule settles full internal fuel at 0.937 of the edge (1,021 kt,
+Mach 1.78, at 36,000 ft; 685 kt at 1,000 ft) and level flight holds to the 51,800
+ft ceiling (535 kt); the `climb` maneuver zooms to 52,214 ft, 1.008 of it. The
+polygon's fast edge falls about 29 kt per 1,000 ft above 39,000 ft (the B5-2
+correction moved only the top edge), so the speed at 50,000 ft is 586 kt.
+
+At full internal fuel (13,958 lb, thrust to weight 0.72) and afterburner the peak
+specific excess power is 291 to 332 ft/s (19,900 ft/min at sea level) and the best
+sustained climb 314 to 316 ft/s (about 18,900 ft/min), with 36,000 ft in 138 to
+159 s. Level acceleration at 1,000 ft from 363 kt takes 12 s to 460 kt and 37 s to
+590 kt; military power gives about 55 percent of the excess power (170 to 185
+ft/s). The published sea-level climb rate is 34,500 ft/min (575 ft/s, test weight
+not stated); the model gives 55 to 58 percent of it, because of the drag law and
+the absence of any ram thrust gain, not because of the thrust or the weights (see
+the [validation](../baselines/variety-flight.md#northrop-f-5e-validation-2026-11-10)).
+It is reported, not changed.
+
+A full-stick pull at 461 kt and 1,000 ft peaks at 5.98 G with full fuel, 6.49,
+6.78 and 7.00 G with half, a quarter and 300 lb of fuel, the shared
+loaded-elevator rule scaling the limit with the fuel carried (the Gripen 8.00 to
+9.03 G, the F-16A 7.67 to 9.09 G, the Mirage 2000 7.96 to 9.09 G for the same four
+states). The top row is +7: the pull stops at 7.00 G, never passes it and there is
+no +8 row; the real limit is +7.33 G. The full-stick push is -2.55 G (full) to -2.99
+G (near empty), because the -4 row starts at 570 kt at sea level. The record's G rows
+fall off quickly with speed and altitude (+3 G reaches 622 kt at sea level and ends
+at 28,875 ft), so a pull at 593 kt and 1,000 ft gives 2.6 G and the sustained level
+turn is 4.13 G (9.6 deg/s) at 461 kt, 2.5 G at 593 kt and about 1.6 G at 30,000 ft
+and above, from a scripted pilot (a lower bound). The record's fuel flows (1 and 8
+lb/s) are kept: the 4,400 lb tank lasts 73.3 minutes at military power and 9.2 at
+afterburner, against about 30 and 12.4 minutes at the J85-GE-21's published
+specific fuel consumption.
+
+The default load (15,365 lb) takes off at 153.4 kt after 1,763 ft (537 m; the real
+ground run is about 2,000 ft at 15,745 lb) and approaches at 166.2 kt (1.3 times the
+published 124 kt landing-configuration stall speed is 161 kt), touching down at
+159.8 kt at 65 percent fuel and stopping 703 m later; the record has no arrestor
+hook. The liftoff and approach ranges the battery checks are fitted windows (agent
+decisions, 2026-11-10).
+
+## Dassault Mirage F1 (MF1-8, 2026-11-11)
+
+The Mirage F1 flies the hybrid adapter's own `variety` configuration, built from
+`MF1.PT` (`mf1.SH`). Its values are the retail record's with John's B5-2 thrust
+correction ([aircraft record corrections](aircraft-records.md)): one Atar 9K-50 at
+11,020 lbf military and 15,873 lbf afterburner (retail 15,000 and 30,000). Empty
+weight 15,542 lb, internal fuel 6,120 lb and maximum takeoff 30,203 lb stay the
+retail (Mirage III) values by John's decision, and so do the record's own
+environment rows -3 to +7 G, the 66,125 ft ceiling and the 1,345 kt top row. The
+shared conventional flight, ground contact, actuator and loaded-mass rules apply
+unchanged, and no new fit was needed.
+
+The 1 G row's fast edge is 1,345 kt at 36,000 ft (Mach 2.35) and 806 kt at 1,000 ft.
+The shared loaded-drag rule settles full internal fuel at 0.945 of the edge: 1,271
+kt (Mach 2.22) at 36,000 ft and 762 kt (Mach 1.16) at 1,000 ft, against the game
+encyclopedia's Mach 2.2 (data line 1,266 kt) and about 800 kt at low altitude.
+Level flight holds to the 66,125 ft ceiling (published 65,600 ft); the scripted
+climb reaches 63,914 ft before the tank runs dry.
+
+At full internal fuel (21,662 lb clean, thrust to weight 0.73) and afterburner the
+peak specific excess power is 338 to 376 ft/s (22,600 ft/min at sea level) and the
+best sustained climb 360 to 375 ft/s (21,600 to 22,500 ft/min), with 36,000 ft in
+121 to 135 s. Level acceleration at 1,000 ft from 363 kt takes 11 s to 460 kt and 29
+s to 590 kt; military power gives about 57 percent of the excess power (194 to 215
+ft/s). The published sea-level climb rate is 41,930 ft/min (the encyclopedia) or
+47,800 ft/min (MIGFlug, Wikipedia); the model gives 54 and 47 percent of them
+because of the drag law and the absence of any ram thrust gain, not because of the
+thrust (the real 15,873 lbf) or the weights. It is reported, not changed.
+
+A full-stick pull at 461 kt and 1,000 ft peaks at 6.14 G with full fuel and 6.59,
+6.84 and 7.06 G with half, a quarter and 300 lb of fuel, the shared loaded-elevator
+rule scaling the limit with the fuel carried (the Mirage 2000 7.96 to 9.09 G, the
+Gripen 8.00 to 9.03 G, the F-5E 5.98 to 7.00 G and the F-16A 7.67 to 9.09 G for the
+same four states). The pull passes the +7 top row by 0.06 G when nearly dry and
+the real limit is +7.5 G; the full-stick push is -2.61 G (full) to -3.00 G (near
+empty), against the real -3.6 G. The G rows hold at speed (6.1 G from 330 kt to Mach
+1.1 at 1,000 ft). The sustained level turn is 3.63 G (8.1 deg/s) at 461 kt and
+1,000 ft, 2.68 G at 593 kt and about 3.2 G at 30,000 and 36,000 ft, from a
+scripted pilot (a lower bound); it fell from 5.76 G to 3.63 G with the real thrust.
+The record's fuel flows (3 and 23 lb/s) are kept: the dry flow matches the real
+engine's published specific fuel consumption (0.98 lb/lbf/h), but the 4.4 minutes
+the 6,120 lb tank lasts at afterburner is 2.6 times the real consumption (about
+11.8 minutes), because 23 lb/s was authored for the retail 30,000 lbf.
+
+**The default load changes the weight-dependent numbers.** The record's default
+stores (the DEFA gun, four belly 250 gallon tanks, two `R550.JT`, centreline empty)
+weigh 8,177 lb, a gross weight of 29,839 lb (99 percent of the maximum). With them
+the 461 kt pull is 5.18 G and the sustained turn 2.93 G, the afterburner speed at
+36,000 ft is 1,190 kt (Mach 2.07) and at 1,000 ft 714 kt, the peak excess power
+252 ft/s, and the takeoff is 135.4 kt after 1,655 ft (504 m; clean 103.9 kt after
+691 ft, 211 m; the published run is 600 m). Approach is 145.6 kt (clean 115.9 kt;
+published about 125 kt), touching down at 135.9 kt at 65 percent fuel and stopping
+584 m later (clean 376 m; published landing run 670 m). The record has no arrestor
+hook. These default-load numbers depend on John's open stations decision
+(MF1-5/MF1-6); the clean ones do not. The liftoff and approach ranges the battery
+checks (125 to 150 kt) are fitted windows (agent decisions, 2026-11-11).
+
+Update (MF1-5b, 2026-11-11): the stations decision is made: the belly row holds two
+`F250.GAS`, so the default load weighs 4,481 lb carried, a gross weight of 26,143 lb
+(87 percent of the maximum). The scripted liftoff is now 121.0 kt after 1,144 ft
+(349 m) and the approach 127.6 kt, touching down at 118.7 kt and stopping in about
+447 m; the 125 to 150 kt bands stay and the recorded values moved to 121.0 and 127.6
+(agent decision). The pull, turn and top-speed figures above were measured with the
+heavier load and were not re-run.
+
+## Panavia Tornado IDS (TOR-8, 2026-11-11)
+
+The Tornado IDS flies the hybrid adapter's own `variety` configuration, built from
+`TOR.PT` (`tor.SH`). Its values are the retail record's with John's B5-2 and B5-3
+corrections ([aircraft record corrections](aircraft-records.md)): empty 31,065 lb,
+maximum takeoff 61,620 lb, two engines at 17,300 lbf military and 32,150 lbf
+afterburner in all, environment rows -3 to +7 G (the +7 row fitted from the +6 row,
+real +7.5), fuel flows 3 and 22 lb/s; the 11,221 lb tank and the 60,000 ft ceiling
+are the record's own. The shared conventional flight, ground contact, actuator and
+loaded-mass rules apply unchanged, and no new fit was needed. **No flight law reads
+the wing sweep**: TOR-3 and TOR-5 draw it (spread to 304 kt, 350 mph, since TOR-11 on 2026-11-12, John; it was 250 kt; 67 degrees at 600 kt)
+and move the swivelling pylons by it, and that is all it does. The real sweep changes
+lift and drag a great deal; TORE has one envelope, drag law and stall speed per
+aircraft, and because the drawn sweep is a function of speed only, the Tornado's own
+envelope rows already hold the speed-dependent result.
+
+Clean (31,065 lb plus 11,221 lb of fuel, 42,286 lb) the afterburner level speed is
+793 kt (Mach 1.20) at 1,000 ft and 1,321 kt (Mach 2.30) at 36,000 ft, 0.965 of the
+1 G edge, against the published about Mach 1.2 at sea level and Mach 2.2 at altitude;
+level flight holds to the record's 60,000 ft (the published service ceiling is
+50,000 ft). Thrust to weight is 0.76 clean and 0.56 at the default gross of 56,982
+lb; the peak specific excess power is 406 ft/s at sea level clean (285 ft/s with the
+default load) and the afterburner climb from a 450 kt start reaches 30,000 ft in 91
+to 101 s clean (120 to 134 s loaded), against the published "less than two minutes"
+from brake release. A full-stick pull at 461 kt and 1,000 ft peaks at 6.17 G with
+full fuel, 6.59, 6.82 and 7.04 G with half, a quarter and 300 lb of fuel (5.29 to
+5.91 G with the default load), the shared loaded-elevator rule scaling the limit with
+the fuel carried (the F-15E 7.57 to 9.10 G, the F-5E 5.98 to 7.00 G, the Gripen 8.00
+to 9.03 G and the Mirage F1 6.14 to 7.06 G for the same four states). The real limit
+is +7.5 G, 0.5 G above the whole-G top row. The sustained level turn is 4.82 G
+(10.2 deg/s) at 461 kt and 1,000 ft, from a scripted pilot (a lower bound). The
+record's fuel flows give 62 minutes at military power and 8.5 at afterburner from
+the internal tank.
+
+The default load (14,696 lb, which depends on the open station question) takes off
+at 150.6 kt after 1,945 ft (593 m; the published run is 900 m at a typical strike
+weight) and approaches at 160.1 kt (the 1.05 times loaded minimum floor), stopping
+757 m after touchdown; the published landing run is 370 m with thrust reversers,
+which TORE does not model (no field, panel or flight rule). The liftoff and
+approach ranges the battery checks are fitted windows (agent decisions,
+2026-11-11).
+
+The hybrid researched default is the validated path. The legacy
+`--legacy-flight` adapter and the restricted `--native-flight-tables` path
+stay separate and are not changed.
+
+Update (TOR-10, 2026-11-11): the +8 row and the 50,000 ft ceiling of B5-4 and the
+lighter default load of TOR-5b and TOR-6b change the figures above; the re-measured
+numbers are in the [Tornado acceptance record](../baselines/aircraft-tornado.md#flight-envelope).
+The record's 60,000 ft ceiling and the level flight to 837 kt there no longer hold.
+
+## Boeing B-52H (B52-8, 2026-11-15)
+
+The B-52H flies the `variety` configuration built from `B52.PT` with the BMB-A2 values
+(136,000 lbf, empty 185,000 lb, tank 312,197 lb, 20 lb/s, 488,000 lb maximum takeoff) and
+the record's own envelopes and G rows. Six fitted terms are the aircraft's own; every
+other aircraft keeps the shared value ([review and table](../formats/aircraft-variety.md#b-52-flight-review-b52-8-2026-11-15)):
+
+- **Clean-drag shape.** The shared drag is the full thrust at the 1 G top-speed edge
+  times the square of speed over the edge. The B-52's low-altitude edge is a placard
+  (385 kt at sea level), so that law gave about three times the real drag at 300 kt.
+  Its clean drag is instead 0.15 of that on the square law plus 0.85 on the twelfth power
+  of speed over the edge: 1 at the edge (the top speed does not move), 0.13 of the thrust
+  at 0.78 of the edge, 0.24 at 0.857 of it. Mach 0.77 at 36,000 ft burns 4.7 lb/s
+  (about 8,000 nautical miles from the tank, published combat range 7,600) and the climb
+  from sea level at 300 KCAS reaches 5,000 ft in 73 to 82 s (published 6,270 ft/min).
+- **Thrust lapse** 32,000 ft (shared 70,000). **Rolling deceleration** 4.8 ft/s squared
+  (shared 0.8): the 488,000 lb takeoff run is 7,300 to 7,700 ft, lifting off at 158.6 kt.
+  **Brake deceleration** 2.6 (shared 18): a 270,000 lb landing rolls 4,100 ft.
+  **Stall reference fraction** 1.09 (shared 1): approach 140 kt at 270,000 lb.
+- **Nose alignment** 0.4, the transports'.
+
+Not changed: the top-speed edges (515 kt at 36,000 ft against a published 560 to 565),
+the 55,000 ft ceiling (published 50,000), the G rows and the roll limit. Engines stay
+clamped to four in the live configuration (see the review).
+
+## Rockwell B-1B Lancer (B1B-8, 2026-11-16)
+
+The B-1B flies the `variety` configuration built from `B1.PT` with the BMB-B2 values (69,560 lbf dry, 123,120 lbf
+with afterburner, empty 192,000 lb, tank 265,274 lb, 477,000 lb maximum takeoff) and the record's own G rows and
+flight tuning. Four terms are the aircraft's own, all **fitted** or **opinionated** (agent decisions, 2026-11-16);
+every other aircraft keeps the shared value ([review and table](../formats/aircraft-variety.md#b-1b-lancer-flight-review-b1b-8-2026-11-16)):
+
+- **Fuel flows** 11 lb/s dry and 84 lb/s with afterburner (were 6 and 16): four F101-GE-102 at 0.562 and 2.46 lb/(lbf h).
+  A full tank lasts 402 minutes at full military power and 52.6 minutes on full afterburner.
+- **Sea-level top speed** Mach 0.92, 608 kt with afterburner (was Mach 1.00, 663 kt), the published low-level speed. The
+  1 G edge rises in a straight line to Mach 1.25 (716 kt) at 36,000 ft, so Mach 1.00 comes at 10,000 ft.
+- **Clean-drag shape**, the B-52's hook: 0.72 of the reference drag on the square law and 0.28 on the twelfth power of
+  speed over the edge. 1 at the edge, so no top speed moves; Mach 0.8 at 36,000 ft holds on 0.76 throttle and burns 7.6
+  lb/s (about 5,000 nautical miles from the tank, published 5,100). No other term of the B-52's hook is taken.
+- **Speed brake** a fifth of the fighter airbrake (the two spoiler plates the rig opens): 0.08 to 0.17 G of extra deceleration
+  at 306 to 550 kt at 1,000 ft (was 0.34 to 0.74 G).
+
+Not changed: the 55,000 ft ceiling (published 60,000), the G rows (-2 to +5), the roll limit (60 degrees a second), the
+yaw authority (the rudder cap of 0.45 radian is a drawing limit), the takeoff and landing laws. The wing sweep (spread to
+280 kt, fully swept from 520 kt) is drawn only: no flight law reads it, and sweep adds no drag, lift or stall term.
+
+## Tupolev Tu-160 (T160-8, 2026-11-16)
+
+The Tu-160 flies the `variety` configuration built from `TU160.PT` with the BMB-B2 values (123,600 /
+220,400 lbf, empty 242,500 lb, tank 326,285 lb, 606,260 lb maximum takeoff) and the record's own G rows. The
+top-speed edge and the fuel flows are corrected in the record, and five fitted terms are the aircraft's own;
+every other aircraft keeps the shared value ([review and table](../formats/aircraft-variety.md#tu-160-flight-review-t160-8-2026-11-16)):
+
+- **Top speed.** The 1 G edge is 556 kt at sea level (the published 640 mph) and rises on a constant
+  calibrated airspeed (556 kt, 595 kt at 40,000 ft) to 1,200 kt (2,025 ft/s) at 40,000 ft; above that the
+  record's edge stays. The record's 1,203 kt at sea level and 1,270 kt at 36,000 ft are gone. Level flight in
+  afterburner settles at 94 percent of the edge: 524 kt at sea level, 1,020 kt at 36,000 ft, 1,130 kt at
+  40,000 ft. Above the edge the overspeed rule applies as for every aircraft.
+- **Fuel flow.** 25 lb/s at military power and 104 lb/s with afterburner (the NK-32's 0.72 to 0.73 and 1.70
+  specific consumption): 218 minutes dry, 52 minutes with afterburner from the 326,285 lb tank.
+- **Clean-drag shape**, the B-52's form with 0.40 of the reference drag on the square law and the rest on the
+  12th power: 0.27 of the afterburner thrust at 430 kt at sea level (the climb), 0.07 at Mach 0.77 at 36,000
+  ft (the range). The peak climb at sea level is 14,600 ft/min at 450,000 lb (published 13,780) and 10,800
+  ft/min at the full tank; Mach 0.9 from the full tank covers 7,100 to 7,400 nautical miles (published 6,640).
+- **Stall reference fraction** 2.3 (shared 1): the weight-scaled stall speed carries 558,000 lb on the record's
+  speeds. At the 600,532 lb default load the flapped stall is 113 kt, rotation 146 kt and liftoff 168 kt after
+  4,072 ft (it was 252 kt after 8,721 ft); the scripted approach flies 143.6 kt at 486,000 lb and 110.8 kt at
+  the 341,710 lb landing weight (it crashed at 207 kt before). **Brake deceleration** 4.5 ft/s squared
+  (shared 18): the landing roll from touchdown is 4,100 ft at 486,000 lb and 2,813 ft at the landing weight.
+  **Nose alignment** 0.4, the transports'.
+
+Not changed: the 50,000 ft ceiling (published 49,200 to 52,495), the G rows (a 2.1 G full-stick pull at a
+typical load, 1.8 G at the full tank; Jane's "g limit: 2"), the thrust lapse (70,000 ft), the rolling
+deceleration (the takeoff run is 1,241 m against a published 2,200 m of unknown weight), the sweep schedule
+(35 to 48 degrees at the 524 to 556 kt sea-level top speed) and the roll limit. The AI heavy-class flaps law
+no longer applies to it (flaps-up minimum 151 kt at the takeoff weight, under 190.5 kt).
+
+## F-111F (F111-8, 2026-11-16)
+
+The F-111F flies the `variety` configuration built from `F111.PT` with the BMB-B2 values
+(29,120 / 50,200 lbf, tank 32,663 lb, 5 / 35 lb/s) and the record's own envelopes, G rows
+and A-6 loaded-control block. **No flight term was fitted**: the model's figures are inside
+the game's own Jane's text and the public figures where those exist (takeoff and landing
+runs under 3,000 ft, Mach 2.2 at height, range over 2,750 nautical miles; sea-level speed
+is the one figure 10 to 17 percent low, and it is reported, not changed). The review and
+the before and after table are in the
+[F-111F flight review](../formats/aircraft-variety.md#f-111f-flight-review-f111-8-2026-11-16).
+
+The one new rule is the wing's **sweep rate**, which is presentation and carry only (no
+force reads the sweep, as for the Tornado):
+
+- **3 degrees a second** (fitted, agent decision; no published sweep time was found), so
+  the full 16 to 72.5 degrees takes 18.8 seconds. The commanded sweep is still the speed
+  schedule (spread to 250 kt, fully swept at 650 kt, flaps hold the wing out, a store on
+  a fixed outer pylon holds it to 26 degrees), but the wing's turn is now a state that
+  moves toward it at that rate each tick, so a wing released from the 26 degree hold at
+  650 kt goes to 72.5 degrees in 15.5 seconds, not in one tick. The stores on the
+  swivelling inner pylons and the drawn wing follow it.
+- The first tick of a mission sets the wing at the schedule's turn. The sweep state is part
+  of the configuration's checkpoint record (a restore mid-sweep steps on identically: same
+  sweep and same release points every tick; SIMULATION_VERSION 12 is unreleased, no bump)
+  and is not on the wire: the host simulates it and clients draw. The drawn wing of the
+  aircraft the player flies, and its stores, show the moving turn; an aircraft drawn from
+  a replay's rebuilt state or from another peer's pose is drawn at the schedule's turn.
+- Every other swing-wing aircraft (the Tornado, the B-1B, the Tu-160, the Tu-26) has no
+  rate, and its wing takes the schedule's turn the same tick, bit for bit.
+
+## Tupolev Tu-26 Backfire-C (T26-8, 2026-11-16)
+
+The Tu-26 flies the `variety` configuration built from `TU26.PT` with its BMB-C2 values
+(66,000 / 110,000 lbf, empty 127,868 lb, tank 110,230 lb, 10 / 66 lb/s, 273,370 lb maximum
+takeoff, 1,080 kt and 43,635 ft edges) and the record's own envelopes and G rows. Two terms
+are the aircraft's own and **fitted**; everything else, the clean drag, the thrust lapse, the
+stall reference and the nose alignment, is the shared value
+([review and table](../formats/aircraft-variety.md#tu-26-backfire-c-flight-review-t26-8-2026-11-16)):
+
+- **Rolling deceleration** 6.0 ft/s squared (shared 0.8): the takeoff run is 4,402 ft at the
+  default load (253,971 lb) and 5,479 ft at the 273,370 lb maximum, lifting off at 167 to 174
+  kt; the game's own Jane's text (`TU26.INF`) gives 2,100 m (6,890 ft) to 200 kt. The value is
+  held below the 8.4 that would match the run, because 8.4 ft/s squared at 273,370 lb is more
+  force than the 66,000 lbf of military thrust and the aircraft could not roll or taxi without
+  the afterburner (the AI's taxi law, BMB-AI, reads the same ratio, 0.72 at the default load).
+- **Brake deceleration** 6.0 ft/s squared (shared 18): a landing at 65 percent fuel touches
+  down at 157.6 kt and rolls 4,213 ft (Jane's: 154 kt and 1,300 m, 4,265 ft).
+
+The swing wing keeps the speed schedule of `swing::TU26` (SWING-1, fitted): 20
+degrees to 300 kt and whenever the gear or flaps are out, 65 degrees from 560 kt. It is read
+by the rig only; no flight term depends on the sweep.
+
+Not changed: the top speeds (the record's 1,080 kt and 598 kt edges; the loaded aircraft
+settles at 962 to 1,000 kt at 36,000 ft and 533 to 554 kt at sea level), the 43,635 ft
+ceiling, the G rows (3.2 G at the pull, Jane's +2.5 G) and the roll limit.
+
+## Tupolev Tu-95 Bear-H (T95-8, 2026-11-16)
+
+The Tu-95 flies the `variety` configuration built from `TU95.PT` with the BMB-C2 weights (empty 198,415 lb,
+tank 148,150 lb, 414,470 lb maximum takeoff), the record's own G rows, fuel flow (4 lb/s) and ceiling, a
+**fitted thrust of 100,000 lbf** (the first pass's 129,000 changed, see the
+[review](../formats/aircraft-variety.md#tu-95-bear-h-flight-review-t95-8-2026-11-16)), and these terms of
+its own; every other aircraft keeps the shared value. All are fitted, agent decisions:
+
+- **Clean-drag shape.** The shared drag is the full thrust at the 1 G top-speed edge on the square law, times
+  the loading. For a loaded Bear that put the level top speed at 0.83 of the edge (295 kt at sea level) and the
+  climb ceiling at 9,600 ft. Its clean drag is instead 0.56 of that on the square law plus 0.44 on the twelfth
+  power of speed over the edge: 1 at the edge, 0.39 of the thrust at 0.8 of it. 400 kt at 25,000 ft burns
+  2.29 lb/s (about 7,100 nautical miles from the tank, published 8,100) and the best sustained climb is 1,800
+  to 2,700 ft/min (published 2,000).
+- **Speed edge.** One vertex in the record's 1 G polygon puts the fast edge at 842 ft/s (499 kt, Mach 0.83) at
+  25,000 ft, the game's own Jane's figure; the 0 G row stays 55 ft/s over it. Sea level (355 kt) and 36,000 ft
+  (462 kt) are the record's. Level top speed at 25,000 ft is 467 to 476 kt (was 357 to 375).
+- **Thrust lapse** 38,000 ft (shared 70,000). **Rolling deceleration** 4.8 ft/s squared (shared 0.8): the
+  388,894 lb takeoff run is 7,400 ft (GRE 1), lifting off at 137 kt. **Brake deceleration** 1.0 (shared 18): a
+  337,041 lb landing rolls 4,400 ft after a 135 kt touchdown.
+- **Nose alignment** 0.4, the transports' and the B-52's.
+
+Not changed: the stall reference (liftoff 137 kt against Jane's 162 kt at the maximum weight, approach 147 kt
+at 292,744 lb against Jane's 146 kt at 297,620 lb), the ceiling (40,750 ft; the climb schedule reaches 39,600 to
+40,500 ft), the G rows and the roll limit. The model has no thrust that falls with speed.
+
+## Sukhoi Su-34 (SU34-8, 2026-11-16)
+
+The Su-34 flies the `variety` configuration built from `SU34.PT` with the BMB-C2 values
+(empty 49,604 lb, tank 26,676 lb, dry thrust 33,800 lbf, the 1 G fast edge at 36,000 ft and
+above trimmed to Mach 1.8, 97,000 lb maximum takeoff, afterburner 59,510 lbf) and the shared
+fighter law: **no per-aircraft term** (no drag shape, lapse height, rolling or brake
+deceleration, stall reference fraction or level-speed fraction), which a test pins. Measured
+with the shared law ([review and table](../formats/aircraft-variety.md#su-34-flight-review-su34-8-2026-11-16)):
+
+- Level top speed at full afterburner is 0.887 of the 1 G edge at every altitude (Mach 0.99 at
+  sea level, 1.60 at 36,000 ft), as the Su-27's is 0.885. The published figures are Mach 1.14
+  to 1.2 and 1.8. The 55,000 ft ceiling and the +9 G row are the record's. Thrust to weight is
+  0.69 at the published 85,980 lb normal weight (published 0.68).
+- Takeoff at the 83,091 lb default load lifts off at 121.5 kt after 913 ft (GRE 1) and 985 ft
+  (UKR 1); at 96,415 lb 135.8 kt after 1,357 ft. The scripted landing approaches at 134.6 kt
+  at the default load (145.0 kt at 96,415 lb) and rolls 1,617 ft (1,849 ft). The published
+  takeoff and landing runs (4,134 ft and 3,600 ft, weights unstated) are longer by the same
+  factor as the Su-27's; nothing was fitted.
+- The AI heavy-class airfield laws (BMB-AI) do not apply: the flaps-up minimum is 119.8 kt
+  against the 190.5 kt threshold. An AI Su-34 takes off, climbs out, lands at 125 kt with 26,000
+  lb of fuel and parks on the pavement under the ordinary laws.
+
+Not changed, listed for John in the review: the top-speed edge, the takeoff and landing runs,
+the ceiling, the dry fuel flow and the range.
 
 ## Unknown evidence
 

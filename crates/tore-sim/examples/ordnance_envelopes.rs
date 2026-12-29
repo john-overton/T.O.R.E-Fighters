@@ -115,6 +115,7 @@ fn question(w: &Weapon, c: Condition, range: f64) -> Trial {
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     };
     let angle = c.aspect.to_radians();
     let velocity = [c.speed * angle.sin(), 0., -c.speed * angle.cos()];

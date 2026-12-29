@@ -156,6 +156,7 @@ pub(super) fn row_launcher(row: &Target) -> Launcher {
         alive: row.hp > 0,
         body_present: row.hp > 0,
         controls: Default::default(),
+        deployed: Default::default(),
     }
 }
 

@@ -86,7 +86,8 @@ const BURSTS: [Burst; 6] = [
     },
 ];
 
-/// Rounds leave at this speed in feet per second, whatever the shooter flies.
+/// Rounds leave at this speed in feet per second relative to the shooter,
+/// whose velocity they carry (2026-12-22).
 const ROUND_FPS: f64 = 1032.;
 /// The ticks the trigger is held: two rounds, fifteen ticks apart.
 const HELD: usize = 16;
@@ -132,13 +133,14 @@ fn move_row(world: &mut World, plane: PlaneId, position: [f64; 3]) {
 }
 
 /// Puts the victim where the burst's first round will be after [`FLIGHT`]
-/// ticks, less what the victim flies until then, on the shooter's velocity.
+/// ticks, flying the shooter's velocity (which the round carries).
 fn aim(world: &mut World, burst: &Burst) {
     let shooter = flight_of(world, burst.shooter).clone();
     let forward = attitude::Basis::new(shooter.yaw, shooter.pitch, shooter.bank).forward;
-    let position: [f64; 3] = std::array::from_fn(|i| {
-        shooter.position[i] + (forward[i] * ROUND_FPS - shooter.velocity[i]) / 120. * FLIGHT
-    });
+    // Since 2026-12-22 a round carries the shooter's velocity, so a victim
+    // flying that velocity meets it at the muzzle speed alone.
+    let position: [f64; 3] =
+        std::array::from_fn(|i| shooter.position[i] + forward[i] * ROUND_FPS / 120. * FLIGHT);
     let victim = flight_of(world, burst.victim);
     victim.position = position;
     victim.velocity = shooter.velocity;
@@ -890,10 +892,18 @@ fn each_seat_gets_its_own_hud_lines() {
             "the other friendly seat missed {m:?}"
         );
     }
+    // A wreck's airburst is read by every seat (`world.rs`): since rounds
+    // carry the shooter's velocity (2026-12-22) the shot-down leader's wreck
+    // bursts in the air inside the run.
+    let foreign: Vec<_> = lines
+        .filter(|m| {
+            m.1 >= SeatId(2)
+                && !m.2.starts_with("Aircraft hit")
+                && m.2 != "Destroyed aircraft exploded"
+        })
+        .collect();
     assert!(
-        lines
-            .filter(|m| m.1 >= SeatId(2))
-            .all(|m| m.2.starts_with("Aircraft hit")),
-        "an enemy seat was shown a line that is not its own"
+        foreign.is_empty(),
+        "an enemy seat was shown a line that is not its own: {foreign:?}"
     );
 }

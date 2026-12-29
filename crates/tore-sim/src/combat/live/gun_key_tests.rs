@@ -16,6 +16,7 @@ fn launcher() -> Launcher {
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     }
 }
 

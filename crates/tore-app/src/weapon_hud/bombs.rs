@@ -232,7 +232,7 @@ pub fn draw(
                     zoom,
                     reference,
                     c,
-                    style.trail && !sight.rocket,
+                    (style.trail && !sight.rocket).then_some(frame.devices.wind),
                     !sight.rocket,
                 );
             }
@@ -262,7 +262,7 @@ fn draw_ccip(
     zoom: f64,
     reference: (f64, f64),
     c: &Ccip,
-    trail: bool,
+    trail: Option<Vector>,
     line: bool,
 ) {
     let impact = projected(sub(c.impact, s.position), s, zoom);
@@ -275,8 +275,8 @@ fn draw_ccip(
         return;
     };
     paint.clip = (174, 96, 292, hud::AIM_BOTTOM - 96);
-    if trail {
-        for dot in c.trail() {
+    if let Some(wind) = trail {
+        for dot in c.trail_in_wind(wind) {
             let relative = sub(dot, s.position);
             if relative.iter().map(|v| v * v).sum::<f64>() < TRAIL_NEAREST_FT * TRAIL_NEAREST_FT {
                 continue;
@@ -291,13 +291,13 @@ fn draw_ccip(
     }
     match cue {
         PipperCue::On(point) => {
-            if line && !trail {
+            if line && trail.is_none() {
                 dotted(paint, reference, toward(reference, point, RING));
             }
             pipper(paint, point, c.arc_fraction());
         }
         PipperCue::Caret(point) => {
-            if line && !trail {
+            if line && trail.is_none() {
                 dotted(paint, reference, point);
             }
             caret(paint, point);

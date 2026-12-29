@@ -28,7 +28,7 @@ they are gameplay tuning rather than retail measurements. The
 
 Status: **implemented**, 2026-09-16. Stages 1 to 4 of the delivery table below
 shipped; stage 5's tuning pass is partly done, with no side-by-side review yet.
-One common radar implementation serves all twelve imported aircraft, with
+One common radar implementation serves every imported aircraft, with
 data-driven profiles and an authored detection model. It covers air targets,
 ownship radar and installed IR air-to-air sensors, contact history,
 self-protection RF jamming, persistent mouse selection and radar-guided missile
@@ -76,8 +76,9 @@ The boundary is one typed profile set and one live sensor state per aircraft, in
 in tore-formats and normalizes once when the aircraft equipment suite is
 imported, never during rendering. There are no aircraft-name branches: every
 sensor hardpoint resolves by its parsed signature channel, a missing optional
-channel is an explicit valid equipment state, and an unreviewed radar or ECM
-record fails the import rather than defaulting to F18R.
+channel is an explicit valid equipment state, and a radar or ECM record with no
+reviewed assignment loads as an unreviewed profile that never enables a flying
+channel (EQ-1, 2026-11-06), rather than defaulting to F18R.
 
 | Part | Owns | Does not decide |
 | --- | --- | --- |
@@ -153,19 +154,22 @@ The following agent-authored presets cover additional notch/ECCM differences.
 They are gameplay groupings, not recovered historical classifications. They are
 assigned by installed radar record, with per-field overrides available when
 porting another device. A preset is never selected from aircraft year alone, and
-an unreviewed radar record fails the import instead of borrowing a preset.
+an unreviewed radar record loads as `Preset::Unreviewed` and never enables a
+flying channel, instead of borrowing a preset.
 
 | Preset | Radar records | Notch half-width, ft/s | Range factor at notch centre | Reference burn-through B, nmi | Angular coupling half-width / sidelobe floor |
 | --- | --- | ---: | ---: | ---: | --- |
 | Basic | F4BR, MIG21R, MIG27R | Disabled | 1.0 | 5 | 3 degrees / 0.05 |
-| Transitional | F14R | 100 | 0.20 | 8 | 2 degrees / 0.02 |
-| Advanced | F18R, MIG29R, SU24R, SU27R, F22R | 60 | 0.45 | 10 | 1 degree / 0.005 |
+| Transitional | F14R, B52R (B52-7, 2026-11-15, fitted: the Tu-160's record renamed, a long-range bomber set; the AC-130's class), TU160R (T160-6/7, 2026-11-16, fitted: the record B52R renames, so the B-52's class), A6R (F111-7, 2026-11-16, fitted: the A-6's attack and terrain-following set, the F-111F's radar; the F-14's class), TU26R (T26-7, 2026-11-16, fitted, agent decision: the Tu-26's own record, the same class as the B-52's), TU95R (T95-7, 2026-11-16, fitted: the same record renamed again, the B-52's reading) | 100 | 0.20 | 8 | 2 degrees / 0.02 |
+| Advanced | F18R, MIG29R, SU24R, SU27R (the Su-27, Su-35 and, from SU34-7 2026-11-16, the Su-34's row; no new assignment), F22R, MIG31R | 60 | 0.45 | 10 | 1 degree / 0.005 |
 
 Basic sets are primarily vulnerable to ground clutter and carry no Doppler notch,
 rather than taking a second old-aircraft punishment. The advanced set resists
 jamming and has a narrower notch but is not immune. SU24R's assignment follows
 the zero look-down source grouping, not a historical claim, and remains a
-deliberate tuning candidate. Device parameters are named profile fields, so
+deliberate tuning candidate. MIG31R's Advanced assignment is John's decision of
+2026-11-08: it is the `F15R.SEE` record class, kept at its own decoded 124 nmi
+search range (opinionated). Device parameters are named profile fields, so
 future adjustments never require changing the common component.
 
 ### Notching
@@ -206,23 +210,64 @@ agent-authored gameplay coefficients, not retail or real-world measurements.
 
 ### Installed ECM inventory and generation assignment
 
-Eight distinct ECM records are installed across the twelve aircraft. Every one
+Nine distinct ECM records are installed across the imported fleet. Every one
 carries an explicit reviewable generation assignment, recorded in code and never
 derived from the associated radar preset or the PT year. An unreviewed ECM record
-fails the import instead of borrowing a generation.
+loads as `Generation::Unreviewed` and never enables a flying channel, instead of
+borrowing a generation.
 
 | Generation | ECM records | Aircraft carrying them |
 | --- | --- | --- |
 | Early | F4.ECM, MIG21.ECM | A-4E; MiG-21, MiG-23 |
-| Transitional | F14.ECM, MIG29.ECM, SU24.ECM | F-14D; MiG-29; Su-25 |
-| Late-Cold-War | F18.ECM, SU27.ECM, F22.ECM | F/A-18D, Rafale C, X-31; Su-27, Su-35; F-22A |
+| Transitional | F14.ECM, MIG29.ECM, SU24.ECM, TU160.ECM (T160-6/7, 2026-11-16, fitted: `B52.ECM` and `AC130.ECM` with 16 bytes changed) | F-14D; MiG-29; Su-25; Tu-160 |
+| Late-Cold-War | F18.ECM, SU27.ECM, F22.ECM, MIG31.ECM | F/A-18D, Rafale C, X-31, Mirage 2000, Gripen; Su-27, Su-35; F-22A; MiG-31 |
 
 F4.ECM and MIG21.ECM carry no radar-deception mode flag and a zero deception
 chance, so the A-4E, MiG-21 and MiG-23 emit no RF noise at all and never reach
 the matchup table above. That falls out of their own records, not from a tuning
-decision. F22.ECM has deception chance 50; every other RF record has 30, the
-reference strength below. The [retail record values](spec/radar.md#installed-ecm-records)
-are in the spec.
+decision. MIG31.ECM is byte-equal to SU24.ECM and SU27.ECM apart from its name;
+John assigned it Late-Cold-War on 2026-11-08 (opinionated), the generation of
+the identical SU27.ECM. F22.ECM has deception chance 50; every other RF record
+has 30, the reference strength below. The [retail record
+values](spec/radar.md#installed-ecm-records) are in the spec.
+
+Update (T26-7, 2026-11-16): the Tu-26 carries `TU26.ECM`, read as Early with no RF mode and strength 0.00
+(`--sensor-summary`: `jammer TU26.ECM EARLY strength 0.00 (no RF mode)`), the class of `F4.ECM`, `F104.ECM` and
+`AV8.ECM` (fitted, agent decision), so it emits no RF noise and never reaches the matchup table; the record gives
+it chaff and flares (99 and 99). Its radar `TU26R.SEE` (search and track 100 nmi, 60 and 45 degree cones, look-down 0)
+is `Preset::Transitional` (the presets table above), the B-52's class: before this slice the record was unreviewed and the
+Tu-26 flew with no radar. A test pins both (`sensors::profile::tests::the_tu26_radar_and_jammer_records_are_reviewed`).
+See [the Tu-26 section](formats/aircraft-variety.md#tu-26-backfire-c-ordnance-sensors-hud-and-cockpit-t26-67-2026-11-16).
+
+Update (F5E-10, 2026-11-10): the F-5E carries `F104.ECM` (John's pick, round 2), read
+as Early with no RF mode and strength 0.00 (F5E-7 sensor summary), so like the
+A-4E and MiG-21 it emits no RF noise. The table above lists the records it
+named when it was written; the F-15E's `F15.ECM` is the F-15C's record.
+
+Update (MF1-10, 2026-11-11): the Mirage F1 carries `AV8.ECM` (its record's, kept
+by John, O4), read as Early with no RF mode and strength 0.00 (MF1-7 sensor
+summary), so it too emits no RF noise; its radar is `F18R.SEE`. Unlike the
+Mirage 2000 it has no jammer worth a matchup row: the record gives chaff and
+flares only.
+
+Update (T160-6/7, 2026-11-16): the Tu-160's `TU160R.SEE` (150 nmi search, 60 by 60 degrees) is
+reviewed Transitional and its `TU160.ECM` (RF mode, strength 0.30) Transitional, so it flies with a radar
+and a jammer; both were unreviewed and never enabled. The Tu-26's and Tu-95's records stay unreviewed.
+
+Update (F111-7, 2026-11-16): the F-111F carries `A6R.SEE` and `A6.ECM` (the A-6's records,
+its template), which decoded as unreviewed, so it flew with no radar and no jammer. Both are now
+reviewed, fitted agent decisions: `A6R.SEE` Transitional (search 50 nmi, track 25 nmi, 60 and 45
+degree cones, look-down 0, from the record) and `A6.ECM` Transitional, strength 0.30 (RF mode, 30
+chaff, 30 flares). The EA-6B's `EA6R.SEE` and `EA6.ECM` stay unreviewed. One line each in
+`sensors::profile` (`Preset::for_record`, `Generation::for_record`) to revert.
+
+Update (T95-7, 2026-11-16): the Tu-95 carries `TU95.ECM`, the Tu-160's `TU160.ECM` with
+its mode flags, radar deception chance (30), infrared deception chance (40) and their
+signature terms all zero; its chaff and flare counts (99 each) and dispenser angles are
+unchanged. It is read as Early with no RF mode and strength 0.00, like `F104.ECM`
+(`sensors::profile::Generation::for_record`, fitted, agent decision): the Bear emits no
+noise and carries 99 chaff and 99 flares. Its radar `TU95R.SEE` is Transitional (table
+above), so the Bear has a radar and the A-G designation its AS-16 needs.
 
 Only installed, powered, undamaged RF jammers contribute. Jammer strength S is
 `clamp(ECM.radar_deception_chance / 100, 0, 1)`, repurposed as an authored
@@ -536,6 +581,13 @@ hardcoded rules for named aircraft. The deployment term is applied on the RCS pa
 only so far: aircraft rows seen by other radars carry no gear, flap or bay
 deployment yet, while they do carry the store term below.
 
+Update (F117-5, 2026-11-15): the open-bay term applies to every aircraft with reviewed bays
+(`State::bay_available()`, the rows of `combat::bays::STATIONS`: the F-22 family and the F-117),
+no longer the F-22 alone; the F-22's values are unchanged. The path is the same one the F-22's
+term reaches: `State::bay` read into `sensors::Configuration` for the RCS page (`scope.rs`).
+No bay, gear or flap state was put on the combat rows other radars read (a decision John has
+not made).
+
 ### External stores
 
 John asked on 2026-10-16 that ordnance raise detectability, noting that an F-22
@@ -588,10 +640,10 @@ aircraft rows (refreshed with their pose each tick), human seats both as rows
 other players' radars and missiles see and as the AI's world objects, radar
 search and track for players and AI, the jammer interference comparison, radar
 and active missile seekers (air-to-air and surface-launched), the air-to-ground
-page's object signature and the RCS page contour. Surface air-defence radars
-detect by their records' range bands and read no signature at all, so neither a
-clean F-22 nor a loaded one changes what a SAM site sees. IR signature is out of
-scope (deferred to the damage-model pass).
+page's object signature, the RCS page contour and, since SAM-1 (2026-11-15), the
+surface air-defence radars ([surface radars](#update-sam-1-2026-11-15-surface-air-defence-radars)),
+so a clean F-22 and a loaded one are seen by a SAM site at different distances.
+IR signature is out of scope (deferred to the damage-model pass).
 
 At clean configuration, nose/tail is 1x, side is 2x, top/bottom is 4x the PT base.
 A radar abeam sees the factor rise from 2x to 4x as the aircraft banks from level
@@ -725,11 +777,11 @@ ended with a reviewable result.
 
 | Stage | Work | Reviewable exit | Status |
 | --- | --- | --- | --- |
-| 1. Profiles | Expose PT radar/IR signatures, installed radar/IR channels and ECM inputs; review radar and jammer tuning | All twelve aircraft produce the expected capability summary; no missing sensor silently becomes F18R | **Done.** `--sensor-summary` reports all twelve; an unreviewed radar or ECM record is an import error |
+| 1. Profiles | Expose PT radar/IR signatures, installed radar/IR channels and ECM inputs; review radar and jammer tuning | Every imported aircraft produces the expected capability summary; no missing sensor silently becomes F18R | **Done.** `--sensor-summary` reports every imported aircraft; an unreviewed radar or ECM record loads as an unreviewed profile that never enables a flying channel (EQ-1, 2026-11-06) |
 | 2. Shared simulation | Add radar/IR detection, aspect factors, passive emitters, bounded history and persistent selection; separate death from physical contact lifetime | Numeric boundary tests and deterministic headless contact traces pass; no renderer or frame rate affects results | **Done.** The component and its acceptance tests live in `crates/tore-sim/src/sensors/` |
 | 3. Player scope | Use shared contacts/interference; correct range modes; add IR air-to-air, Y history, directional noise, persistent selection, RCS contour and clear track status | Mouse picks the intended target in both layouts and after resize; RWS selection cannot supply weapon lock; history cannot be clicked; target-view IFF stays unchanged | **Done** |
 | 4. Weapon integration | Replace duplicated radar checks with shared support status; preserve weapon-specific launch envelopes and active/semi-active distinctions | Correct target receives launch; each support-loss case passes; recording/replay reproduces selected target and engagement | **Done.** Radar weapons consult the shared support result; version-3 tapes carry the controls and the designated identity |
-| 5. Aircraft tuning pass | Exercise synthetic same-target scenarios for each radar preset and local imported profile; run workspace and rendered checks | Side-by-side capability results and captures reviewed, known approximations recorded, guides updated | **Partly done.** All twelve produce the capability summary and pass their combat smokes, and the approximations and guides are recorded here. No side-by-side tuning review has happened |
+| 5. Aircraft tuning pass | Exercise synthetic same-target scenarios for each radar preset and local imported profile; run workspace and rendered checks | Side-by-side capability results and captures reviewed, known approximations recorded, guides updated | **Partly done.** Every imported aircraft produces the capability summary and passes its combat smoke, and the approximations and guides are recorded here. No side-by-side tuning review has happened |
 
 Stage 3 migrated saved scope ranges by their old nautical-mile value to the
 nearest new range, with equal-distance ties choosing the lower setting; an old
@@ -894,3 +946,291 @@ Terrain masks the AI sensor feed using the same host terrain intersection query
 as player sensing. Skill does not alter imported radar capabilities. Sensor
 history and stale plots never refresh AI memory or authorize firing. The
 player's sensor profiles and visual channel retain their existing behavior.
+
+Update (TOR-10, 2026-11-11): the Tornado IDS carries `MIG31.ECM` (its record's,
+kept by John, decision 22), read as Late with strength 0.30 (TOR-7 sensor
+summary), so it is one more aircraft on the Late-Cold-War jammer row above; its
+radar is `F18R.SEE` and its Pave Spike row is fixed with no pod body
+([Tornado radar rows](baselines/radar.md#tornado-radar-jammer-and-pave-spike-row-2026-11-11-tor-7)).
+
+## Update (SAM-1, 2026-11-15): surface air-defence radars
+
+John asked on 2026-11-15 that SAM radars "work like air to air radars that have
+stealth, line of sights, etc affect it". A radar-guided surface weapon now
+detects an aircraft with the aircraft radars' own functions
+(`tore_sim::sensors::track::radar_ranges_ft`, called through
+`tore_sim::sensors::surface::Receiver`), not a copy of them. Agent decision
+unless marked.
+
+**Who it covers.** Every surface weapon whose record is a radar seeker (source
+signature 3): a SAM battery's radar and the missile it guides (SA-2, SA-3,
+SA-6, HAWK, the shipboard systems), a self-contained radar missile unit
+(SA-15, Roland, 2S6, Crotale), and a radar-directed gun (flag 0x4000 with a
+radar seeker: ZSU-23, the KS-19 class and the ship close-in guns), including a
+flak team's shared picture. Infrared SAMs (SA-7, SA-9, SA-13, SA-14, SA-16,
+FIM-92), the visual guns, tank guns, small arms, the barrage zone and a blind
+battery's optical backup keep seeing by their records' bands and the terrain
+line of sight, as before.
+
+**The model.** The record's search range (`zone0`) is the nominal range
+against a signature-100 aircraft. For each aircraft in that range the radar
+takes:
+
+| Term | Surface radar | Air-to-air equivalent |
+| --- | --- | --- |
+| Effective signature | `(PT sigs[3] + stores) x aspect x configuration`, from the antenna's direction through `SignatureProfile::effective_radar` (nose 1x, side 2x, top and bottom 4x with bank; gear, flaps and open bay; external stores) | Same function |
+| Range law | `nominal x sqrt(effective / 100)`, never above nominal | Same function |
+| Terrain line of sight | The surface controllers' existing terrain test from the antenna (500 ft samples) | The aircraft radars' terrain query (8 samples with bisection). Both are pure terrain queries; the surface's was kept so no other surface weapon changes |
+| Look-down clutter | The same `clutter_exposure` and `look_down_factor` with the weapon record's look-down coefficient. A radar below its target meets none (clutter is zero for a target at or above the radar), so an ordinary site sees no change; a radar on a ridge looking down at a low flier loses range exactly as a fighter would | Same functions |
+| Doppler notch | The same `notch_factor`, with the receiver class below, which has no notch. It would also need ground clutter, which a radar below the target never meets | Per radar-record preset |
+| Jamming | The same received-interference, coupling and burn-through functions, from every hostile or friendly jammer that is on, in the radar's terrain line of sight and radio-frequency compatible. The target's own jammer is fully coupled: the 40 percent range floor is reached at twice its burn-through distance | Same functions |
+| Radar horizon | Not applied | The aircraft radars have none either; the terrain is the only mask |
+| Chaff | Not applied to detection | Chaff acts on missile seekers only, not on detection; the surface missiles' decoy rolls are unchanged |
+| Search and track volumes | All-round, with the record's range band and relative altitude band as before; the mount arcs and launch gates are unchanged | Per sensor |
+| Weather attenuation | Not applied | Listed as unmodelled for the aircraft radars too |
+
+The receiver class of every surface radar is `Preset::Basic`
+(`SURFACE_PRESET`, fitted): no surface radar record has a reviewed preset, so
+one class stands for them all, with no Doppler notch and the weakest jamming
+resistance (burn-through 5 nmi against a same-generation jammer at signature
+100, 3.95 nmi against a Late jammer, and nearer for a smaller signature). A
+per-record table can replace the one knob.
+
+**What the chain does with it.** Detection feeds the existing engagement
+controller through its eligible list, so the phases are unchanged: an aircraft
+the radar does not see is never chosen, prepared against, locked or fired at,
+and an aircraft the radar loses while tracking drops the lock the same tick
+(back to Search, as a lost line of sight does). A missile in flight keeps its
+battery's support only while the radar still sees the aircraft; otherwise it
+falls back to its own seeker's memory rule. The lock tone and painting follow
+the controller, so a warning sounds only for a radar that can see you. Radar
+emission is not detection: a site's radar still comes on for a hostile inside
+its nominal range, so the RWR shows the emitter and gives no lock tone while
+the site cannot see the aircraft.
+
+**Ranges against an SA-6 radar** (80,000 ft, 13.2 nmi, clean, in clear air, no
+jammer; nose-on, abeam and from above):
+
+| Aircraft (PT radar signature) | Before | After: nose | side | top |
+| --- | ---: | ---: | ---: | ---: |
+| B-2 or F-117 (1) | 13.2 nmi | 1.32 nmi | 1.86 nmi | 2.63 nmi |
+| F-22A (10) | 13.2 nmi | 4.16 nmi | 5.89 nmi | 8.33 nmi |
+| Rafale C (50) | 13.2 nmi | 9.31 nmi | 13.2 nmi | 13.2 nmi |
+| B-52 (100) | 13.2 nmi | 13.2 nmi | 13.2 nmi | 13.2 nmi |
+
+An open bay multiplies the signature by 1.5, down gear by 1.25 and flaps by 1.15,
+and each external store adds 3 plus 2 per 1,000 lb to the PT value first, so a
+signature-1 aircraft with an open bay is seen by an SA-6 at 1.61 nmi nose-on,
+and one hung with two 600 gallon tanks (worth 23.5) at 6.5 nmi. The other radars scale alike: at signature 1 nose-on an SA-2
+(150,000 ft) sees 2.47 nmi, an SA-3 (100,000 ft) 1.65 nmi, an SA-19
+(60,000 ft) 0.99 nmi. Every signature-100 aircraft is unchanged: it is at the
+nominal cap at every aspect.
+
+**Gear, flaps and bay.** The surface radar reads the same combat row every
+other radar reads. That row carries the external stores today; the gear, flap
+and bay deployment reaches the RCS page only, as the table above says, so a
+SAM site does not yet see an open bay on a flying aircraft. When a row carries
+the deployment (the bomber batch's open-bay decision), the surface radars read
+it with no further change.
+
+**Determinism.** Pure functions of the tick's positions and the aircraft rows:
+no new state, no new random draw, the aircraft are read in ascending id and
+the radars in ascending unit id, as before. The surface step runs on the host;
+clients read its result. It changes what a host simulates, so the
+simulation version needs raising together with the protocol (see the
+[surface spec update](spec/surface-defenses.md#update-sam-1-2026-11-15-surface-radar-detection)).
+
+Covered by tests: `sensors::surface` (a signature-1 aircraft is seen at a
+tenth of the range nose-on; aspect raises it; open bay, gear, flaps and
+stores raise it; a jammer shortens it to 40 percent until burn-through; a
+radar on a ridge pays the look-down term, a radar below its target does not)
+and the surface controller tests (a site does not launch at an aircraft it
+cannot see and does at one it can; terrain hides an aircraft inside its echo
+range; aspect and the open bay bring a faint aircraft into view; a jammer
+shortens a site's view; a flak team's picture and a battery radar read the
+echo too).
+
+
+Update (B1B-7, 2026-11-16): the B-1B's radar row is `F18R.SEE`, already in the Advanced row of the table above, so
+no preset was added and none moved; a test pins the record (`sensors::profile::tests::the_b1b_radar_row_is_the_reviewed_advanced_f18_record`).
+Its RCS page reads `SIG 40` closed and `SIG 60` with the three bays open (the open-bay term of 1.5 reaches
+the RCS page only, as for the F-22, F-117, B-2 and B-52). See [the B-1B section](formats/aircraft-variety.md#b-1b-lancer-ordnance-sensors-hud-and-cockpit-b1b-67-2026-11-16).
+
+## Update (SAM-3, 2026-11-16): the AI plans against the same detection range
+
+John asked on 2026-11-16 for "AI stealth aircraft taking advantage of stealth". The SAM-1 surface radar detects an
+aircraft at `band * sqrt(effective_signature / 100)`, capped at the band; the AI's threat rings now read the same law
+(agent decision, fitted). The rings, the places that read them and the numbers are in
+[AI strike, update SAM-3](spec/ai-strike.md#update-sam-3-2026-11-16-stealth-against-threat-rings); the radar side is:
+
+- **One function.** `tore_sim::sensors::surface::planned_range_ft(band, effective, jamming)` is
+  `detection::effective_range_ft` with no clutter and no notch, which is what `Receiver::range_ft` gives for a radar below
+  its target (the case a ring is for). A test pins it against the receiver at the worst aspect, and another pins that no
+  receiver sees a signature-1 aircraft beyond it from any direction, bank or configuration.
+- **The worst aspect.** `SignatureProfile::worst_effective_radar` reads `effective_radar` along the aircraft's nose, beam
+  and belly and takes the greatest, so the aspect weights stay profile fields (1, 2 and 4 by default, so a signature-1
+  aircraft is planned at 4, a range of 0.2 of the band). The planned configuration is clean (gear and flaps up, bays shut);
+  `PlannedEcho::bay_open` is the same with the bay at 1 (the 1.5 term, a range 1.2247 times larger), for the release point of
+  a store from a bay.
+- **The jammer hook.** `PlannedEcho::jamming_factor` is the one function where SAM-2's live jammers shrink every threat
+  ring's detection range; it returns 1 today and nothing else needs to change.
+- **Unchanged:** the RCS page, the radar missile seekers and every aircraft radar. The surface receiver's behaviour is the
+  one SAM-1 gave it.
+
+## Update SAM-2 (2026-11-16): live jammers and aircraft configuration on the radar rows
+
+John asked on 2026-11-16 for "a pass at jammers, open doors, gear, and flaps". SAM-1 left jammers dormant
+in live play and the deployment on the RCS page only. Both now reach every radar. Agent decisions, fitted
+gameplay tuning, unless marked.
+
+**Gear, flaps and bay on every row.** The deployed fractions the RCS page draws (actual travel 0 to 1, never
+the switches) are now on the combat row every other radar reads, through one function,
+`flight::State::deployed`, and the same signature function, so the configuration multiplier
+`(1 + 0.25*gear) * (1 + 0.15*flaps) * (1 + 0.50*bay_open)` is unchanged and not duplicated:
+
+| Aircraft | Where the fractions come from |
+| --- | --- |
+| A human seat, single player or networked | Its flight state, through the combat launcher (`Launcher::deployed`) into its row; the host steps every seat's flight, so peers' radars see it with no wire change |
+| The AI's view of a human seat | The same flight state (`AiWings::human_object`) |
+| An AI aircraft or wingman | Its own flight state, written to its row with its pose each tick (`AiWings::mirror_pose_out`); the AI opens its bay for a release since BMB-AI |
+
+Gear, flaps and bay already reach every client for the animation (the snapshot's devices) and are in the
+exact flight state, so no protocol change was needed. Consumers: the aircraft radars (player, peers, AI),
+the surface radars, radar missile seekers and the jammer burn-through comparison. The bay term applies only
+to an aircraft with reviewed bays (`State::bay_available`).
+
+Measured, nose-on against a 90 nmi search radar in clear air (an F-22 with only bay stores, signature 10):
+clean 28.46 nmi, gear down 31.82 (1.118 times, the square root of 1.25), bay open 34.86 (1.225 times, the
+square root of 1.5), gear, flaps and bay all out 41.79. Against an SA-6 (80,000 ft, `surface-sam2-b2-bay`,
+a B-2 at 1,000 ft above the site): bay shut 1.35 nmi, bay open 1.64 (1.215 times; the aspect is a little
+flatter at the longer distance, at one aspect it is exactly the square root of 1.5), gear down 1.50.
+
+**The player's jammer.** Retail's key is J, "Jammer on or off" ([keyboard spec](spec/keyboard.md),
+confirmed by static disassembly), and the RWR's `JAM` label is the manual's (pp. 94 and 95,
+[RWR spec](spec/rwr.md)). Both already existed; the switch moved the ECM record's own missile deception but
+never reached a radar, because a human seat's row carried no jammer. Now the row carries the aircraft's
+jammer while it is installed, reviewed and undamaged (`Ownship::working_jammer`), on while the switch is on
+and the engine runs. It radiates only with the record's radar-deception mode and a positive strength
+(`live::radiates`): a record without it (the A-4E's `F4.ECM`, the Tu-95's `TU95.ECM`) still moves the switch
+for its missile deception but no radar hears it. Cockpit: `JAM` on the RWR lights only while the jammer
+radiates (not for a failed ECM or a record that cannot radiate), and J says `Jammer on`, `Jammer off`,
+`Jammer failed` or `No radar jammer` on the HUD line (the wording is an agent decision; retail's messages
+are not recovered). The live-fire diagnostic line's `ECM ON/OFF/FAIL` is unchanged.
+
+**The AI's jammer rule** (agent-authored, first pass, `tore_sim::sensors::self_protection`, applied on the
+host by `tore_world::jammers`). An AI aircraft with a working jammer (as above, engine running, airborne)
+jams while any of these holds, reviewed every quarter second (30 ticks):
+
+- a hostile radar weapon has it locked: an AI aircraft's lock with a radar store chosen, a surface radar
+  tracking or firing at it, or a human's radar track (TWS);
+- a radar-guided missile is guiding on it;
+- it is inside a known hostile radar's detection ring: a radar that is emitting (a SAM battery's radar, a
+  radar-directed unit, an aircraft with its radar on), in terrain line of sight and within the warning
+  receiver's 50 nmi, that would detect it with its jammer off by the aircraft radars' own rule (its
+  signature and aspect from that radar, gear, flaps, bay and stores, look-down clutter). The radar's search
+  angles are not applied: the ring is all-round.
+
+Otherwise it is off, because jamming makes the aircraft an emitter every passive receiver within 50 nmi
+hears as a bearing strobe, far beyond where a radar would find it. A stealthy aircraft therefore jams only
+inside the small ring its own signature allows (a B-2 against an SA-2: 2.47 nmi nose-on), a B-52 from much
+farther. The decision lives on the aircraft's combat row (`Target::jammer_active`), which a checkpoint
+already codes; it is a pure function of the tick's rows, so replays and restores repeat it. A human's
+jammer is always the human's switch.
+
+**What jamming does.** One row, every radar: the aircraft radars (the player's, other players', the AI's),
+the surface radars, the warning receivers' emitter lists (an unknown-range emitter on the RWR and RCS
+page) and the radar scopes' bearing strobes, with the existing received-interference and burn-through rules
+above. Measured (`surface-sam2-b52-jammer`): an SA-6 sees a B-52 at 10,000 ft (signature 177 with its
+stores) at its nominal 13.17 nmi clean, and at 10.16 nmi with the jammer on (its burn-through 5.92 nmi; the
+large signature keeps the return above the noise beyond it, as the rule allows). An AI B-52 running at the
+defended column from 20 nmi (`ai-strike-b52-jammer`) switches on at 13.15 nmi, the SA-6's 13.17 nmi ring.
+Two enemy B-52s 20 nmi from a player's F/A-18D jam from the first review and its scope shows two strobes
+(`ai-b52-jammer-strobe`); 75 nmi out they stay silent, and Tu-95s never jam.
+
+**Who can jam.** From `--sensor-summary` on the current roster: no aircraft carries an unreviewed ECM
+record. Records with no radar-deception mode (strength 0.00) cannot jam: the A-4E, F-4B and F-4J
+(`F4.ECM`), MiG-21, MiG-23 and MiG-25 (`MIG21.ECM`), AV-8B and Mirage F1 (`AV8.ECM`), Yak-141
+(`YAK141.ECM`), V-22 (`KA50.ECM`), A-7 (`A7.ECM`), F-104 and F-5E (`F104.ECM`), Tu-26 (`TU26.ECM`) and Tu-95
+(`TU95.ECM`). The C-130, Mi-24, CH-47, MiG-17, 747, A310,
+F-117 and Tornado IDS (Clean) carry no jammer. There is no EF-111 in the roster.
+
+**Left out on purpose:** escort and stand-off jamming tactics, home-on-jam (no seeker profile has
+`jammer_emissions`), false targets, AI routing around threats (SAM-3), and the hit-time ECM deception roll
+for AI aircraft, which still reads the range fixture's switch (`target_jammer`) as before.
+
+**Versions.** No wire change: the fractions and the switch were already in the exact flight state and the
+snapshot. No checkpoint layout change: the row's configuration and `jammer_active` were already coded.
+Outcomes change on the host, which SIMULATION_VERSION 12 and PROTOCOL_VERSION 84 (unreleased) cover. The
+combat input tape (`--record-combat`) is version 9: each record adds the gear, flaps and bay; older tapes
+replay retracted. Mission recordings gain the `aircraft.jammer` event (subject, `on`) whenever an aircraft's
+jammer starts or stops radiating.
+
+Covered by tests: `sensors::self_protection` (the ring is the clean detection range, an open bay widens it
+by the square root of 1.5, nothing beyond 50 nmi is known), `combat::live::store_signature` (a seat's row
+carries its deployment and an air-to-air radar sees gear down 1.118 times and bay open 1.225 times as far;
+its jammer reaches the row and a fighter's strobes only while installed, undamaged and on, never for a
+record without the RF mode), `jammers` (a B-52 jams inside an SA-2's ring and not outside or for its own
+side, a lock or a radar missile switches it on anywhere, a stealthy aircraft only inside its small ring, no
+power, no working jammer, the ground or terrain between means none), `world::jammer_tests` (the review
+writes the row and holds between reviews) and `ai_wings` (an AI row and a human seat carry their
+deployment).
+
+Update (SAM-2, 2026-11-16) to the RCS section above ("applied on the RCS page only so far", and the F117-5,
+SAM-1 and B1B-7 notes saying the open bay reaches the RCS page only): the deployment now reaches every
+radar, see this section.
+
+## Update RADAR-MERGE (2026-11-17): jammed threat rings
+
+The radar integration round merged SAM-3 (the AI sizes its threat rings by its own signature) and SAM-2 (live
+jammers), and wired the two together, as SAM-3's jammer hook asked. Agent decision, fitted.
+
+**The rule.** An AI aircraft switches its jammer on as soon as it is inside a hostile radar's clean detection range
+(SAM-2's rule above). From then on that radar sees it only where its echo beats its own jammer's noise. So the ring the
+AI plans with round a radar site is now the range at which the site burns through this aircraft's jammer, not the clean
+range:
+
+- **One law, not a copy.** `sensors::surface::self_jammed_range_ft` finds the distance at which the radar's range against
+  the aircraft, at that distance, equals the distance itself. The range at each distance is the live receiver's own rule:
+  the jammer's received noise (`detection::received`), its full angular coupling (the noise comes from the aircraft's own
+  direction) and the burn-through comparison, now one shared function (`track::ranges_against_interference_ft`, which
+  `radar_ranges_ft` calls too). No clutter or notch, as before. A fixed 64-step bisection keeps it deterministic. A unit
+  test pins it to `Receiver::range_ft` with the B-52's jammer on, at the worst aspect, against the SA-6 and the SA-2.
+- **Who.** Only an aircraft with a working radar jammer: installed, reviewed, undamaged, with the radar-deception mode and
+  a strength above 0 (`combat::live::radiates` on its combat row). Every other aircraft keeps the clean rings.
+- **The echo carries the jammer.** `PlannedEcho` gains the aircraft's `JammerProfile` (or none), set from its row each step
+  with the signature, and coded in the AI checkpoint (unreleased, within SIMULATION_VERSION 12 and PROTOCOL_VERSION 84). The
+  planned receiver is the surface class (`SURFACE_PRESET`, radio band 0), so the site's band is all it needs.
+- **Same worst aspect.** The planned signature is still the belly's (SAM-3's choice). A bigger echo pushes burn-through
+  out, so the worst aspect is also the largest jammed range.
+
+**What it does, at the worst aspect, clean (ring = the smaller of reach and detection, plus 2,000 ft):**
+
+| Aircraft (signature, jammer) | SA-6 ring before / after | SA-2 ring before / after | SA-6, SA-2 detection jammed |
+| --- | ---: | ---: | ---: |
+| B-52 (100, `B52.ECM` Transitional 0.30) | 77,000 / 77,000 | 97,000 / 97,000 | 80,000, 120,000 |
+| F-15E (100, `F15.ECM` Late 0.30) | 77,000 / 77,000 | 97,000 / 97,000 | 80,000, 120,000 |
+| B-1B (40, `F18.ECM` Late 0.30) | 77,000 / 55,996 | 97,000 / 77,895 | 53,996, 75,895 |
+| B-2 (1, `F18.ECM` Late 0.30) | 18,000 / 10,537 | 32,000 / 14,000 | 8,537, 12,000 |
+| F-22A (10, `F22.ECM` Late 0.50) | 52,596 / 24,612 | 96,868 / 39,947 | 22,612, 37,947 |
+| F-22N (50, `F22.ECM` Late 0.50) | 77,000 / 52,563 | 97,000 / 86,853 | 50,563, 84,853 |
+| Rafale C (50, `F18.ECM` Late 0.30) | 77,000 / 62,369 | 97,000 / 86,853 | 60,369, 84,853 |
+| X-31 (80, `F18.ECM` Late 0.30) | 77,000 / 77,000 | 97,000 / 97,000 | 76,362, 107,331 |
+
+The B-52 and the F-15E do not change: at the belly (4 times 100) their echo stays above the noise out to the SA-6's whole
+band, and against the SA-2 the jammed 120,000 ft is still beyond the missile's 95,000 ft reach. No aircraft with a
+signature of 100 or more changes against these two sites. The F-117 carries no jammer and keeps SAM-3's rings. Stores and
+an open bay only enlarge the echo, so they only enlarge the rings. The full table, with the open bay, is in
+`.local/m3-aircraft/checks/radar-merge/ring-table.txt` (local).
+
+**Where it shows.** `ai-strike-jammer-rings` (a B-1B held to 55,996 ft round the SA-6, an F-15E whole), and the B-2 of
+`ai-strike-stealth-sa6` (10,537 ft instead of 18,000; it plans the same release, since 28,289 ft out is outside either).
+`ai-strike-stealth-b2-bay` now starts with the B-2's ECM failed (`--ecm-failed`), so it still exercises the open-bay ring
+on SAM-3's clean rings: with the jammer, no AGM-65G release can sit between the 10,537 and 12,456 ft rings with the target
+covered. The strike driver prints `SITERING ... clean_ft= ring_ft= jammer=` with `--site-pass`.
+
+**Open, for John.** Planning with the jammer assumes the AI will jam inside the ring, which SAM-2's rule does. If the rule
+is tuned (fighters jamming, the first item SAM-2 left), the rings follow it automatically only while the rule still jams
+inside a radar's clean range. The leg-aware aspect (SAM-3's open item) would shrink the jammed rings further.
+
+Update (RADAR-MERGE, 2026-11-17) to "The jammer hook" in the SAM-3 update above: wired; `PlannedEcho::detection_ft` reads
+`self_jammed_range_ft` for an aircraft with a working jammer, and the `jamming_factor` placeholder is gone.

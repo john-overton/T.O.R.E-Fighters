@@ -3,6 +3,7 @@
 //! No renderer, resource lookup, native execution, wall clock or hidden randomness.
 use std::io::{Error, ErrorKind};
 pub mod ballistics;
+pub mod bays;
 pub mod blast;
 pub mod blast_scale;
 pub mod bomb_flight;
@@ -21,9 +22,11 @@ pub mod loading;
 pub mod loadout;
 pub mod missiles;
 pub mod sight;
+pub mod slew;
 pub mod smoke;
 pub mod store_sizes;
 pub mod surface_guns;
+pub mod swing;
 pub mod systems;
 pub mod threats;
 use tore_formats::{
@@ -56,6 +59,82 @@ pub fn launch_speed(m: &Movement, launcher_speed_f8: i32) -> Result<i32> {
     Ok(inherited
         .max(i32::from(m.initial_speed))
         .clamp(i32::from(m.minimum_speed), i32::from(m.maximum_speed)))
+}
+
+/// A gun round's launch: its flight line (a unit vector) and its speed in
+/// 1/256 ft/s, from a launcher moving at `launcher_velocity` (ft/s) with its
+/// barrel along `barrel`.
+///
+/// Opinionated, T.O.R.E, John, 2026-12-22 ("Bullets should carry momentum of
+/// the aircraft moving"), a departure from retail, whose `PROJSpeed`
+/// ([`launch_speed`]) gives a round a speed and no more: the round's velocity
+/// is the launcher's velocity plus the muzzle velocity along the barrel. The
+/// muzzle speed is the record's initial speed inside its speed limits, which
+/// is what [`launch_speed`] gives a launcher at rest. The record's share of
+/// the launcher's speed (`launchRetard`) is retail's stand-in for
+/// inheritance, so it is not added on top: the vector sum carries the
+/// aircraft's speed once. (Every retail gun record has its initial speed at
+/// its maximum, so the share never raised a gun round's speed anyway.) The
+/// speed is the vector sum's, not clamped to the record's maximum: a forward
+/// gun's round leaves faster than its muzzle speed, a tail gun's slower. The
+/// spread is drawn afterwards around the flight line (`projectile_launch_direction`).
+///
+/// A launcher at rest gets the barrel and the muzzle speed back exactly, so a
+/// surface gun standing still fires as it always did.
+pub fn gun_launch(
+    m: &Movement,
+    launcher_velocity: crate::attitude::Vector,
+    barrel: crate::attitude::Vector,
+) -> Result<(crate::attitude::Vector, i32)> {
+    let muzzle = launch_speed(m, 0)?;
+    if launcher_velocity == [0.; 3] {
+        return Ok((barrel, muzzle * 256));
+    }
+    if !launcher_velocity
+        .iter()
+        .chain(&barrel)
+        .all(|v| v.is_finite())
+    {
+        return Err(invalid("nonfinite gun launch"));
+    }
+    let line = crate::attitude::unit(barrel);
+    let velocity: crate::attitude::Vector =
+        std::array::from_fn(|i| launcher_velocity[i] + line[i] * f64::from(muzzle));
+    let speed = crate::attitude::dot(velocity, velocity).sqrt();
+    if !(speed > 1e-9 && speed < 1e6) {
+        return Ok((line, 0));
+    }
+    Ok((velocity.map(|v| v / speed), (speed * 256.).round() as i32))
+}
+
+/// The barrel that sends a gun's rounds along the flight line `line` from a
+/// launcher moving at `launcher_velocity`: the inverse of [`gun_launch`]
+/// (2026-12-22). `None` when no barrel can, a launcher faster than the
+/// muzzle speed aiming its rounds back past its own motion.
+pub fn gun_barrel_for(
+    m: &Movement,
+    launcher_velocity: crate::attitude::Vector,
+    line: crate::attitude::Vector,
+) -> Option<crate::attitude::Vector> {
+    let muzzle = f64::from(launch_speed(m, 0).ok()?);
+    let line = crate::attitude::unit(line);
+    if launcher_velocity == [0.; 3] {
+        return Some(line);
+    }
+    // The round's speed s along the line: |s line - velocity| = muzzle.
+    let along = crate::attitude::dot(line, launcher_velocity);
+    let square = crate::attitude::dot(launcher_velocity, launcher_velocity);
+    let discriminant = along * along - square + muzzle * muzzle;
+    if !(discriminant >= 0. && muzzle > 0.) {
+        return None;
+    }
+    let speed = along + discriminant.sqrt();
+    let barrel: crate::attitude::Vector =
+        std::array::from_fn(|i| (line[i] * speed - launcher_velocity[i]) / muzzle);
+    barrel
+        .iter()
+        .all(|v| v.is_finite())
+        .then(|| crate::attitude::unit(barrel))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -339,6 +418,61 @@ mod tests {
         assert_eq!(launch_speed(&m, 600 * 256).unwrap(), 300);
         assert_eq!(launch_speed(&m, 100 * 256).unwrap(), 200);
         assert_eq!(launch_speed(&m, 3000 * 256).unwrap(), 1000);
+    }
+    /// An M61-like gun movement (synthetic): initial and maximum speed
+    /// 2,933 ft/s, `launchRetard` 100.
+    fn gun_movement() -> Movement {
+        Movement {
+            minimum_speed: 1466,
+            corner_speed: 2933,
+            maximum_speed: 2933,
+            acceleration: 0,
+            deceleration: 7,
+            initial_speed: 2933,
+            final_speed: 1466,
+            launch_retard: 100,
+            ..movement()
+        }
+    }
+    #[test]
+    fn a_gun_round_leaves_with_the_launchers_velocity_plus_the_muzzle_velocity() {
+        let m = gun_movement();
+        let length = |v: crate::attitude::Vector| crate::attitude::dot(v, v).sqrt();
+        // At rest: the barrel and the muzzle speed, exactly as before.
+        let barrel = [0.6, 0., 0.8];
+        assert_eq!(
+            gun_launch(&m, [0.; 3], barrel).unwrap(),
+            (barrel, 2933 * 256)
+        );
+        // Flying 600 ft/s along the nose: 3,533 ft/s along the nose. The
+        // record's share of the aircraft's speed is not added on top.
+        let (line, speed) = gun_launch(&m, [0., 0., 600.], [0., 0., 1.]).unwrap();
+        assert_eq!((line, speed), ([0., 0., 1.], 3533 * 256));
+        // Slipping 90 ft/s to the side: the round leaves off the nose line,
+        // toward the slip, at the vector sum's speed.
+        let (line, speed) = gun_launch(&m, [90., 0., 600.], [0., 0., 1.]).unwrap();
+        let sum = [90., 0., 3533.];
+        assert!((f64::from(speed) / 256. - length(sum)).abs() < 1. / 256.);
+        assert!((0..3).all(|i| (line[i] - sum[i] / length(sum)).abs() < 1e-12));
+        assert!((line[0].atan2(line[2]).to_degrees() - 1.459).abs() < 0.001);
+        // A tail gun on an aircraft flying 800 ft/s: 2,133 ft/s astern.
+        let (line, speed) = gun_launch(&m, [0., 0., 800.], [0., 0., -1.]).unwrap();
+        assert_eq!((line, speed), ([0., 0., -1.], 2133 * 256));
+        // The barrel that flies a line is the launch law's inverse.
+        for (velocity, barrel) in [
+            ([90., -40., 600.], [0.1, 0.05, 1.]),
+            ([0., 0., 800.], [0.3, 0.1, -1.]),
+            ([-300., 20., 150.], [1., 0., 0.2]),
+        ] {
+            let (line, _) = gun_launch(&m, velocity, barrel).unwrap();
+            let back = gun_barrel_for(&m, velocity, line).unwrap();
+            let barrel = crate::attitude::unit(barrel);
+            assert!(
+                (0..3).all(|i| (back[i] - barrel[i]).abs() < 1e-9),
+                "{back:?} {barrel:?}"
+            );
+        }
+        assert!(gun_launch(&m, [f64::NAN, 0., 0.], [0., 0., 1.]).is_err());
     }
     #[test]
     fn ignition_burnout_expiry_and_counter_wrap_are_distinct() {

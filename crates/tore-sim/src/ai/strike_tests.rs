@@ -41,6 +41,7 @@ pub(super) fn own(position: Vector, speed: f64) -> OwnState {
         alive: true,
         fuel_endurance_s: 3_600.,
         time_home_s: Some(600.),
+        bay_doors: 1.0,
         rotorcraft: false,
         internal_fuel_lbs: 8_000.,
         radar_emitting: true,
@@ -80,10 +81,14 @@ pub(super) fn site(missile_ft: f64, gun_ft: f64, radar: bool) -> Option<DefenseF
         missile_reach_ft: missile_ft,
         rotor_reach_ft: missile_ft,
         gun_reach_ft: gun_ft,
+        missile_band_ft: 0.,
+        gun_band_ft: 0.,
         radar,
         working: true,
         ship: false,
         heading_deg: 0.,
+        missile_ceiling_ft: None,
+        gun_ceiling_ft: None,
     })
 }
 
@@ -108,6 +113,7 @@ pub(super) fn bomb(rounds: u32) -> Store {
         rounds,
         cadence_ticks: 30,
         fire_range_ft: 10_000.,
+        look_deg: 180.,
         minimum_range_ft: 0.,
         maximum_range_ft: 20_000.,
         round_speed_fps: None,
@@ -117,6 +123,7 @@ pub(super) fn bomb(rounds: u32) -> Store {
         frag_radius_ft: 300.,
         falls_free: false,
         flight: None,
+        bay: false,
     }
 }
 
@@ -137,6 +144,7 @@ pub(super) fn inputs(stores: Vec<Store>, solution: Option<Solution>) -> Inputs {
         solution,
         lase: LaseInputs::default(),
         shots: Shots::default(),
+        in_flight: Vec::new(),
     }
 }
 
@@ -680,6 +688,127 @@ fn the_floor_the_zone_and_a_warning_hold_the_release_back() {
     assert!(strike.step(&world.context(40)).release.is_some());
 }
 
+/// BMB-AI (2026-11-16): a store in a bay leaves only with the doors open. The
+/// strike asks for them as the release nears (and while it waits), holds the
+/// release until they are open, and a store on a pylon never waits.
+#[test]
+fn a_bays_bomb_waits_for_the_doors_and_the_strike_asks_for_them() {
+    let run = |bay: bool, doors: f64, due: bool| {
+        let mut world = quiet_world();
+        world.inputs.stores[0].bay = bay;
+        let mut strike = Strike::new(9);
+        strike.force(Some(Pass::Level), None);
+        strike.step(&world.context(0));
+        let (aim, _) = strike.aim();
+        let aim_point = [aim[0], 0., 24_000. + aim[1]];
+        world.own.position = [0., 4_000., 15_000.];
+        world.own.agl_ft = 4_000.;
+        world.own.bay_doors = doors;
+        world.inputs.solution = Some(solution(TARGET_AT, aim_point, due));
+        let order = strike.step(&world.context(10));
+        (order.release.is_some(), strike.bay_demand())
+    };
+    // The release is due with the doors shut: nothing leaves, they are asked for.
+    assert_eq!(run(true, 0., true), (false, true));
+    assert_eq!(run(true, 0.9, true), (false, true));
+    // Open (0.95 or more): it goes.
+    assert_eq!(run(true, 0.95, true), (true, true));
+    assert_eq!(run(true, 1., true), (true, true));
+    // Not due, and the estimate far off: the doors stay shut and are not asked for.
+    assert_eq!(run(true, 0., false), (false, false));
+    // A store on a pylon never waits and never asks.
+    assert_eq!(run(false, 0., true), (true, false));
+    // A release the doors would hold anyway is held for the usual reasons too:
+    // a warning inhibits it with the doors open.
+    let mut world = quiet_world();
+    world.inputs.stores[0].bay = true;
+    let mut strike = Strike::new(9);
+    strike.force(Some(Pass::Level), None);
+    strike.step(&world.context(0));
+    let (aim, _) = strike.aim();
+    world.own.position = [0., 4_000., 15_000.];
+    world.own.agl_ft = 4_000.;
+    world.own.bay_doors = 1.;
+    let mut warned = solution(TARGET_AT, [aim[0], 0., 24_000. + aim[1]], true);
+    warned.warning = true;
+    world.inputs.solution = Some(warned);
+    assert_eq!(strike.step(&world.context(10)).release, None);
+    assert!(!strike.bay_demand(), "no release is wanted, so no doors");
+}
+
+/// B2-9: the record's zone 1 maximum holds a fighter's bomb back (above) but
+/// not a heavy's: a heavy's level release from its threat floor is a slant
+/// longer than the Mk 82's 20,000 ft zone, and the B-2 never bombed.
+#[test]
+fn a_heavys_bomb_is_not_held_back_by_the_zone_maximum() {
+    let mut world = quiet_world();
+    world.inputs.class = StrikeClass::Heavy;
+    let mut strike = Strike::new(9);
+    strike.force(Some(Pass::Level), None);
+    strike.step(&world.context(0));
+    assert_eq!(strike.pass(), Some(Pass::Level));
+    let (aim, _) = strike.aim();
+    let aim_point = [aim[0], 0., 24_000. + aim[1]];
+    // 20,000 ft up, the cue 27,900 ft slant away, past the 20,000 ft zone.
+    world.own.position = [0., 20_000., 15_000.];
+    world.own.agl_ft = 20_000.;
+    world.inputs.stores[0].maximum_range_ft = 20_000.;
+    world.inputs.solution = Some(solution(TARGET_AT, aim_point, true));
+    assert!(strike.step(&world.context(10)).release.is_some());
+    // The same cue holds a fighter's pass back.
+    let mut world = quiet_world();
+    world.inputs.class = StrikeClass::Fighter;
+    let mut strike = Strike::new(9);
+    strike.force(Some(Pass::Level), None);
+    strike.step(&world.context(0));
+    world.own.position = [0., 20_000., 15_000.];
+    world.own.agl_ft = 20_000.;
+    world.inputs.stores[0].maximum_range_ft = 20_000.;
+    world.inputs.solution = Some(solution(TARGET_AT, aim_point, true));
+    assert_eq!(strike.step(&world.context(10)).release, None);
+}
+
+/// B2-9: a heavy's bombs leave as a stick, one at each of the record's
+/// cadences once the first is due (the cue need not stay due), eight at most
+/// (or as many as it holds), and the pass exits after the last.
+#[test]
+fn a_heavys_bombs_leave_as_a_stick_at_the_records_cadence() {
+    let run = |rounds: u32| -> (Vec<u64>, Phase) {
+        let mut world = quiet_world();
+        world.inputs.class = StrikeClass::Heavy;
+        world.inputs.stores = vec![bomb(rounds)];
+        let mut strike = Strike::new(9);
+        strike.force(Some(Pass::Level), None);
+        strike.step(&world.context(0));
+        let (aim, _) = strike.aim();
+        let aim_point = [aim[0], 0., 24_000. + aim[1]];
+        world.own.position = [0., 8_000., 15_000.];
+        world.own.agl_ft = 8_000.;
+        world.inputs.solution = Some(solution(TARGET_AT, aim_point, true));
+        let mut released = Vec::new();
+        for tick in 10..600 {
+            if tick == 12 {
+                // The cue is past the aim after the first bomb.
+                world.inputs.solution = Some(solution(TARGET_AT, aim_point, false));
+            }
+            if strike.step(&world.context(tick)).release.is_some() {
+                released.push(tick);
+                // The store's count falls with each bomb.
+                world.inputs.stores[0].rounds = rounds - released.len() as u32;
+            }
+        }
+        (released, strike.phase())
+    };
+    let (ticks, phase) = run(32);
+    assert_eq!(ticks.len() as u32, HEAVY_STICK_BOMBS, "{ticks:?}");
+    assert!(ticks.windows(2).all(|w| w[1] - w[0] == 30), "{ticks:?}");
+    assert_eq!(phase, Phase::Exit);
+    // A heavy with three bombs drops three.
+    let (ticks, phase) = run(3);
+    assert_eq!(ticks.len(), 3, "{ticks:?}");
+    assert_eq!(phase, Phase::Exit);
+}
+
 #[test]
 fn a_defence_hands_over_and_the_striker_resumes_only_when_safe() {
     let mut world = quiet_world();
@@ -1043,7 +1172,7 @@ fn the_hold_is_not_judged_finished_in_its_first_two_seconds() {
 }
 
 #[test]
-fn a_carrier_without_a_designator_exits_after_its_release() {
+fn a_carrier_without_a_designator_watches_its_round_after_its_release() {
     let mut world = lasing_world(None);
     world.inputs.lase.spot_targets = vec![TARGET];
     world.own = own([0., 8_000., 6_000.], 600.);
@@ -1053,9 +1182,19 @@ fn a_carrier_without_a_designator_exits_after_its_release() {
         ..solution(TARGET_AT, [0., 0., 0.], true)
     });
     let mut strike = Strike::new(9);
-    strike.step(&world.context(0));
-    strike.step(&world.context(1));
-    assert_eq!(strike.phase(), Phase::Exit);
+    let first = strike.step(&world.context(0)).release.is_some();
+    assert!(first || strike.step(&world.context(1)).release.is_some());
+    // A buddy's spot guides it: no hold. Since FOLLOW-THROUGH (John,
+    // 2026-12-27) the pass stays on for the store's cadence and then, with
+    // enough flying at the target, it watches the bomb land.
+    assert_eq!(strike.laser_target(), None);
+    world.inputs.in_flight = vec![InFlight {
+        target: TARGET,
+        own: 1,
+        covered: true,
+    }];
+    strike.step(&world.context(31));
+    assert_eq!(strike.phase(), Phase::Assess);
     assert_eq!(strike.laser_target(), None);
 }
 
@@ -1159,6 +1298,8 @@ fn a_designator_with_nothing_to_drop_lases_for_its_wings_carriers() {
         designator: false,
         carriers: true,
         escort: None,
+        busy: false,
+        rejoin: None,
     };
     // At the choice there is nothing to strike with: it waits for the
     // carriers rather than going home.
@@ -1170,6 +1311,8 @@ fn a_designator_with_nothing_to_drop_lases_for_its_wings_carriers() {
         designator: false,
         carriers: true,
         escort: Some(TARGET),
+        busy: false,
+        rejoin: None,
     };
     let order = strike.step(&cx);
     assert_eq!(strike.phase(), Phase::Lase);
@@ -1211,6 +1354,8 @@ fn a_designator_that_has_stores_of_its_own_strikes_with_them() {
         designator: false,
         carriers: true,
         escort: Some(TARGET),
+        busy: false,
+        rejoin: None,
     };
     strike.step(&cx);
     assert_eq!(strike.phase(), Phase::Attack);
@@ -1479,6 +1624,7 @@ fn a_drag_bomb_lays_down_clear_of_its_fuze_and_its_fragments() {
         frag_radius_ft: 600.,
         falls_free: false,
         flight: None,
+        bay: false,
         ..bomb(4)
     };
     assert_eq!(laydown_height_ft(&big, 700.), 700.);
@@ -1494,6 +1640,45 @@ fn a_drag_bomb_lays_down_clear_of_its_fuze_and_its_fragments() {
         ..bomb(4)
     };
     assert_eq!(laydown_height_ft(&slow, 700.), 700.);
+}
+
+/// BMB-AI2: the laydown's ground is the highest on the last 8,000 ft of the
+/// run-in, the aim included, and all of it when the aircraft is closer.
+#[test]
+fn the_laydown_ground_is_the_highest_on_the_run_in() {
+    let aim = [0., 0., 0.];
+    // The run-in is flown along +x toward the aim at the origin: from -40,000.
+    let from = [-40_000., 5_000., 0.];
+    let flat = |_: f64, _: f64| 0.;
+    assert_eq!(laydown_ground_ft(&flat, from, aim), 0.);
+    // A 730 ft ridge 2,600 ft short of the aim is under the run-in's last
+    // 8,000 ft; one 12,000 ft short is not, and a ridge off the track is not.
+    let ridge = |x: f64, z: f64| {
+        if (-3_000. ..=-2_200.).contains(&x) && z.abs() < 500. {
+            730.
+        } else {
+            0.
+        }
+    };
+    assert_eq!(laydown_ground_ft(&ridge, from, aim), 730.);
+    let far = |x: f64, _: f64| {
+        if (-12_500. ..=-11_500.).contains(&x) {
+            730.
+        } else {
+            0.
+        }
+    };
+    assert_eq!(laydown_ground_ft(&far, from, aim), 0.);
+    let aside = |x: f64, z: f64| if x < -1_000. && z > 2_000. { 730. } else { 0. };
+    assert_eq!(laydown_ground_ft(&aside, from, aim), 0.);
+    // The aim's own ground counts, and an aircraft inside the 8,000 ft reads
+    // only the ground between it and the aim.
+    let at_aim = |x: f64, _: f64| if x > -100. { 80. } else { 0. };
+    assert_eq!(laydown_ground_ft(&at_aim, from, aim), 80.);
+    let behind = |x: f64, _: f64| if x < -5_000. { 400. } else { 0. };
+    assert_eq!(laydown_ground_ft(&behind, [-4_000., 900., 0.], aim), 0.);
+    // Straight over the aim: no line, the aim's ground.
+    assert_eq!(laydown_ground_ft(&at_aim, aim, aim), 80.);
 }
 
 /// The cue's miss across the aircraft's track, feet (positive: the aim lies
@@ -1787,6 +1972,7 @@ fn glide_store() -> Store {
     Store {
         falls_free: true,
         flight: None,
+        bay: false,
         ..laser_store()
     }
 }
@@ -2488,4 +2674,32 @@ fn a_committed_run_round_trips_through_a_checkpoint() {
     let twin: Strike = from_bytes(&coded, &models).unwrap();
     assert_eq!(twin, strike);
     assert!(twin.holds_run(tick));
+}
+
+/// LINEUP (2026-12-21): a pointed cue far short of its aim divides its miss
+/// by the aim's distance, so the track turns by the angle the aim really
+/// lies off it, not several times that; near the aim the cue's own range,
+/// the pointing the release gate was fitted on, is kept.
+#[test]
+fn a_far_short_cue_points_by_the_aims_distance() {
+    // A level run 12 nm out: the cue 23,000 ft ahead, the aim 73,000 ft.
+    let far = cue_point_range_ft(23_000., 73_000.);
+    assert_eq!(far, 73_000. - CUE_POINT_NEAR_FT);
+    // A 2,000 ft miss across: under 2 degrees, where the cue's range alone
+    // made it nearly 5.
+    let turn = 2_000f64.atan2(far).to_degrees();
+    assert!(turn < 1.8, "{turn}");
+    // The last stretch before the gate is unchanged.
+    for aim in [23_000., 25_000., 23_000. + CUE_POINT_NEAR_FT] {
+        assert_eq!(cue_point_range_ft(23_000., aim), 23_000.);
+    }
+    // The range rises without a step as the aim draws away from the cue.
+    let mut last = cue_point_range_ft(23_000., 23_000.);
+    for step in 0..1_000 {
+        let range = cue_point_range_ft(23_000., 23_000. + step as f64 * 100.);
+        assert!(range >= last && range - last <= 100. + 1e-9);
+        last = range;
+    }
+    // Never under the floor.
+    assert_eq!(cue_point_range_ft(200., 300.), CUE_POINT_MIN_RANGE_FT);
 }

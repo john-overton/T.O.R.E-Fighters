@@ -76,7 +76,165 @@ class TakeoffAndLandingTests(unittest.TestCase):
         self.assertIsNone(flight._in_target(97, (125, 140), 97.0))
         self.assertTrue(flight._in_target(97, (125, 140), None))
         self.assertTrue(flight._in_target(110, (125, 140), 97.0))
-        self.assertEqual(set(flight.APPROACH_TARGET) | {"x31"}, set(flight.AIRCRAFT))
+        # The original roster, plus the X-31's approach and the MiG-25's,
+        # MiG-31's and Mirage 2000's liftoff and approach figures (M25-8, M31-8,
+        # M2K-8). The F-16A has no per-aircraft speed target: its record equals
+        # the F-16C's (F16A-6).
+        self.assertEqual(set(flight.APPROACH_TARGET) | {"x31"}, set(flight.AIRCRAFT) | {"mig25", "mig31", "m2000", "f15e", "gripen", "f5e", "mf1", "tornado", "tornadoc", "b52", "b2", "f117", "b1b", "tu160", "f111", "tu26", "tu95", "su34"})
+        self.assertIn("mig25", flight.VARIETY_AIRCRAFT)
+        self.assertIn("mig25", flight.LIFTOFF_AIRCRAFT)
+        self.assertIn("mig25", flight.LIFTOFF_TARGET)
+        self.assertIn("mig25", flight.INTERNAL_FUEL_LB)
+        self.assertIn("f16a", flight.VARIETY_AIRCRAFT)
+        self.assertIn("f16a", flight.LIFTOFF_AIRCRAFT)
+        self.assertIn("f16a", flight.INTERNAL_FUEL_LB)
+        self.assertIn("mig31", flight.VARIETY_AIRCRAFT)
+        self.assertIn("mig31", flight.LIFTOFF_AIRCRAFT)
+        self.assertIn("mig31", flight.LIFTOFF_TARGET)
+        self.assertIn("mig31", flight.APPROACH_TARGET)
+        self.assertIn("mig31", flight.INTERNAL_FUEL_LB)
+        self.assertIn("m2000", flight.VARIETY_AIRCRAFT)
+        self.assertIn("gripen", flight.VARIETY_AIRCRAFT)
+        self.assertIn("m2000", flight.LIFTOFF_AIRCRAFT)
+        self.assertIn("m2000", flight.LIFTOFF_TARGET)
+        self.assertIn("m2000", flight.APPROACH_TARGET)
+        self.assertIn("m2000", flight.INTERNAL_FUEL_LB)
+        # The F-15E (F15E-8, 2026-11-10).
+        self.assertIn("f15e", flight.VARIETY_AIRCRAFT)
+        self.assertIn("f15e", flight.LIFTOFF_AIRCRAFT)
+        self.assertIn("f15e", flight.LIFTOFF_TARGET)
+        self.assertIn("f15e", flight.APPROACH_TARGET)
+        self.assertIn("f15e", flight.INTERNAL_FUEL_LB)
+        self.assertEqual(flight.KNOWN_LIFTOFF["f15e"], 149.1)
+        self.assertEqual(flight.KNOWN_APPROACH["f15e"], 156.1)
+        self.assertIn("gripen", flight.VARIETY_AIRCRAFT)
+        self.assertIn("gripen", flight.LIFTOFF_AIRCRAFT)
+        self.assertIn("gripen", flight.LIFTOFF_TARGET)
+        self.assertIn("gripen", flight.APPROACH_TARGET)
+        self.assertIn("gripen", flight.INTERNAL_FUEL_LB)
+        self.assertIn("f5e", flight.VARIETY_AIRCRAFT)
+        self.assertIn("f5e", flight.LIFTOFF_AIRCRAFT)
+        self.assertIn("f5e", flight.LIFTOFF_TARGET)
+        self.assertIn("f5e", flight.APPROACH_TARGET)
+        self.assertIn("f5e", flight.INTERNAL_FUEL_LB)
+        self.assertIn("mf1", flight.VARIETY_AIRCRAFT)
+        self.assertIn("mf1", flight.LIFTOFF_AIRCRAFT)
+        self.assertIn("mf1", flight.LIFTOFF_TARGET)
+        self.assertIn("mf1", flight.APPROACH_TARGET)
+        self.assertIn("mf1", flight.INTERNAL_FUEL_LB)
+        self.assertIn("tornado", flight.VARIETY_AIRCRAFT)
+        self.assertIn("tornado", flight.LIFTOFF_AIRCRAFT)
+        self.assertIn("tornado", flight.LIFTOFF_TARGET)
+        self.assertIn("tornado", flight.APPROACH_TARGET)
+        self.assertIn("tornado", flight.INTERNAL_FUEL_LB)
+        # The B-2 (B2-8, 2026-11-15); its approach fuel is capped at the probe's 100,000 lb.
+        for key in ("VARIETY_AIRCRAFT", "LIFTOFF_AIRCRAFT"):
+            self.assertIn("b2", getattr(flight, key))
+        for key in ("LIFTOFF_TARGET", "APPROACH_TARGET", "INTERNAL_FUEL_LB", "KNOWN_LIFTOFF", "KNOWN_APPROACH"):
+            self.assertIn("b2", getattr(flight, key))
+        self.assertEqual(flight.KNOWN_LIFTOFF["b2"], 155.2)
+        self.assertEqual(flight.KNOWN_APPROACH["b2"], 167.5)
+        self.assertLessEqual(flight.approach_fuel("b2"), 100000)
+        self.assertEqual(flight.approach_fuel("b52"), round(0.65 * 312197))
+        for key in ("VARIETY_AIRCRAFT", "LIFTOFF_AIRCRAFT"):
+            self.assertIn("tornadoc", getattr(flight, key))
+        for key in ("LIFTOFF_TARGET", "APPROACH_TARGET", "INTERNAL_FUEL_LB", "KNOWN_LIFTOFF", "KNOWN_APPROACH", "STATIONS"):
+            self.assertIn("tornadoc", getattr(flight, key))
+        # The B-52H (B52-8, 2026-11-15): the long takeoff has its own tick limit.
+        for key in ("VARIETY_AIRCRAFT", "LIFTOFF_AIRCRAFT", "HEAVY_AIRCRAFT"):
+            self.assertIn("b52", getattr(flight, key))
+        for key in ("LIFTOFF_TARGET", "APPROACH_TARGET", "INTERNAL_FUEL_LB", "KNOWN_LIFTOFF", "KNOWN_APPROACH"):
+            self.assertIn("b52", getattr(flight, key))
+        self.assertEqual(flight.TAKEOFF_TICKS_MAX["b52"], 9000)
+        self.assertEqual(flight.THEATER_FOR["b52"], "GRE")
+        self.assertEqual(flight.HEAVY_GCURVE_FLOOR["b52"], 1.15)
+        # The F-117A (F117-8, 2026-11-15): the ordinary takeoff allowance and its own windows.
+        for key in ("VARIETY_AIRCRAFT", "LIFTOFF_AIRCRAFT"):
+            self.assertIn("f117", getattr(flight, key))
+        for key in ("LIFTOFF_TARGET", "APPROACH_TARGET", "INTERNAL_FUEL_LB", "KNOWN_LIFTOFF", "KNOWN_APPROACH"):
+            self.assertIn("f117", getattr(flight, key))
+        self.assertNotIn("f117", flight.TAKEOFF_TICKS_MAX)
+        self.assertEqual(flight.approach_fuel("f117"), round(0.65 * 18500))
+        # The B-1B (B1B-8, 2026-11-16): its own windows, a longer takeoff allowance, Athens.
+        for key in ("VARIETY_AIRCRAFT", "LIFTOFF_AIRCRAFT"):
+            self.assertIn("b1b", getattr(flight, key))
+        for key in ("LIFTOFF_TARGET", "APPROACH_TARGET", "INTERNAL_FUEL_LB", "KNOWN_LIFTOFF", "KNOWN_APPROACH"):
+            self.assertIn("b1b", getattr(flight, key))
+        self.assertEqual(flight.LIFTOFF_TARGET["b1b"], (155, 185))
+        self.assertEqual(flight.APPROACH_TARGET["b1b"], (145, 170))
+        self.assertEqual(flight.KNOWN_LIFTOFF["b1b"], 168.5)
+        self.assertEqual(flight.KNOWN_APPROACH["b1b"], 166.2)
+        self.assertEqual(flight.TAKEOFF_TICKS_MAX["b1b"], 7000)
+        self.assertEqual(flight.THEATER_FOR["b1b"], "GRE")
+        self.assertEqual(flight.approach_fuel("b1b"), round(0.65 * 265274))
+        # The Tu-160 (T160-8, 2026-11-16): the variety, liftoff, retail-stall and approach scenarios, its own
+        # windows and recorded figures, Athens as its field and a longer takeoff allowance.
+        for key in ("VARIETY_AIRCRAFT", "LIFTOFF_AIRCRAFT"):
+            self.assertIn("tu160", getattr(flight, key))
+        for key in ("LIFTOFF_TARGET", "APPROACH_TARGET", "INTERNAL_FUEL_LB", "KNOWN_LIFTOFF", "KNOWN_APPROACH"):
+            self.assertIn("tu160", getattr(flight, key))
+        self.assertEqual(flight.THEATER_FOR["tu160"], "GRE")
+        self.assertIn("tu160", flight.HEAVY_AIRCRAFT)
+        self.assertEqual(flight.HEAVY_GCURVE_FLOOR["tu160"], 1.15)
+        self.assertEqual(flight.TAKEOFF_TICKS_MAX["tu160"], 6000)
+        self.assertEqual(flight.approach_fuel("tu160"), round(0.65 * 326285))
+        # The Tu-160 (T160-5, 2026-11-16): two bay weapon rows of six AS-16, no gun; their
+        # live-fire slots and the one-press bay release scenarios exist.
+        self.assertEqual(flight.STATIONS["tu160"], [6, 6])
+        names = {s.name for s in flight.slot_scenarios() + flight.capture_scenarios()}
+        for name in ("flight-bay-fire-tu160-row4", "flight-bay-fire-tu160-row5", "flight-bay-tu160-0.5"):
+            self.assertIn(name, names)
+        # The F-111F (F111-8, 2026-11-16): the ordinary takeoff allowance and its own windows.
+        for key in ("VARIETY_AIRCRAFT", "LIFTOFF_AIRCRAFT"):
+            self.assertIn("f111", getattr(flight, key))
+        for key in ("LIFTOFF_TARGET", "APPROACH_TARGET", "INTERNAL_FUEL_LB", "KNOWN_LIFTOFF", "KNOWN_APPROACH", "STATIONS"):
+            self.assertIn("f111", getattr(flight, key))
+        self.assertNotIn("f111", flight.TAKEOFF_TICKS_MAX)
+        self.assertEqual(flight.KNOWN_LIFTOFF["f111"], 171.8)
+        self.assertEqual(flight.KNOWN_APPROACH["f111"], 166.2)
+        self.assertEqual(flight.approach_fuel("f111"), round(0.65 * 32663))
+        # The Tu-26 Backfire-C (T26-8, 2026-11-16): the long takeoff has its own tick limit and Athens.
+        for key in ("VARIETY_AIRCRAFT", "LIFTOFF_AIRCRAFT"):
+            self.assertIn("tu26", getattr(flight, key))
+        for key in ("LIFTOFF_TARGET", "APPROACH_TARGET", "INTERNAL_FUEL_LB", "KNOWN_LIFTOFF", "KNOWN_APPROACH"):
+            self.assertIn("tu26", getattr(flight, key))
+        self.assertEqual(flight.TAKEOFF_TICKS_MAX["tu26"], 6000)
+        self.assertEqual(flight.THEATER_FOR["tu26"], "GRE")
+        self.assertEqual(flight.KNOWN_LIFTOFF["tu26"], 167.3)
+        self.assertEqual(flight.KNOWN_APPROACH["tu26"], 166.2)
+        self.assertEqual(flight.approach_fuel("tu26"), round(0.60 * 110230))
+        self.assertEqual(flight.approach_fuel("b52"), round(0.65 * 312197))
+
+    def test_the_tu26_ground_runs_are_held_to_the_fitted_windows(self):
+        # T26-8 (2026-11-16): the takeoff run at the default load and the landing roll at 65 percent fuel.
+        takeoff = TAKEOFF.replace("distance_ft=1376", "distance_ft=4402").replace("speed_kt=147.0", "speed_kt=167.3")
+        takeoff = takeoff.replace("min_level_flaps_kt=148.4", "min_level_flaps_kt=166.3").replace("g1_kt=118.5", "g1_kt=145.2")
+        self.assertEqual(flight.check_liftoff_speed(takeoff, "tu26"), [])
+        short = takeoff.replace("distance_ft=4402", "distance_ft=2100")
+        self.assertTrue(any("takeoff run 2100 ft" in p for p in flight.check_liftoff_speed(short, "tu26")))
+        landing = LANDING.replace("runway_length_ft=5532", "runway_length_ft=12000").replace("touchdown_forward_kt=136.8", "touchdown_forward_kt=157.6")
+        landing = landing.replace("touchdown_tick=11742", "touchdown_tick=11742 touchdown_past_threshold_ft=1253").replace("stopped=true", "stopped=true stop_past_threshold_ft=5466 approach_kt=166.2")
+        self.assertEqual(flight.check_approach_speed(landing, "tu26"), [])
+        quick = landing.replace("stop_past_threshold_ft=5466", "stop_past_threshold_ft=3455")
+        self.assertTrue(any("landing roll 2202 ft" in p for p in flight.check_approach_speed(quick, "tu26")))
+        # The Tu-95 Bear-H (T95-8, 2026-11-16): its 7,400 ft run needs the long tick limit and the Greek field.
+        for key in ("VARIETY_AIRCRAFT", "LIFTOFF_AIRCRAFT", "HEAVY_AIRCRAFT"):
+            self.assertIn("tu95", getattr(flight, key))
+        for key in ("LIFTOFF_TARGET", "APPROACH_TARGET", "INTERNAL_FUEL_LB", "KNOWN_LIFTOFF", "KNOWN_APPROACH"):
+            self.assertIn("tu95", getattr(flight, key))
+        self.assertEqual(flight.TAKEOFF_TICKS_MAX["tu95"], 10000)
+        self.assertEqual(flight.TAKEOFF_RUN_TICKS["tu95"], "18000")
+        self.assertEqual(flight.THEATER_FOR["tu95"], "GRE")
+        self.assertEqual(flight.LIFTOFF_TARGET["tu95"], (135, 165))
+        self.assertEqual(flight.APPROACH_TARGET["tu95"], (145, 170))
+        self.assertEqual(flight.approach_fuel("tu95"), round(0.65 * 148150))
+        # The Su-34 (SU34-8, 2026-11-16): the ordinary takeoff allowance and its own windows.
+        for key in ("VARIETY_AIRCRAFT", "LIFTOFF_AIRCRAFT"):
+            self.assertIn("su34", getattr(flight, key))
+        for key in ("LIFTOFF_TARGET", "APPROACH_TARGET", "INTERNAL_FUEL_LB", "KNOWN_LIFTOFF", "KNOWN_APPROACH"):
+            self.assertIn("su34", getattr(flight, key))
+        self.assertNotIn("su34", flight.TAKEOFF_TICKS_MAX)
+        self.assertEqual(flight.approach_fuel("su34"), round(0.65 * 26676))
 
     def test_overweight_and_stuck(self):
         text = TAKEOFF.replace("gross_lb=41838", "gross_lb=50000")
@@ -245,6 +403,34 @@ class LossTests(unittest.TestCase):
     def test_the_debrief_cause_suffix_still_parses(self):
         line = "AI probe debrief: Lost Ok elapsed=10s player[Dead damage=100% kills=[] ff=0 a2a=0/0 dmg=0 gun=0/0 a2g=0/0 bomb=0/0 enemy_aam=0/0 enemy_gun=0/0 cause=overspeed] wingman[-]"
         self.assertTrue(flight.PLAYER_LINE.search(line))
+
+
+class TailGunTests(unittest.TestCase):
+    """BMB-AI (2026-11-16): the AI B-52's tail gun hits a minority of its rounds, not almost all."""
+
+    def test_a_gunner_that_hits_a_few_rounds_passes_and_a_laser_fails(self):
+        self.assertEqual(flight.b52_tail_gun_problems("enemy_gun=2/176"), [])
+        self.assertEqual(flight.b52_tail_gun_problems("enemy_gun=0/176"), [])
+        self.assertTrue(any("a laser" in p for p in flight.b52_tail_gun_problems("enemy_gun=89/128")))
+        self.assertTrue(any("never fired" in p for p in flight.b52_tail_gun_problems("enemy_gun=0/0")))
+
+    def test_the_tu95_turret_check_is_the_same_rule_and_names_the_bear(self):
+        """T95-6 (2026-11-16)."""
+        self.assertEqual(flight.tu95_tail_gun_problems("enemy_gun=5/189"), [])
+        self.assertTrue(any("Tu-95" in p and "never fired" in p for p in flight.tu95_tail_gun_problems("enemy_gun=0/0")))
+        self.assertTrue(any("a laser" in p for p in flight.tu95_tail_gun_problems("enemy_gun=89/128")))
+
+    def test_the_tu95_has_five_live_slots_and_its_two_missile_rows_are_refused_slots(self):
+        """T95-6 (2026-11-16): gun 2,000, six AS-16 in the bay, ten on the beams; since 2026-12-19 the upper
+        and lower turrets (2,000 each) are slots 2 and 3, the bay and beams slots 4 and 5."""
+        self.assertEqual(flight.STATIONS["tu95"], [2000, 2000, 2000, 6, 10])
+        self.assertIn(("tu95", 4), flight.REFUSED_SLOTS)
+        self.assertIn(("tu95", 5), flight.REFUSED_SLOTS)
+        self.assertNotIn(("tu95", 2), flight.REFUSED_SLOTS)
+        self.assertNotIn(("tu95", 3), flight.REFUSED_SLOTS)
+        names = {s.name for s in flight.scenarios()}
+        for name in ("flight-tu95-tail-gun", "flight-countermeasures-tu95", "flight-livefire-tu95-slot5", "flight-jettison-tu95-slot5"):
+            self.assertIn(name, names)
 
 
 class ScenarioListTests(unittest.TestCase):

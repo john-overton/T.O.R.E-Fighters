@@ -3284,6 +3284,12 @@ mod tests {
             profile.id = id;
             profile.name = match id {
                 AircraftId::F18 => "F/A-18D",
+                AircraftId::F18c => "F/A-18C",
+                AircraftId::RafaleE | AircraftId::RafaleF => "RAFALE",
+                AircraftId::F31e | AircraftId::F31f | AircraftId::F31v => "X-31",
+                AircraftId::Mig29v => "MiG-29",
+                AircraftId::Su27v => "Su-27",
+                AircraftId::Su35b => "Su-35",
                 AircraftId::Rafale => "RAFALE",
                 AircraftId::F14 => "F-14",
                 AircraftId::A4E => "A-4E",

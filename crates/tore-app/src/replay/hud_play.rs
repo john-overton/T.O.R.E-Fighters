@@ -53,6 +53,7 @@ pub fn draw(
     tick: u64,
     falling: Option<f64>,
     laser: Option<LaserReadout>,
+    wind: Vector,
     ground: &impl Fn(f64, f64) -> f64,
 ) {
     let mut state = state.clone();
@@ -63,8 +64,11 @@ pub fn draw(
     }
     let picture = RenderSnapshot::default();
     let smoke = Default::default();
-    let devices = Default::default();
-    let readout = readout(&state, config, sample, target, tick, falling, laser, ground);
+    let mut devices = tore_sim::combat::countermeasures::Devices::default();
+    devices.wind = wind;
+    let readout = readout(
+        &state, config, sample, target, tick, falling, laser, wind, ground,
+    );
     let frame = FlightFrame {
         seat: SeatId(0),
         plane: PlaneId(0),
@@ -233,6 +237,7 @@ fn readout(
     tick: u64,
     falling: Option<f64>,
     laser: Option<LaserReadout>,
+    wind: Vector,
     ground: &impl Fn(f64, f64) -> f64,
 ) -> CockpitReadout {
     let station = usize::from(sample.station);
@@ -256,7 +261,9 @@ fn readout(
         guided_of(&station.weapon, &launcher, target, &sample.delivery, ground)
     });
     let bomb = if guided_sight.is_none() {
-        bomb_of(config, sample, &launcher, target, tick, falling, ground)
+        bomb_of(
+            config, sample, &launcher, target, tick, falling, wind, ground,
+        )
     } else {
         None
     };
@@ -433,6 +440,7 @@ fn guided_of(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bomb_of(
     config: &Configuration,
     sample: &HudSample,
@@ -440,6 +448,7 @@ fn bomb_of(
     target: Option<TargetView>,
     tick: u64,
     falling: Option<f64>,
+    wind: Vector,
     ground: &impl Fn(f64, f64) -> f64,
 ) -> Option<BombSight> {
     let index = usize::from(sample.station);
@@ -469,6 +478,7 @@ fn bomb_of(
             mode,
             target: target.map(|target| target.position),
             target_velocity: target.map(|target| target.velocity).unwrap_or([0.; 3]),
+            wind,
             clock: Clock {
                 tick,
                 service: 0,
@@ -616,6 +626,7 @@ mod tests {
             120,
             None,
             None,
+            [0.; 3],
             &|_, _| 0.,
         );
         let locked = ink(&pixels);
@@ -638,6 +649,7 @@ mod tests {
             120,
             None,
             None,
+            [0.; 3],
             &|_, _| 0.,
         );
         assert!(
@@ -773,6 +785,7 @@ mod tests {
             alive: true,
             body_present: true,
             controls: Default::default(),
+            deployed: Default::default(),
         };
         assert!(pipper(&quiet, &[None, None, None], &launcher, 0, &|_, _| 0.).is_none());
     }

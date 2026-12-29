@@ -32,6 +32,36 @@ impl Stores {
     }
 }
 
+/// The deployed fractions, 0 to 1, of an aircraft's landing gear, flaps and
+/// weapon bay doors as its flight state shows them now, never the command
+/// switches. One value for the RCS page and for the row every other radar
+/// reads (docs/radar.md, "Update SAM-2 (2026-11-16)"): a human seat's from
+/// its flight state through the combat launcher, an AI aircraft's from its
+/// own flight state, each tick.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Deployed {
+    pub gear: f64,
+    pub flaps: f64,
+    pub bay: f64,
+}
+impl Deployed {
+    /// Gear, flaps and bay all in: the clean configuration's deployment.
+    pub const RETRACTED: Self = Self {
+        gear: 0.,
+        flaps: 0.,
+        bay: 0.,
+    };
+    /// An aircraft so deployed, carrying `stores` outside.
+    pub fn carrying(self, stores: Stores) -> Configuration {
+        Configuration {
+            gear: self.gear,
+            flaps: self.flaps,
+            bay: self.bay,
+            stores,
+        }
+    }
+}
+
 /// Actual deployed fractions, never command switches, and the external
 /// stores carried. A component an aircraft does not have contributes zero
 /// deployment.
@@ -223,6 +253,19 @@ impl SignatureProfile {
         let shape =
             self.aspect.forward * f * f + self.aspect.side * r * r + self.aspect.vertical * u * u;
         base * shape * self.configuration_factor(configuration)
+    }
+    /// The largest effective radar signature any observer can see: the same
+    /// [`Self::effective_radar`] read from along each of the aircraft's body
+    /// axes (nose, beam and belly), the greatest taken. An observer in any
+    /// other direction, at any bank, sees no more than this, so a range
+    /// worked from it never falls short (the AI's threat rings,
+    /// `sensors::surface::PlannedEcho`).
+    pub fn worst_effective_radar(&self, configuration: Configuration) -> f64 {
+        let body = Basis::new(0., 0., 0.);
+        [[0., 0., 1.], [1., 0., 0.], [0., 1., 0.]]
+            .into_iter()
+            .map(|axis| self.effective_radar(&body, axis, configuration))
+            .fold(0., f64::max)
     }
     /// Passive exposure distance for the documented reference radar, using the
     /// same square-root range law as active detection.

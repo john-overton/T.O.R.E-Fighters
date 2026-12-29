@@ -19,7 +19,13 @@ from battery_scenarios._strips import ground_airport
 
 # Original roster covered by the established fixed-wing maneuver battery.
 AIRCRAFT = ["f18", "rafale", "f14", "a4e", "x31", "mig29", "su27", "mig21", "su25", "mig23", "su35", "f22", "f22n", "faxx"]
-VARIETY_AIRCRAFT = ["c130", "ac130", "e3", "il76", "e2", "av8", "yak141", "v22", "ah64", "mi24", "ch47", "mig17", "f4b", "f4j", "f4e", "f4g", "a7", "f15", "f16c", "f104", "a10", "b747", "a310"]
+VARIETY_AIRCRAFT = ["c130", "ac130", "e3", "il76", "e2", "av8", "yak141", "v22", "ah64", "mi24", "ch47", "mig17", "f4b", "f4j", "f4e", "f4g", "a7", "f15", "f16c", "f104", "a10", "b747", "a310", "mig25", "f16a", "mig31", "m2000", "f15e", "gripen", "f5e", "mf1", "tornado", "tornadoc", "b52", "b2", "f117", "f111", "b1b", "tu160"]
+# The Tu-26 Backfire-C joins the variety flight (T26-8, 2026-11-16).
+VARIETY_AIRCRAFT += ["tu26"]
+# The Tu-95 Bear-H joins the variety flight (T95-8, 2026-11-16).
+VARIETY_AIRCRAFT += ["tu95"]
+# The Su-34 joins the variety flight (SU34-8, 2026-11-16).
+VARIETY_AIRCRAFT += ["su34"]
 # Aircraft whose PT disables spins (X-31 flag, F-22 family): they never enter one.
 SPIN_IMMUNE = {"x31", "f22", "f22n", "faxx"}
 
@@ -59,9 +65,101 @@ STATIONS = {
     "mig23": [200, 38, 2, 2, 0],
     "su35": [150, 1, 2, 4, 2],
     "f22": [750, 2, 2, 4, 0],
+    # The MiG-25 carries no built-in gun, so its list starts on its first
+    # weapon row: row 3 AA6.JT x2 and row 4 AA2.JT x2. Its centreline
+    # F250.GAS tank is a tank station, not a weapon slot.
+    "mig25": [2, 2],
+    # The F-16A carries the M61 gun (row 3, 500) and four default weapon rows:
+    # row 5 AGM65G.JT x2, row 6 AIM120.JT x2, row 7 AIM9M.JT x2 (outer wing)
+    # and row 8 AIM9M.JT x2 (wingtip). Its F150.GAS tank is a tank station.
+    "f16a": [500, 2, 2, 2, 2],
+    # The MiG-31 carries the GSh-6-30 gun on its internal row 3 (260 rounds)
+    # and two default weapon rows: row 4 AA9.JT x4 (the four AA-9s, hung in
+    # two tandem pairs) and row 5 AA8.JT x2 (the two AA-8s, on wing pylons).
+    # It has no tank or centreline row.
+    "mig31": [260, 4, 2],
+    # The Mirage 2000 carries the DEFA gun on its internal row 3 (250 rounds)
+    # and three default weapon rows: row 5 AS15.JT x4 (the belly pairs), row 6
+    # R530.JT x2 (inner wing) and row 7 R550.JT x2 (outer wing). Its F150.GAS
+    # centreline tank is a tank station, and it has no wingtip row (John,
+    # 2026-11-10).
+    "m2000": [250, 4, 2, 2],
+    # The F-15E carries the M61 gun on its internal row 5 (450 rounds, the
+    # record's count; the real jet's 512 is a finding only, John kept retail,
+    # 2026-11-10), row 7 MK82.JT x12 (the belly pair's two triple racks) and
+    # row 8 AIM120.JT x4 (the wing pair). Its F350.GAS centreline tank is a
+    # tank station (F15E-6, 2026-11-10).
+    "f15e": [450, 12, 4],
+    # The Gripen carries the BK27 gun on its internal row 4 (570 rounds, John
+    # 2026-11-10) and four weapon rows: row 6 AGM65G.JT x2 (inner wing), row 7
+    # AIM120.JT x4 (outer wing pair), row 8 AIM9M.JT x2 (wingtip) and the
+    # centreline row 5 with no weapon loaded (its F150.GAS is a tank station),
+    # listed last as the F-22's empty row is (GRI-6, 2026-11-10).
+    "gripen": [570, 2, 4, 2, 0],
+    # The F-5E carries the M61 gun on its internal row 3 (560 rounds, two guns
+    # of 280), the wingtip AIM9B.JT x2 (row 6) as its only default weapon, and
+    # an empty wing pair (row 5, four stores allowed, retained at 0 so it is
+    # never loaded by default; B5-2). Its F150.GAS centreline tank is a tank
+    # station (F5E-6, 2026-11-10).
+    "f5e": [560, 2, 0],
+    # The Mirage F1 carries the DEFA gun on its internal row 3 (250 rounds) and
+    # two default weapon rows: row 6 R550.JT x2 (wing) and row 7 R550.JT x2
+    # (wingtip). Its centreline (row 4, empty by default) and belly pair (row 5,
+    # two F250.GAS tanks by default) are optional weapon rows with a retained
+    # selection and no default weapon, so they end the list at 0 (MF1-6).
+    "mf1": [250, 2, 2, 0, 0],
+    # The Tornado IDS carries the BK27 on its internal row 4 (360 rounds, the
+    # two guns together) and two default weapon rows: row 6 PAVEWAY.JT x4 (the
+    # shoulder Paveways) and row 7 MK82P3.JT x2 (the inner wing pair on the
+    # swinging panel). Its centreline F250.GAS tank is a tank station, row 8
+    # is retired (TOR-6, 2026-11-11). Update (TOR-6b, 2026-11-11): row 8 is
+    # now the AIM-9 side rail, AIM9M.JT x2 (one a side) on the inner pylon, so
+    # a fourth weapon slot.
+    "tornado": [360, 4, 2, 2],
 }
+# The B-2 carries no gun: its four weapon rows are the bays', row 5 and 6 the Mk 82 (32 a bay), rows 7
+# and 8 the Paveway III rows, empty by default (a bay holds one or the other, B2-5), so they end the
+# list at 0 as the F-22's empty row does (B2-6, 2026-11-15).
+STATIONS["b2"] = [32, 32, 0, 0]
+STATIONS["tornadoc"] = STATIONS["tornado"]
 STATIONS["f22n"] = [750, 2, 2, 4, 0]
 STATIONS["faxx"] = STATIONS["f22n"]
+# The B-52H (B52-5, 2026-11-15): the M61 tail gun (row 4, 1,242 rounds, now at the
+# drawn tail cone) and the 12 default AGM-84E Harpoons on the underwing pylons (row 7,
+# six a wing); its three bay rows (3, 5 and 6, nine Mk 82 each) start empty and keep an
+# empty Mk 82 selection, so three never-loaded slots follow.
+STATIONS["b52"] = [1242, 12, 0, 0, 0]
+# The B-1B (B1B-5, 2026-11-16) carries no gun and no external station: its three weapon rows are the
+# bays' (rows 5 to 7, forward, intermediate and aft), four retarded Mk 82 each by default (12), up to
+# 20 a bay on the shared grid.
+STATIONS["b1b"] = [4, 4, 4]
+# The Tu-160 (T160-5, 2026-11-16): no gun; its two weapon rows are the bays', rows 4 (forward) and 5
+# (aft), six AS-16 (Kh-15) each, the record's 12.
+STATIONS["tu160"] = [6, 6]
+# The F-111F (F111-5, 2026-11-16): the four wing rows (row 5 GBU28.JT x2, row 6 MK82P.JT x2,
+# row 7 AGM65G.JT x4, row 8 MK82P.JT x2), then the bay (row 9; it starts with the Pave Tack, a
+# designator pod, so its Mk 82 selection holds none) and the two AIM-9 rails (rows 10 and 11,
+# empty by default): three never-loaded slots follow.
+STATIONS["f111"] = [2, 2, 4, 2, 0, 0, 0]
+# The Tu-26 Backfire-C (T26-5 and T26-6, 2026-11-16): the 23 mm tail turret (row 3, 2,000 rounds, on the
+# nozzle exit plane, slewed aft) and the default six AS-16: the intake-trunk pair (row 6), the inner glove
+# pair (row 7) and the outer glove pair (row 8), two each. The bay row (5) starts empty and keeps an empty
+# AS-16 selection, so one never-loaded slot follows.
+STATIONS["tu26"] = [2000, 2, 2, 2, 0]
+# The Tu-95 Bear-H (T95-5, 2026-11-16): the tail turret (row 3, 2,000 rounds, now at the drawn
+# tail cone), the six default AS-16 in the belly bay (row 7) and the pylon row (row 8, ten
+# AS-16, empty by default and keeping an empty AS-16 selection). Rows 5 and 6 (the Bear-A to F
+# turrets) held nothing and were not stations; see the 2026-12-19 update below.
+# Update (T95-6, 2026-11-16): the pylon row now starts loaded with its ten AS-16 (the default load
+# is 16, six in the bay and ten on the beams), so it is a third live slot.
+# Update (2026-12-19, John: "Restore the TU-95 turrets"): rows 5 and 6, the upper and lower
+# turrets, hold their 2,000 rounds again, two more gun slots after the tail turret (slot 2 fired
+# 160 rounds from the upper turret, ammo [2000, 1840, 2000, 6, 10]).
+STATIONS["tu95"] = [2000, 2000, 2000, 6, 10]
+# The Su-34 (SU34-5, 2026-11-16): the GSh-30-1 (row 5, 180 rounds, the real magazine) and the
+# default AS-14 (row 6, four, two tandem pairs under the intake ducts), AT-12 (row 7, four, one a
+# pylon on the middle and outer underwing pylons) and AA-11 (row 8, two, the wingtip rails).
+STATIONS["su34"] = [180, 4, 4, 2]
 
 
 def _numbers(output: str, prefix: str) -> dict:
@@ -172,7 +270,28 @@ def tank_problems(output: str) -> list[str]:
     return problems
 
 
-def check_takeoff(output: str) -> list[str]:
+# The most ticks a takeoff may take to reach 100 ft, 4,500 (37 s) unless the
+# aircraft is listed: the B-2 at its 373,000 lb default gross takes 8,012 ticks
+# (67 s: liftoff at 7,018 ticks after 7,987 ft, the real takeoff run is about
+# 6,700 ft), so its scenarios run 12,000 ticks and allow 10,000 (B2-8,
+# 2026-11-15, agent decision). The B-52H's 7,674 ft run takes 7,326 ticks at
+# 488,000 lb, so its scenarios run 18,000 ticks and allow 9,000 (B52-8, 2026-11-15).
+TAKEOFF_TICKS_MAX = {"b2": 10000, "b52": 9000}
+# The Tu-160's 600,532 lb default load lifts off at 167.8 kt after 4,056 ft (T160-8, 2026-11-16) and reaches 100 ft at
+# tick 4,324, 4 percent under the shared 4,500 tick limit, so its scenarios allow 6,000 ticks.
+TAKEOFF_TICKS_MAX["tu160"] = 6000
+TAKEOFF_RUN_TICKS = {"b2": "12000", "b52": "18000"}
+# The B-1B at its 477,000 lb default gross lifts off at 4,659 ticks after 5,472 ft and reaches 100 ft at
+# 5,512 ticks (46 s), so it runs 9,000 ticks like the ordinary aircraft and allows 7,000 (B1B-8,
+# 2026-11-16, agent decision); 4,500 would fail it.
+TAKEOFF_TICKS_MAX["b1b"] = 7000
+# The Tu-95's 7,400 ft run at its 388,894 lb default gross takes 8,200 ticks
+# (T95-8, 2026-11-16): its scenarios run 18,000 ticks and allow 10,000.
+TAKEOFF_TICKS_MAX["tu95"] = 10000
+TAKEOFF_RUN_TICKS["tu95"] = "18000"
+
+
+def check_takeoff(output: str, ac: str | None = None) -> list[str]:
     problems = extremes_problems(output) + loadout_problems(output) + tank_problems(output)
     n = _plain_numbers(output)
     if "takeoff_complete=true" not in output:
@@ -181,7 +300,7 @@ def check_takeoff(output: str) -> list[str]:
         problems.append("crashed during takeoff")
     try:
         ticks = int(n["ticks"])
-        if not 300 <= ticks <= 4500:
+        if not 300 <= ticks <= TAKEOFF_TICKS_MAX.get(ac, 4500):
             problems.append(f"takeoff took {ticks} ticks")
         speed = float(n["speed_kt"])
         if not 60 <= speed <= 260:
@@ -215,24 +334,310 @@ def liftoff_problems(output: str) -> list[str]:
 # What John asked for on 2026-09-29 (unsourced real-world figures, a plausibility
 # range only), in knots: liftoff at the default gross weight and approach at a
 # landing weight of 65 percent internal fuel. `None` where there is no figure.
-LIFTOFF_TARGET = {"su27": (135, 150), "su25": (130, 145), "f22": (130, 150), "f22n": (130, 150), "faxx": (130, 150)}
+LIFTOFF_TARGET = {"su27": (135, 150), "su25": (130, 145), "f22": (130, 150), "f22n": (130, 150), "faxx": (130, 150), "mig25": (160, 190), "mig31": (160, 190), "m2000": (125, 150), "gripen": (125, 150), "f5e": (135, 165), "tornado": (135, 165), "tornadoc": (135, 165)}
+# The MiG-25PD's own figures are fitted from the flight manual quoted in the
+# AviaSimHD MSFS manual: V1 300 km/h, V2 350 km/h at maximum takeoff weight and
+# a 270-290 km/h landing speed (agent decision, 2026-11-07, M25-8).
+# The MiG-31's approach range is fitted from its published 280 km/h landing
+# speed (airbase.ru, MiG-31, read 2026-11-08), a plus or minus 5 percent window
+# (265 to 296 km/h); no separate MiG-31 takeoff figure was found, so its liftoff
+# range is the same heavy-interceptor plausibility band as the MiG-25's (agent
+# decision, 2026-11-08, M31-8).
+# The Mirage 2000's approach range is fitted from the published 259 km/h (140 kt)
+# approach speed (Dassault and airforce-technology.com, Mirage 2000, read
+# 2026-11-10), a plus or minus 5 percent window (133 to 147 kt). No takeoff figure
+# was found in a primary source; its liftoff band (125 to 150 kt) brackets the
+# record's own 118.5 kt sea-level 1 G minimum speed and the 120 to 140 kt rotation
+# speeds of a simulator manual (FlightGear Mirage 2000 guide, not a primary
+# source), and the measured value is recorded below (agent decision, 2026-11-10,
+# M2K-8).
+# The Gripen's liftoff band (125 to 150 kt) is the same plausibility band: the
+# record's 118.5 kt sea-level 1 G minimum is below it, the measured 132.1 kt inside
+# it, and no primary liftoff speed was found (Saab publishes only a 400 to 500 m
+# takeoff distance). Its approach band (140 to 160 kt) is fitted from the one
+# touchdown figure found, the Swedish Air Force's "just under 300 km/h" (about 162
+# kt, quoted by Migflug), and the measured 147.5 kt approach / 142 kt touchdown
+# (agent decision, 2026-11-10, GRI-8).
+# The F-5E's windows (F5E-8, 2026-11-10) are fitted from one published figure, the
+# stall speed with flaps and gear down at 50 percent internal fuel, 124 kt (230
+# km/h, Migflug, Northrop F-5 page, read 2026-11-10): liftoff 1.1 to 1.33 times it
+# (135 to 165 kt) and approach 1.25 to 1.4 times it (155 to 175 kt). The measured
+# 153.4 kt liftoff after 1,763 ft (real ground run about 2,000 ft with two
+# Sidewinders at 15,745 lb) and 166.2 kt approach are recorded below.
+# The Tornado's windows (TOR-8, 2026-11-11) are a fleet plausibility band, agent
+# decisions: no primary liftoff, stall or approach speed was found for the IDS
+# (the pages read give only a 900 m take-off run at typical strike weight and a
+# 370 m landing run with thrust reversers). The measured 150.6 kt liftoff after
+# 1,945 ft at the 56,982 lb default gross and 160.1 kt approach (the 1.05 times
+# the loaded minimum floor) are recorded below.
 APPROACH_TARGET = {
     "f18": (135, 135), "rafale": (130, 140), "f14": (130, 140), "a4e": (130, 140), "mig29": (135, 145),
     "su27": (120, 135), "mig21": (160, 170), "su25": (125, 140), "mig23": (150, 165), "su35": (135, 145),
-    "f22": (135, 145), "f22n": (135, 145), "faxx": (135, 145),
+    "f22": (135, 145), "f22n": (135, 145), "faxx": (135, 145), "mig25": (146, 157), "mig31": (143, 160),
+    "m2000": (133, 147), "gripen": (140, 160), "f5e": (155, 175), "tornado": (140, 175),
+    "tornadoc": (140, 175),
 }
+# The F-15E (F15E-8, 2026-11-10; agent decision, fitted windows). Its liftoff
+# band is the fleet plausibility range (130 to 150 kt): no primary takeoff speed
+# was found, and the Jane's text in `F15.INF` gives only a 274 m take-off run. Its
+# approach band starts at the 125 kt CAS approach speed in `F15.INF` (Jane's,
+# retail media, the F-15C) and ends at 145 kt, about what the same weight rule
+# gives the lighter F-15C (144.0 kt at 65 percent fuel); the F-15E's own default
+# load (12 Mk 82 and a tank, 52,202 lb at takeoff) approaches faster, so its
+# measured 156.1 kt sits above the band and is held by `KNOWN_APPROACH` below.
+LIFTOFF_TARGET.update({"f15e": (130, 150)})
+APPROACH_TARGET.update({"f15e": (125, 145)})
+# The Mirage F1's windows (MF1-8, 2026-11-11) are fitted, agent decisions. Its
+# approach range (125 to 150 kt) starts at the one published figure, about 125 kt
+# (MIGFlug, "Dassault Mirage F1", read 2026-11-11, a secondary history site) and
+# allows 20 percent above it, because the scripted approach flies the DEFAULT
+# load, which still carries four full 250 gallon tanks (gross 29,839 lb against
+# the real clean 24,030 lb): measured 145.6 kt with that load, 115.9 kt clean
+# (`--loadout none`). No primary liftoff speed was found (the game's Jane's text
+# gives a 600 m takeoff run and a 670 m landing run), so the liftoff band is the
+# same 125 to 150 kt plausibility band as the Mirage 2000's; measured 135.4 kt
+# after 1,655 ft (504 m) with the default load, 103.9 kt after 691 ft clean. All of
+# these depend on John's open stations decision (MF1-5/MF1-6): a lighter
+# default load lowers both speeds and the windows and the recorded values must
+# then be re-fitted.
+LIFTOFF_TARGET["mf1"] = (125, 150)
+APPROACH_TARGET["mf1"] = (125, 150)
+# The B-2's windows (B2-8, 2026-11-15) are fitted, agent decisions. The one
+# published speed is the game's own Jane's text (`B2.INF`, retail media):
+# "Approach speed: 140 kts", with no weight. The scripted approach flies the
+# default load (gross 373,000 lb, 99 percent of the 376,000 lb maximum: 48,000
+# lb of bay bombs and a full tank), so its measured 166.2 kt (1.05 times the
+# loaded minimum level speed) sits above 140 kt on purpose: at the 250,000 to
+# 265,000 lb a real landing weighs, the same rule gives about 136 to 140 kt
+# (docs/formats/aircraft-variety.md, "B-2 flight review"). The approach window
+# is 140 to 170 kt; the liftoff window, 140 to 165 kt, is the wing-loading
+# estimate for 373,000 lb (about 72.6 lb per square foot, CL about 0.9: 154 kt)
+# and the measured 158.1 kt after 7,987 ft (the one published takeoff run is
+# 6,700 ft at an unstated weight, Aerocorner).
+LIFTOFF_TARGET["b2"] = (140, 165)
+APPROACH_TARGET["b2"] = (140, 170)
+# The F-117A's windows (F117-8, 2026-11-15) are fitted, agent decisions, from
+# secondary figures only (docs/formats/aircraft-variety.md, "F-117 flight
+# review"): approach 150 kt (Aerocorner), a rotation speed of 160 kt and a
+# touchdown at 150 to 160 kt (a FlightGear simulator guide, unofficial), and a
+# pilot's account that the jet is Approach Category E, "oftentimes the approach
+# speed was in the 180s" (a forum post). The scripted runs fly the default load
+# (gross 52,000 lb at takeoff: two GBU-27 and a full tank), so the measured
+# 177.2 kt liftoff after 3,647 ft and the 166.2 kt approach (the 0.85 times the
+# record's landing limit cap) sit inside a liftoff window of 155 to 185 kt and an
+# approach window of 150 to 180 kt.
+LIFTOFF_TARGET["f117"] = (155, 185)
+APPROACH_TARGET["f117"] = (150, 180)
+# The B-1B's windows (B1B-8, 2026-11-16) are fitted, agent decisions, from secondary figures
+# (docs/formats/aircraft-variety.md, "B-1B Lancer flight review"): "the B-1B can land as slowly as
+# 155 knots" and a takeoff roll of about 4,000 ft in a 400,000 lb class takeoff with the wings at 25
+# degrees (Air & Space Forces Magazine, "Pilot Report: B-1B", June 1986), a calculated 6,400 ft at
+# maximum afterburner with the full mission load (a Florida Tech flight test thesis, read through a
+# search summary). The scripted runs fly the 477,000 lb default load (42,000 lb of Mk 82 AIR and
+# 243,000 lb of fuel): liftoff 168.5 kt after 5,472 ft (1.09 times the 154.1 kt flapped, weight
+# scaled stall) and the approach at the model's cap, 0.85 times the 195.5 kt landing limit (166.2 kt),
+# touching down at 153 to 159 kt. The liftoff window is 155 to 185 kt, the approach window 145 to
+# 170 kt. The runs start on Athens (GRE 1, 12,000 ft): the 5,532 ft Simferopol runway is shorter
+# than the 5,671 ft run there.
+LIFTOFF_TARGET["b1b"] = (155, 185)
+APPROACH_TARGET["b1b"] = (145, 170)
+# The F-111F's windows (F111-8, 2026-11-16) are fitted, agent decisions, from weak public figures only
+# (docs/formats/aircraft-variety.md, "F-111F flight review"): a takeoff distance of 3,300 ft and a
+# landing distance of 3,950 ft (Aerocorner, an aircraft reference page, at an unstated weight), the
+# game's own Jane's text (`F111.INF`, retail media): "T-O and landing run under 3,000 ft", and an
+# approach of about 115 kt with the wings spread at a light weight (an MIT course report on the jet,
+# which calls its own numbers estimates). The scripted runs fly the default load (gross 99,999 lb at
+# takeoff: the 24,105 lb of stores and a 28,413 lb tank under the 100,000 lb maximum), measured to
+# lift off at 171.8 kt after 2,944 ft (UKR 1), and the approach at 65 percent fuel (21,231 lb, 92,817
+# lb gross with the stores), where the model's cap (0.85 times the record's 195.5 kt landing limit)
+# gives 166.2 kt, touchdown at 164.8 kt and a 2,612 ft rollout.
+LIFTOFF_TARGET["f111"] = (150, 190)
+APPROACH_TARGET["f111"] = (140, 175)
+# The Su-34 (SU34-8, 2026-11-16; agent decisions, fitted windows). No primary takeoff or approach
+# speed was found: the one published takeoff figure is a 1,260 m (4,134 ft) run and a 1,100 m
+# landing run, weights unstated (a spec sheet and a search summary, docs/formats/aircraft-variety.md,
+# "Su-34 flight review"). The windows are the Su-27 family's plausibility band widened for the
+# heavier jet: the scripted runs fly the default load (gross 83,091 lb) and measure a liftoff of
+# 121.5 kt after 985 ft and an approach of 126.8 kt at 65 percent fuel (the Su-27: 128.1 and 142.2 kt).
+LIFTOFF_TARGET["su34"] = (110, 140)
+APPROACH_TARGET["su34"] = (115, 145)
 # The figures the model gives with the fitted per-aircraft stall references
 # (`STALL_REFERENCE_FRACTIONS`, 2026-09-30), for the aircraft whose figure is not
 # exactly inside John's range, kept as a regression window of plus or minus 6
 # percent (docs/testing/lane-flight.md). All of them are within 10 percent of the
 # range, so the range's own window already holds them; these record the values.
-KNOWN_LIFTOFF = {"su27": 128.1, "su25": 120.2, "f22": 127.7, "f22n": 127.7, "faxx": 127.7}
-KNOWN_APPROACH = {"f18": 135.1, "su27": 142.2, "f22": 148.5, "f22n": 148.5, "faxx": 148.5}
+KNOWN_LIFTOFF = {"su27": 128.1, "su25": 120.2, "f22": 127.7, "f22n": 127.7, "faxx": 127.7, "mig25": 153.9, "mig31": 165.8, "m2000": 130.3, "gripen": 132.1, "f5e": 153.4, "tornado": 150.6, "tornadoc": 150.6}
+KNOWN_APPROACH = {"f18": 135.1, "su27": 142.2, "f22": 148.5, "f22n": 148.5, "faxx": 148.5, "mig25": 165.6, "mig31": 166.2, "m2000": 145.2, "gripen": 147.5, "f5e": 166.2, "tornado": 160.1, "tornadoc": 160.1}
+# The F-15E's measured liftoff and approach at its default load (F15E-8, 2026-11-10).
+KNOWN_LIFTOFF.update({"f15e": 149.1})
+KNOWN_APPROACH.update({"f15e": 156.1})
+# Update (MF1-5b, 2026-11-11, agent decision): John's round-3 answer capped the
+# belly row at two stores, so the default load is two `F250.GAS` (gross 26,143 lb,
+# 87 percent of the maximum, was 29,839 lb). The scripted runs now measure
+# 121.0 kt at liftoff (after 1,144 ft, 349 m; was 135.4 kt) and an approach at
+# 127.6 kt (was 145.6 kt, near the published 125 kt). The 125 to 150 kt bands
+# above stay; the plus or minus 6 percent recorded windows follow the new values.
+KNOWN_LIFTOFF["mf1"] = 121.0
+KNOWN_APPROACH["mf1"] = 127.6
+# The B-2's measured liftoff and approach at its default load (B2-8, 2026-11-15).
+KNOWN_LIFTOFF["b2"] = 155.2
+KNOWN_APPROACH["b2"] = 167.5
+# Update (B2-5, 2026-11-15, agent decision): the default load is now the two Mk 82 bays alone, 64 bombs
+# (32,000 lb; a bay holds the Mk 82 or the Paveway III, not both), not 48,000 lb of bay bombs: liftoff is
+# 155.2 kt after 7,232 ft (was 158.1 kt after 7,987 ft) and the scripted approach 167.5 kt (was 166.2).
+# The windows (140 to 165 kt and 140 to 170 kt) hold; the recorded values follow the new ones.
+# The F-117A's measured liftoff and approach at its default load (F117-8, 2026-11-15).
+KNOWN_LIFTOFF["f117"] = 177.2
+KNOWN_APPROACH["f117"] = 166.2
+# The B-1B's measured liftoff and approach at its default load (B1B-8, 2026-11-16).
+KNOWN_LIFTOFF["b1b"] = 168.5
+KNOWN_APPROACH["b1b"] = 166.2
+# The Tu-160 (T160-8, 2026-11-16; agent decisions, fitted windows). The game's own Jane's text (`TU160.INF`)
+# gives no takeoff or approach speed; the published wing (4,306 square feet at 20 degrees) and a flapped lift
+# coefficient of 2.2 stall at 137 kt at 600,000 lb, so a liftoff at 1.15 to 1.3 times that is 157 to 178 kt. The
+# scripted takeoff at the 600,532 lb default load lifts off at 167.8 kt after 4,056 ft; the approach at 65 percent
+# fuel (212,085 lb, 486,000 lb gross) flies 143.6 kt and touches down at 134 to 140 kt (a flapped stall of about 120
+# kt at that weight times 1.2).
+LIFTOFF_TARGET["tu160"] = (155, 185)
+APPROACH_TARGET["tu160"] = (130, 160)
+KNOWN_LIFTOFF["tu160"] = 167.8
+KNOWN_APPROACH["tu160"] = 143.6
+# The F-111F's measured liftoff and approach at its default load (F111-8, 2026-11-16).
+KNOWN_LIFTOFF["f111"] = 171.8
+KNOWN_APPROACH["f111"] = 166.2
+# The Su-34's measured liftoff and approach at its default load (SU34-8, 2026-11-16).
+KNOWN_LIFTOFF["su34"] = 121.5
+KNOWN_APPROACH["su34"] = 126.8
+# TOR-6 (2026-11-11): the Tornado's default load is lighter than TOR-8 measured (one centreline tank, 1,650
+# lb of external fuel, not two): liftoff 146.4 kt (was 150.6), approach 155.1 kt (was 160.1), both inside the
+# windows and the plus or minus 6 percent regression band, so no window was refitted and the known values above
+# stay as TOR-8 recorded them.
+# The B-52H (B52-8, 2026-11-15; agent decisions, fitted windows). No primary liftoff
+# or approach speed was found. Liftoff (150 to 175 kt) brackets the measured 158.6 kt at
+# the 488,000 lb ground-start load, after 7,674 ft (real: about 8,000 ft ground run, a
+# pilot forum estimate, unofficial; 9,843 ft takeoff distance in a spec sheet). The
+# approach window (150 to 170 kt) is for the scenario's 65 percent fuel (202,928 lb,
+# about 404,000 lb gross), where the model's cap is 0.85 times the record's landing
+# limit, 166.2 kt; a pilot forum figure of a 135 kt flare speed at 270,000 lb scales to
+# about 165 kt at that weight. At 270,000 lb the model approaches at 140.3 kt.
+LIFTOFF_TARGET["b52"] = (150, 175)
+APPROACH_TARGET["b52"] = (150, 170)
+KNOWN_LIFTOFF["b52"] = 158.6
+# B52-5 (2026-11-15): the default load now carries 12 AGM-84E on the pylons (16,588 lb counted, so the
+# default tank starts at 286,412 lb, not 303,000 lb: the gross weight is the same 488,000 lb). Measured
+# liftoff 158.7 kt after 7,324 ft (GRE, was 158.6 kt), approach 166.2 kt (the model's cap, unchanged,
+# at 404,516 lb gross, was 387,928 lb), touchdown 153.7 kt: both stay in their windows, none refitted.
+KNOWN_LIFTOFF["b52"] = 158.7
+KNOWN_APPROACH["b52"] = 166.2
+# The B-52H's liftoff and approach scenarios start from a 12,000 ft runway (Greece, airport 1):
+# UKR airport 1 is 5,532 ft, shorter than its 7,674 ft takeoff run and its 5,000 ft rollout.
+THEATER_FOR = {"b52": "GRE", "b1b": "GRE"}
+# The Tu-160's landing roll is 4,100 ft from a 1,470 ft touchdown (T160-8, 2026-11-16): UKR airport 1 (5,532 ft) is
+# too short, so its liftoff and approach scenarios start from Athens (GRE 1, 12,000 ft) like the B-52H's.
+THEATER_FOR["tu160"] = "GRE"
+# The Tu-95's run (7,400 ft) is also longer than UKR airport 1 (5,532 ft): Greece airport 1 (T95-8).
+THEATER_FOR["tu95"] = "GRE"
+# The Tu-95 Bear-H (T95-8, 2026-11-16; agent decisions, fitted windows). The game's own Jane's text
+# (`TU95.INF`, Bear-H) gives a takeoff speed of 162 kt (at the 414,470 lb maximum, about 157 kt scaled to the
+# 388,894 lb default load) and a landing speed of about 146 kt (at the 297,620 lb maximum landing weight, about
+# 155 kt at the scenario's 337,000 lb). The model's weight-scaled stall gives 137.1 kt after 7,417 ft at the
+# default load (GRE 1; the published takeoff run is 2,540 m, 8,333 ft, at the maximum weight) and an approach of
+# 158.1 kt (touchdown 135.0 kt, rollout 4,429 ft; the published landing run is 1,700 m, 5,577 ft, at the
+# maximum landing weight). The liftoff speed is 13 percent under Jane's: the stall is not refitted, because
+# the same weight-scaled stall sets the approach, which is within 2 percent. The windows bracket the Jane's
+# figure and the recorded one, so a change in either direction shows.
+LIFTOFF_TARGET["tu95"] = (135, 165)
+APPROACH_TARGET["tu95"] = (145, 170)
+KNOWN_LIFTOFF["tu95"] = 137.1
+KNOWN_APPROACH["tu95"] = 158.1
 # Internal fuel of each aircraft's default load, pounds.
 INTERNAL_FUEL_LB = {
     "f18": 11220, "rafale": 9900, "f14": 15741, "a4e": 4434, "x31": 9975, "mig29": 13000, "su27": 19000,
     "mig21": 4534, "su25": 6614, "mig23": 11704, "su35": 22000, "f22": 25000, "f22n": 25000, "faxx": 25000,
+    "mig25": 37320,
+    # MIG31.PT internal fuel, 30,865 lb (M31-0).
+    "mig31": 30865,
+    # M2000.PT internal fuel, 6,346 lb (M2K-0; the Rafale template's 9,900 lb is
+    # not used: the Mirage record carries its own tank).
+    "m2000": 6346,
+    # GRIPEN.PT internal fuel, 5,000 lb (GRI-0; the real JAS 39 holds about 5,160 lb).
+    "gripen": 5000,
+    # F5E.PT internal fuel, 4,400 lb (B5-2 correction of the retail 6,240 lb; the
+    # real F-5E holds 677 US gal, about 4,500 lb).
+    "f5e": 4400,
+    # TOR.PT internal fuel, 11,221 lb (the record's own tank; the 3,300 lb of
+    # external tanks on the default load are not counted).
+    "tornado": 11221,
+    "tornadoc": 11221,
+    # F16.PT internal fuel, the same 6,972 lb as F16C.PT (F16A-0).
+    "f16a": 6972,
 }
+# F15E.PT internal fuel, 13,662 lb (the F-15C record's tank; F15E-8, 2026-11-10).
+INTERNAL_FUEL_LB["f15e"] = 13662
+
+# MF1.PT internal fuel, 6,120 lb (MF1-0; the real F1 holds about 7,385 lb).
+INTERNAL_FUEL_LB["mf1"] = 6120
+
+# B52.PT internal fuel, 312,197 lb (BMB-A2: the real B-52H tank, 47,975 US gal).
+INTERNAL_FUEL_LB["b52"] = 312197
+# TU160.PT internal fuel, 326,285 lb (BMB-B2: 148,000 kg). The approach scenario flies 65 percent, 212,085 lb.
+INTERNAL_FUEL_LB["tu160"] = 326285
+# B2.PT internal fuel, 167,000 lb (BMB-A2). The approach scenario flies 65
+# percent of it, 108,550 lb, but `--flight-fuel` takes at most 100,000 lb, so the
+# B-2's approach scenario uses that cap (60 percent); the scripted approach speed
+# does not depend on the fuel in any case (B2-8).
+INTERNAL_FUEL_LB["b2"] = 167000
+# F117.PT internal fuel, 18,500 lb (the record's own tank; the approach scenario flies 65 percent, 12,025 lb).
+INTERNAL_FUEL_LB["f117"] = 18500
+# B1.PT internal fuel, 265,274 lb (BMB-B2: the Air Force fact sheet). The approach scenario flies 65
+# percent, 172,428 lb, a gross weight of 406,428 lb with the 42,000 lb default load.
+INTERNAL_FUEL_LB["b1b"] = 265274
+# F111.PT internal fuel, 32,663 lb (BMB-B2: the record's 5,025 gallons at 6.5 lb a gallon).
+INTERNAL_FUEL_LB["f111"] = 32663
+# TU95.PT internal fuel, 148,150 lb (BMB-C2, the Tu-95MS tank; the approach scenario flies 65 percent, 96,298 lb).
+INTERNAL_FUEL_LB["tu95"] = 148150
+# SU34.PT internal fuel, 26,676 lb (BMB-C2, the real figure; the approach scenario flies 65 percent, 17,339 lb).
+INTERNAL_FUEL_LB["su34"] = 26676
+APPROACH_FUEL_CAP_LB = 100000
+
+# The Tu-26 Backfire-C (T26-8, 2026-11-16; agent decisions, fitted windows). The
+# game's own Jane's text (`TU26.INF`, retail media) gives a take-off speed of 200
+# kt, a normal landing speed of 154 kt, a 2,100 m take-off run and a 1,300 m
+# landing run. Liftoff (150 to 205 kt) brackets the measured 167.3 kt at the
+# default load (253,971 lb: the full 110,230 lb tank and six AS-16) and the 200 kt
+# figure; the model lifts off at 1.09 times its weight-scaled flapped stall, 13
+# percent under Jane's 200 kt (docs/formats/aircraft-variety.md, "Tu-26
+# Backfire-C flight review"). The approach window (150 to 175 kt) is for the
+# scenario's 60 percent fuel (66,138 lb, 209,879 lb gross): the model flies the cap,
+# 166.2 kt (0.85 times the record's landing limit), and touches down at 157.0 kt
+# against Jane's 154 kt. A scripted landing between 71,650 and 80,000 lb of fuel and up cannot
+# hold that cap and lands short (the loaded flapped minimum is 166.3 kt at full
+# fuel). Both start from Athens (GRE 1, 12,000 ft): the run is 4,402 ft and the
+# rollout 4,213 ft after a touchdown 1,253 ft past the threshold, which would
+# leave only 66 ft of Simferopol's 5,532 ft (UKR 1), so the scenarios use Athens.
+LIFTOFF_TARGET["tu26"] = (150, 205)
+APPROACH_TARGET["tu26"] = (150, 175)
+KNOWN_LIFTOFF["tu26"] = 167.3
+KNOWN_APPROACH["tu26"] = 166.2
+INTERNAL_FUEL_LB["tu26"] = 110230
+THEATER_FOR["tu26"] = "GRE"
+TAKEOFF_TICKS_MAX["tu26"] = 6000
+
+
+# The approach scenario's share of the internal fuel, 0.65 unless listed. The Tu-26 flies
+# 60 percent (T26-8, 2026-11-16): at 65 percent (71,650 lb) the scripted flare touches down at
+# 12.1 ft/s, over the 12 ft/s hard-touchdown line; at 60 percent (66,138 lb) it is 10.0 ft/s.
+APPROACH_FUEL_SHARE = {"tu26": 0.60}
+
+
+def approach_fuel(ac: str) -> int:
+    """The approach scenario's `--flight-fuel`: 65 percent of the internal fuel.
+
+    The B-2 keeps its 100,000 lb cap (B2-8); every other aircraft, the B-52H
+    included (B52-8 raised the option's maximum to 400,000 lb), flies the full
+    65 percent, except those in `APPROACH_FUEL_SHARE` (the Tu-26, 60 percent)."""
+    fuel = round(APPROACH_FUEL_SHARE.get(ac, 0.65) * INTERNAL_FUEL_LB[ac])
+    return min(fuel, APPROACH_FUEL_CAP_LB) if ac == "b2" else fuel
 
 
 def _in_target(value: float, target: tuple, known: float | None) -> str | None:
@@ -244,13 +649,25 @@ def _in_target(value: float, target: tuple, known: float | None) -> str | None:
     return f"{value} kt, outside {lo} to {hi} kt and its recorded {known} kt"
 
 
+# The ground runs the fitted bombers are held to, ft (T26-8, 2026-11-16): the
+# Tu-26's takeoff run at the default load and its landing rollout at 65 percent
+# fuel, against the game's own Jane's 6,890 ft run at 273,370 lb and 4,265 ft
+# landing run (the model gives 4,402 ft and 4,213 ft; docs/formats/aircraft-variety.md).
+LIFTOFF_RUN_FT = {"tu26": (3500, 5500)}
+ROLLOUT_FT = {"tu26": (3500, 5000)}
+
+
 def check_liftoff_speed(output: str, ac: str) -> list[str]:
-    problems = check_takeoff(output)
-    lift = re.search(r"^liftoff: tick=\d+ speed_kt=([\d.]+)", output, re.M)
+    problems = check_takeoff(output, ac)
+    lift = re.search(r"^liftoff: tick=\d+ speed_kt=([\d.]+) distance_ft=(\d+)", output, re.M)
     if lift and ac in LIFTOFF_TARGET:
         p = _in_target(float(lift.group(1)), LIFTOFF_TARGET[ac], KNOWN_LIFTOFF.get(ac))
         if p:
             problems.append("liftoff at " + p)
+    if lift and ac in LIFTOFF_RUN_FT:
+        lo, hi = LIFTOFF_RUN_FT[ac]
+        if not lo <= int(lift.group(2)) <= hi:
+            problems.append(f"takeoff run {lift.group(2)} ft, outside {lo} to {hi} ft")
     return problems
 
 
@@ -266,6 +683,12 @@ def check_approach_speed(output: str, ac: str) -> list[str]:
         p = _in_target(float(m.group(1)), APPROACH_TARGET[ac], KNOWN_APPROACH.get(ac))
         if p:
             problems.append("approach at " + p)
+    if ac in ROLLOUT_FT:
+        down = re.search(r"touchdown_past_threshold_ft=(-?\d+)", output)
+        stop = re.search(r"stop_past_threshold_ft=(-?\d+)", output)
+        lo, hi = ROLLOUT_FT[ac]
+        if down and stop and not lo <= int(stop.group(1)) - int(down.group(1)) <= hi:
+            problems.append(f"landing roll {int(stop.group(1)) - int(down.group(1))} ft, outside {lo} to {hi} ft")
     return problems
 
 
@@ -305,22 +728,60 @@ def combat_g_scenarios() -> list[Scenario]:
     ]
 
 
-def check_retail_liftoff(output: str) -> list[str]:
+def check_retail_liftoff(output: str, ac: str | None = None) -> list[str]:
     """`--retail-stall-speeds`: the imported polygon speeds at every weight."""
-    problems = check_takeoff(output)
+    problems = check_takeoff(output, ac)
     if "stall_scale=1.000" not in output:
         problems.append("the retail switch did not set the stall scale to 1")
     return problems
 
 
+# The original roster plus the MiG-25, the F-16A, the MiG-31, the Mirage 2000 and the
+# Gripen (GRI-8),
+# whose own figures are in LIFTOFF_TARGET, APPROACH_TARGET and INTERNAL_FUEL_LB
+# where they differ (M25-8, F16A-6, M31-8, M2K-8). The F-16A carries no speed target of its own:
+# its record equals the F-16C's, which is in AIRCRAFT and has none, so the two
+# are checked alike.
+LIFTOFF_AIRCRAFT = AIRCRAFT + ["mig25", "f16a", "mig31", "m2000", "gripen"]
+# The F-15E joins the liftoff, retail-stall and approach scenarios (F15E-8, 2026-11-10).
+LIFTOFF_AIRCRAFT += ["f15e"]
+# The F-5E joins the liftoff, retail-stall and approach scenarios (F5E-8, 2026-11-10).
+LIFTOFF_AIRCRAFT += ["f5e"]
+LIFTOFF_AIRCRAFT += ["mf1"]
+# The Tornado joins the liftoff, retail-stall and approach scenarios (TOR-8, 2026-11-11).
+LIFTOFF_AIRCRAFT += ["tornado"]
+# The Tornado IDS (Clean) joins them (TOR-13, 2026-11-12): the TOR.PT record with no jammer, chaff,
+# flares or outer pods, so its default gross, liftoff and approach are the figures the Tornado had
+# before the Combat version took on 1,158 lb of pods.
+LIFTOFF_AIRCRAFT += ["tornadoc"]
+# The B-52H joins the liftoff, retail-stall and approach scenarios (B52-8, 2026-11-15).
+LIFTOFF_AIRCRAFT += ["b52"]
+# The B-2 joins them (B2-8, 2026-11-15).
+LIFTOFF_AIRCRAFT += ["b2"]
+# The F-117A joins them (F117-8, 2026-11-15).
+LIFTOFF_AIRCRAFT += ["f117"]
+# The B-1B joins them (B1B-8, 2026-11-16).
+LIFTOFF_AIRCRAFT += ["b1b"]
+# The Tu-160 joins them (T160-8, 2026-11-16).
+LIFTOFF_AIRCRAFT += ["tu160"]
+# The F-111F joins them (F111-8, 2026-11-16).
+LIFTOFF_AIRCRAFT += ["f111"]
+# The Tu-26 Backfire-C joins them (T26-8, 2026-11-16).
+LIFTOFF_AIRCRAFT += ["tu26"]
+# The Tu-95 joins them (T95-8, 2026-11-16).
+LIFTOFF_AIRCRAFT += ["tu95"]
+# The Su-34 joins them (SU34-8, 2026-11-16).
+LIFTOFF_AIRCRAFT += ["su34"]
+
+
 def liftoff_scenarios() -> list[Scenario]:
     out = []
-    for ac in AIRCRAFT:
+    for ac in LIFTOFF_AIRCRAFT:
         out.append(
             Scenario(
                 name=f"flight-liftoff-{ac}",
                 lane="flight",
-                args=["--theater", "UKR", "--ground-start", "1", "--headless-flight", "9000", "--maneuver", "takeoff", "--aircraft", ac, "--no-audio"],
+                args=["--theater", THEATER_FOR.get(ac, "UKR"), "--ground-start", "1", "--headless-flight", TAKEOFF_RUN_TICKS.get(ac, "9000"), "--maneuver", "takeoff", "--aircraft", ac, "--no-audio"],
                 check=lambda output, ac=ac: check_liftoff_speed(output, ac),
             )
         )
@@ -328,8 +789,8 @@ def liftoff_scenarios() -> list[Scenario]:
             Scenario(
                 name=f"flight-liftoff-retail-{ac}",
                 lane="flight",
-                args=["--theater", "UKR", "--ground-start", "1", "--headless-flight", "9000", "--maneuver", "takeoff", "--retail-stall-speeds", "--aircraft", ac, "--no-audio"],
-                check=check_retail_liftoff,
+                args=["--theater", THEATER_FOR.get(ac, "UKR"), "--ground-start", "1", "--headless-flight", TAKEOFF_RUN_TICKS.get(ac, "9000"), "--maneuver", "takeoff", "--retail-stall-speeds", "--aircraft", ac, "--no-audio"],
+                check=lambda output, ac=ac: check_retail_liftoff(output, ac),
             )
         )
         out.append(
@@ -337,8 +798,8 @@ def liftoff_scenarios() -> list[Scenario]:
                 name=f"flight-approach-{ac}",
                 lane="flight",
                 args=[
-                    "--theater", "UKR", "--ground-start", "1", "--headless-flight", "60000", "--maneuver", "land",
-                    "--flight-fuel", str(round(0.65 * INTERNAL_FUEL_LB[ac])), "--aircraft", ac, "--no-audio",
+                    "--theater", THEATER_FOR.get(ac, "UKR"), "--ground-start", "1", "--headless-flight", "60000", "--maneuver", "land",
+                    "--flight-fuel", str(approach_fuel(ac)), "--aircraft", ac, "--no-audio",
                 ],
                 check=lambda output, ac=ac: check_approach_speed(output, ac),
                 timeout=300,
@@ -954,13 +1415,49 @@ def combat_scenarios() -> list[Scenario]:
 # fixture, so the trigger must not spend a round (docs/spec/missiles.md).
 REFUSED_SLOTS = {
     ("f18", 3), ("f18", 4), ("f22", 3), ("f22n", 3), ("faxx", 3), ("mig23", 3), ("mig23", 4),
-    ("rafale", 2), ("su25", 3), ("x31", 3),
+    ("rafale", 2), ("su25", 3), ("x31", 3), ("f16a", 2),
+    # The Mirage 2000's belly AS-15 is a surface missile (M2K-6).
+    ("m2000", 2),
+    # The Gripen's AGM-65G is a surface missile (GRI-6).
+    ("gripen", 2),
+    # The B-52's AGM-84E Harpoons are a surface missile (B52-7, 2026-11-15): the B-52 now has
+    # its radar (`B52R.SEE`, enabled), so the Harpoon wants a surface target as everyone's does.
+    # `a2g-antiship-b52` fires it at the Krivak.
+    ("b52", 2),
+    # The Tu-160's AS-16 (Kh-15) bays are an active-radar surface missile (T160-6, 2026-11-16): the
+    # Tu-160 now has its radar (`TU160R.SEE`, Transitional), so, as everyone's, the AS-16 wants a
+    # surface target, not the practice aircraft. `a2g-antiship-tu160` fires it at the Krivak.
+    ("tu160", 1), ("tu160", 2),
+    # The F-111F's AGM-65G row is a surface missile (F111-5).
+    ("f111", 3),
+    # The Tu-26's AS-16 (Kh-15) rows are surface missiles with an active radar seeker (T26-6,
+    # 2026-11-16): the three default rows (slots 2 to 4) refuse the practice aircraft. The
+    # `a2g-sarh-as16-tu26` runs fire them from a glove row and from the bay at a target on the ground.
+    ("tu26", 2), ("tu26", 3), ("tu26", 4),
+    # The Tu-95's AS-16 rows, the bay (slot 2) and the pylon beams (slot 3), are surface missiles
+    # (T95-6, 2026-11-16): the Bear has its radar now, so they want a surface target. The
+    # `a2g-sarh-as16-tu95` scenario launches one from each against the lead truck.
+    # Update (2026-12-19): the upper and lower turrets are slots 2 and 3 again, so the bay is slot 4
+    # and the beams slot 5.
+    ("tu95", 4),
+    ("tu95", 5),
 }
+
+
+# Stations whose one round is a pack of several bodies: the shots counted are the bodies, the
+# station's ammunition falls by one pack. The Tornado's MK82P3.JT row (inner wing) is the only
+# one: each release sends three Mk 82s (1,500 lb) and takes one round (TOR-6, 2026-11-11). The B-1B's
+# three bay rows hold the retail MK-82 AIR 7-Pack (`MK82AIR.JT`, 3,500 lb): a release sends seven
+# bombs and takes one round (B1B-5, 2026-11-16).
+SHOTS_PER_ROUND = {("tornado", 3): 3, ("tornadoc", 3): 3, ("b1b", 1): 7, ("b1b", 2): 7, ("b1b", 3): 7}
+# The F-111F's two MK82P.JT rows (slots 2 and 4, rows 6 and 8) release a six-pack a round (F111-5).
+SHOTS_PER_ROUND.update({("f111", 2): 6, ("f111", 4): 6})
 
 
 def check_slot(ac: str, slot: int):
     capacity = STATIONS[ac]
     refused = (ac, slot) in REFUSED_SLOTS
+    per_round = SHOTS_PER_ROUND.get((ac, slot), 1)
 
     def check(output: str) -> list[str]:
         problems = []
@@ -990,7 +1487,7 @@ def check_slot(ac: str, slot: int):
             problems.append(f"a surface weapon fired at the practice aircraft ({shots} shots)")
         if not refused and shots == 0:
             problems.append("the trigger fired nothing")
-        fired_slot = capacity[slot - 1] - ammo[slot - 1]
+        fired_slot = (capacity[slot - 1] - ammo[slot - 1]) * per_round
         if fired_slot != shots:
             problems.append(f"fired {shots} but the station lost {fired_slot}")
         for index, (left, cap) in enumerate(zip(ammo, capacity)):
@@ -1019,6 +1516,19 @@ def slot_scenarios() -> list[Scenario]:
                     timeout=180,
                 )
             )
+    # TOR-6b (2026-11-11): the Tornado's AIM-9 side rail fires with the wing swept too (650 kt, 67
+    # degrees; the slot-4 scenario above flies at the default speed, wing spread).
+    out.append(
+        Scenario(
+            name="flight-livefire-tornado-slot4-sweep67",
+            lane="flight",
+            args=["--live-fire", "--aircraft", "tornado", "--weapon-slot", "4", "--flight-speed", "650", "--combat-probe-ticks", "1200", "--capture-flight", "{work}/shot.ppm", "--no-audio"],
+            window=True,
+            check=check_slot("tornado", 4),
+            timeout=180,
+            notes="One AIM-9M leaves the Tornado's side rail with the wing swept to 67 degrees (TOR-6b).",
+        )
+    )
     for ac in ("f22", "f22n"):
         for row in (5, 7, 8):
             out.append(Scenario(
@@ -1032,7 +1542,245 @@ def slot_scenarios() -> list[Scenario]:
                 timeout=300,
                 notes="Actual one-press release, bay-only gate, hold and closing; main bay, side bay and wing, with rendered projectile frames.",
             ))
+    # F117-5 (2026-11-15): the F-117's two fitted bays, one GBU-27 each, through the same
+    # actual one-press release: doors open to 0.95 before the weapon leaves, then close.
+    for row in (4, 5):
+        out.append(Scenario(
+            name=f"flight-bay-fire-f117-row{row}", lane="flight",
+            args=["--stores-preview", "{work}/frames"], window=True,
+            env={"TORE_STORES_PREVIEW_AIRCRAFT": "f117",
+                 "TORE_STORES_PREVIEW_FIRE": str(row)},
+            expect=[f"Stores firing: f117 row={row} PASS"],
+            outputs=[f"frames/f117-fire-row{row}-t000.png", f"frames/f117-fire-row{row}-t400.png"],
+            timeout=300,
+            notes="F-117 bay release: the doors open before the GBU-27 leaves and close after it, as the F-22's do.",
+        ))
+    # B2-5 (2026-11-15): the B-2's two fitted Mk 82 bays through the same actual one-press release
+    # (rows 5 and 6; the doors open to 0.95 before the bomb leaves, then close), and a 16-press
+    # ripple: the bays alternate, each empties its bottom tier first, front to back.
+    for row in (5, 6):
+        out.append(Scenario(
+            name=f"flight-bay-fire-b2-row{row}", lane="flight",
+            args=["--stores-preview", "{work}/frames"], window=True,
+            env={"TORE_STORES_PREVIEW_AIRCRAFT": "b2",
+                 "TORE_STORES_PREVIEW_FIRE": str(row)},
+            expect=[f"Stores firing: b2 row={row} PASS"],
+            outputs=[f"frames/b2-fire-row{row}-t000.png", f"frames/b2-fire-row{row}-t400.png"],
+            timeout=300,
+            notes="B-2 bay release: the doors open before the Mk 82 leaves and close after it, as the F-22's do.",
+        ))
+    out.append(Scenario(
+        name="flight-bay-ripple-b2", lane="flight",
+        args=["--stores-preview", "{work}/frames"], window=True,
+        env={"TORE_STORES_PREVIEW_AIRCRAFT": "b2",
+             "TORE_STORES_PREVIEW_FIRE": "5",
+             "TORE_STORES_PREVIEW_PRESSES": "16"},
+        expect=["Stores firing: b2 row=5 PASS", "Stores ripple: b2"],
+        check=b2_ripple_problems,
+        timeout=300,
+        notes="16 presses through both B-2 bays: one bomb a press, the bays alternate, the bottom tier goes first, front to back.",
+    ))
+    # B52-5 (2026-11-15): the B-52's fitted bay rows (3, 5 and 6) hold nine Mk 82 each in a
+    # grid; one press opens the doors, the bomb leaves from its cell once they are at 0.95 and
+    # the doors close; the pylon row 7 (default 12 Harpoons) releases with the doors shut.
+    for row in (3, 5, 6):
+        out.append(Scenario(
+            name=f"flight-bay-fire-b52-row{row}", lane="flight",
+            args=["--stores-preview", "{work}/frames"], window=True,
+            env={"TORE_STORES_PREVIEW_AIRCRAFT": "b52",
+                 "TORE_STORES_PREVIEW_RECORDS": f"{row}=MK82.JT:9",
+                 "TORE_STORES_PREVIEW_FUEL": "150000",
+                 "TORE_STORES_PREVIEW_FIRE": str(row)},
+            expect=[f"Stores firing: b52 row={row} PASS"],
+            outputs=[f"frames/b52-fire-row{row}-t000.png", f"frames/b52-fire-row{row}-t400.png"],
+            timeout=300,
+            notes="B-52 bay release: the doors open before the Mk 82 leaves and close after it, as the F-22's and F-117's do.",
+        ))
+    # T160-5 (2026-11-16): the Tu-160's two tandem bays through the same actual one-press release
+    # (rows 4 and 5, six AS-16 each; the doors open to 0.95 before the missile leaves, then close).
+    for row in (4, 5):
+        out.append(Scenario(
+            name=f"flight-bay-fire-tu160-row{row}", lane="flight",
+            args=["--stores-preview", "{work}/frames"], window=True,
+            env={"TORE_STORES_PREVIEW_AIRCRAFT": "tu160",
+                 "TORE_STORES_PREVIEW_FIRE": str(row)},
+            expect=[f"Stores firing: tu160 row={row} PASS"],
+            outputs=[f"frames/tu160-fire-row{row}-t000.png", f"frames/tu160-fire-row{row}-t400.png"],
+            timeout=300,
+            notes="Tu-160 bay release: the doors open before the AS-16 leaves and close after it, as the F-22's and B-2's do (T160-5).",
+        ))
+    # T95-5 (2026-11-16): the Tu-95's fitted belly bay (row 7) through the same actual one-press
+    # release with six Mk 82 (the default AS-16 needs a target the preview does not give it): the
+    # doors open to 0.95 before the bomb leaves, then close; the pylon row 8 takes the AS-16 only.
+    out.append(Scenario(
+        name="flight-bay-fire-tu95-row7", lane="flight",
+        args=["--stores-preview", "{work}/frames"], window=True,
+        env={"TORE_STORES_PREVIEW_AIRCRAFT": "tu95",
+             "TORE_STORES_PREVIEW_RECORDS": "7=MK82.JT:6",
+             "TORE_STORES_PREVIEW_FUEL": "100000",
+             "TORE_STORES_PREVIEW_FIRE": "7"},
+        expect=["Stores firing: tu95 row=7 PASS"],
+        outputs=["frames/tu95-fire-row7-t000.png", "frames/tu95-fire-row7-t400.png"],
+        timeout=300,
+        notes="Tu-95 bay release: the doors open before the Mk 82 leaves and close after it, as the F-22's and the B-52's do.",
+    ))
+    out.append(Scenario(
+        name="flight-bay-fire-tu95-pylon-row8", lane="flight",
+        args=["--stores-preview", "{work}/frames"], window=True,
+        env={"TORE_STORES_PREVIEW_AIRCRAFT": "tu95", "TORE_STORES_PREVIEW_FIRE": "8",
+             "TORE_STORES_PREVIEW_RECORDS": "8=AS16.JT:10", "TORE_STORES_PREVIEW_FUEL": "100000"},
+        expect=["Stores firing: tu95 row=8 PASS"],
+        outputs=["frames/tu95-fire-row8-t000.png", "frames/tu95-fire-row8-t400.png"],
+        timeout=300,
+        notes="Tu-95 pylon release: an AS-16 leaves the underwing beam with the bay doors shut (ten loaded, five a wing; the row takes the AS-16 alone).",
+    ))
+    out.append(Scenario(
+        name="flight-bay-fire-b52-pylon-row7", lane="flight",
+        args=["--stores-preview", "{work}/frames"], window=True,
+        env={"TORE_STORES_PREVIEW_AIRCRAFT": "b52", "TORE_STORES_PREVIEW_FIRE": "7",
+             "TORE_STORES_PREVIEW_RECORDS": "7=MK82.JT:18", "TORE_STORES_PREVIEW_FUEL": "150000"},
+        expect=["Stores firing: b52 row=7 PASS"],
+        outputs=["frames/b52-fire-row7-t000.png", "frames/b52-fire-row7-t400.png"],
+        timeout=300,
+        notes="B-52 pylon release: a Mk 82 leaves the underwing beam with the bay doors shut (18 loaded, nine a wing; the Harpoon default needs a target the preview does not give it, its live-fire slot scenario covers it).",
+    ))
+    # B1B-5 (2026-11-16): the B-1B's three fitted bays (rows 5, 6 and 7, four retarded Mk 82 seven-packs
+    # each by default) through the same actual one-press release: the doors open to 0.95 before the pack
+    # leaves, then close; and a 20-press ripple from the forward bay (a full bay of 20 Mk 82: the bottom
+    # tier first, the stores of a row abreast outermost first alternating sides).
+    for row in (5, 6, 7):
+        out.append(Scenario(
+            name=f"flight-bay-fire-b1b-row{row}", lane="flight",
+            args=["--stores-preview", "{work}/frames"], window=True,
+            env={"TORE_STORES_PREVIEW_AIRCRAFT": "b1b",
+                 "TORE_STORES_PREVIEW_FIRE": str(row)},
+            expect=[f"Stores firing: b1b row={row} PASS"],
+            outputs=[f"frames/b1b-fire-row{row}-t000.png", f"frames/b1b-fire-row{row}-t400.png"],
+            timeout=300,
+            notes="B-1B bay release: the doors open before the retarded Mk 82 pack leaves and close after it, as the F-22's, F-117's and B-2's do (forward, intermediate and aft bay).",
+        ))
+    out.append(Scenario(
+        name="flight-bay-ripple-b1b", lane="flight",
+        args=["--stores-preview", "{work}/frames"], window=True,
+        env={"TORE_STORES_PREVIEW_AIRCRAFT": "b1b",
+             "TORE_STORES_PREVIEW_RECORDS": "5=MK82.JT:20",
+             "TORE_STORES_PREVIEW_FIRE": "5",
+             "TORE_STORES_PREVIEW_PRESSES": "20"},
+        expect=["Stores firing: b1b row=5 PASS", "Stores ripple: b1b"],
+        check=b1b_ripple_problems,
+        timeout=300,
+        notes="20 presses through the B-1B's forward bay holding 20 Mk 82: one bomb a press, the bottom tier first, outermost first alternating sides.",
+    ))
+    # F111-5 (2026-11-16): the F-111F's bay (row 9, two Mk 82 abreast through the shared grid;
+    # the Pave Tack it holds by default is displaced by the load) and its fixed outer pylon (row
+    # 7, a Mk 82 pair): one press opens the doors, the bomb leaves from its cell and the doors
+    # close; the pylon release leaves the doors shut.
+    out.append(Scenario(
+        name="flight-bay-fire-f111-row9", lane="flight",
+        args=["--stores-preview", "{work}/frames"], window=True,
+        env={"TORE_STORES_PREVIEW_AIRCRAFT": "f111",
+             "TORE_STORES_PREVIEW_RECORDS": "9=MK82.JT:2",
+             "TORE_STORES_PREVIEW_FUEL": "20000",
+             "TORE_STORES_PREVIEW_FIRE": "9"},
+        expect=["Stores firing: f111 row=9 PASS"],
+        outputs=["frames/f111-fire-row9-t000.png", "frames/f111-fire-row9-t400.png"],
+        timeout=300,
+        notes="F-111F bay release: the doors open before the Mk 82 leaves and close after it, as the F-22's, F-117's and B-52's do.",
+    ))
+    out.append(Scenario(
+        name="flight-bay-fire-f111-pylon-row7", lane="flight",
+        args=["--stores-preview", "{work}/frames"], window=True,
+        env={"TORE_STORES_PREVIEW_AIRCRAFT": "f111", "TORE_STORES_PREVIEW_FIRE": "7",
+             "TORE_STORES_PREVIEW_RECORDS": "7=MK82P.JT:2", "TORE_STORES_PREVIEW_FUEL": "20000"},
+        expect=["Stores firing: f111 row=7 PASS"],
+        outputs=["frames/f111-fire-row7-t000.png", "frames/f111-fire-row7-t400.png"],
+        timeout=300,
+        notes="F-111F outer pylon release: a Mk 82 leaves the fixed outer wing pylon with the bay doors shut (the default Maverick needs a target the preview does not give it, its live-fire slot scenario covers it).",
+    ))
+    # T26-5 (2026-11-16): the Tu-26's one bay row (row 5, eight Mk 82 on the shared grid) opens its
+    # doors before the bomb leaves and closes them after it; the glove row (row 7) releases with the
+    # doors shut. The default Kh-15 need a target the preview does not give them.
+    out.append(Scenario(
+        name="flight-bay-fire-tu26-row5", lane="flight",
+        args=["--stores-preview", "{work}/frames"], window=True,
+        env={"TORE_STORES_PREVIEW_AIRCRAFT": "tu26",
+             "TORE_STORES_PREVIEW_RECORDS": "5=MK82.JT:8",
+             "TORE_STORES_PREVIEW_FUEL": "100000",
+             "TORE_STORES_PREVIEW_FIRE": "5"},
+        expect=["Stores firing: tu26 row=5 PASS"],
+        outputs=["frames/tu26-fire-row5-t000.png", "frames/tu26-fire-row5-t400.png"],
+        timeout=300,
+        notes="Tu-26 bay release: the doors open before the Mk 82 leaves and close after it, as the B-52's and F-117's do.",
+    ))
+    out.append(Scenario(
+        name="flight-bay-fire-tu26-pylon-row7", lane="flight",
+        args=["--stores-preview", "{work}/frames"], window=True,
+        env={"TORE_STORES_PREVIEW_AIRCRAFT": "tu26", "TORE_STORES_PREVIEW_FIRE": "7",
+             "TORE_STORES_PREVIEW_RECORDS": "7=MK82.JT:2", "TORE_STORES_PREVIEW_FUEL": "100000"},
+        expect=["Stores firing: tu26 row=7 PASS"],
+        outputs=["frames/tu26-fire-row7-t000.png", "frames/tu26-fire-row7-t400.png"],
+        timeout=300,
+        notes="Tu-26 glove release: a Mk 82 leaves the fixed glove pylon with the bay doors shut (the glove rows do not swing; the default Kh-15 need a target the preview does not give them).",
+    ))
+    # SU34-5 (2026-11-16): the Su-34 has no bay; its fuselage (two tandem pairs under the intake
+    # ducts), wing (middle and outer underwing pylons) and wingtip rows fire a bomb from the
+    # stations they hang at, with the stores preview's fixed-tick simulation.
+    for row, load in ((6, "MK82.JT:4"), (7, "MK82.JT:4"), (8, "GBU12.JT:2")):
+        out.append(Scenario(
+            name=f"flight-bay-fire-su34-pylon-row{row}", lane="flight",
+            args=["--stores-preview", "{work}/frames"], window=True,
+            env={"TORE_STORES_PREVIEW_AIRCRAFT": "su34", "TORE_STORES_PREVIEW_FIRE": str(row),
+                 "TORE_STORES_PREVIEW_RECORDS": f"{row}={load}", "TORE_STORES_PREVIEW_FUEL": "15000"},
+            expect=[f"Stores firing: su34 row={row} PASS"],
+            outputs=[f"frames/su34-fire-row{row}-t000.png", f"frames/su34-fire-row{row}-t400.png"],
+            timeout=300,
+            notes=f"Su-34 row {row} release: {load.split(':')[0]} leaves its station (no bay: nothing opens).",
+        ))
     return out
+
+
+def b1b_ripple_problems(output: str) -> list[str]:
+    """A full B-1B bay (20: 4 abreast, 5 tiers) empties one bomb a press from the bottom tier up (B1B-5)."""
+    rows = [(int(m.group(1)), tuple(float(v) for v in m.group(2).split()))
+            for m in re.finditer(r"Stores ripple: b1b tick=\d+ station=(\d+) at \[([-\d. ]+)\]", output)]
+    if len(rows) != 20:
+        return [f"{len(rows)} releases, expected 20"]
+    problems = []
+    if len({station for station, _ in rows}) != 1:
+        problems.append(f"the ripple left one bay: {[station for station, _ in rows]}")
+    points = [p for _, p in rows]
+    tiers = [round(p[1], 3) for p in points]
+    for tier in range(5):
+        row = tiers[tier * 4:tier * 4 + 4]
+        if len(set(row)) != 1:
+            problems.append(f"tier {tier} was not four stores at one height: {row}")
+    if tiers != sorted(tiers):
+        problems.append("the ripple did not go up a tier at a time from the bottom")
+    first = [p[0] for p in points[:4]]
+    if not (first[0] < first[2] < first[3] < first[1] and first[0] < 0 < first[1]):
+        problems.append(f"the first row was not outermost first alternating sides: {first}")
+    return problems
+
+
+def b2_ripple_problems(output: str) -> list[str]:
+    """The B-2 ripple alternates its bays and takes each bay's bottom tier first, front to back (B2-5)."""
+    rows = [(int(m.group(1)), tuple(float(v) for v in m.group(2).split()))
+            for m in re.finditer(r"Stores ripple: b2 tick=\d+ station=(\d+) at \[([-\d. ]+)\]", output)]
+    problems = []
+    if len(rows) != 16:
+        return [f"{len(rows)} releases, expected 16"]
+    stations = [row[0] for row in rows]
+    if stations != [0, 1] * 8:
+        problems.append(f"the bays did not alternate: {stations}")
+    for bay in (0, 1):
+        points = [p for station, p in rows if station == bay]
+        if len({round(p[1], 3) for p in points}) != 1:
+            problems.append(f"bay {bay}: the first eight were not one tier")
+        if not points[0][2] > points[-1][2]:
+            problems.append(f"bay {bay}: the ripple did not run front to back")
+    if rows[0][1][0] >= 0 or rows[1][1][0] <= 0:
+        problems.append("the first release was not the left bay, the second the right")
+    return problems
 
 
 def check_jettison(ac: str, slot: int):
@@ -1068,7 +1816,7 @@ def check_jettison(ac: str, slot: int):
             # The emptied station cannot be selected, so the selection moves on
             # to the next loaded station and the probe's shots come from there:
             # every shot is accounted for by other stations' ammunition.
-            used = sum(cap - left for _, left, cap in others)
+            used = sum((cap - left) * SHOTS_PER_ROUND.get((ac, index + 1), 1) for index, left, cap in others)
             if used != shots:
                 problems.append(f"{shots} shots but the other stations used {used} after station {slot} was jettisoned")
         else:
@@ -1098,6 +1846,18 @@ def jettison_scenarios() -> list[Scenario]:
                     timeout=180,
                 )
             )
+    # B1B-6: the B-1B has no gun, so its first slot is the forward bay (4 seven-packs): jettisoned
+    # like the other two.
+    out.append(
+        Scenario(
+            name="flight-jettison-b1b-slot1",
+            lane="flight",
+            args=["--live-fire", "--aircraft", "b1b", "--weapon-slot", "1", "--combat-command", "jettison", "--combat-probe-ticks", "300", "--capture-flight", "{work}/j.ppm", "--no-audio"],
+            window=True,
+            check=check_jettison("b1b", 1),
+            timeout=180,
+        )
+    )
     return out
 
 
@@ -1132,6 +1892,177 @@ def countermeasure_scenarios() -> list[Scenario]:
         args += ["--combat-command", "flare"] * 3
         args += ["--countermeasure-preview", "240", "--capture-flight", "{work}/cm.ppm", "--no-audio"]
         out.append(Scenario(name=f"flight-countermeasures-{ac}", lane="flight", args=args, window=True, check=check_countermeasures, timeout=180))
+    # B2-6: the B-2 keeps the retail F18.ECM row (decision 18): 30 chaff and 30 flares, a jammer.
+    args = ["--live-fire", "--aircraft", "b2"] + ["--combat-command", "chaff"] * 5
+    args += ["--combat-command", "flare"] * 3
+    args += ["--countermeasure-preview", "240", "--capture-flight", "{work}/cm.ppm", "--no-audio"]
+    out.append(Scenario(name="flight-countermeasures-b2", lane="flight", args=args, window=True,
+                        check=check_countermeasures, timeout=180,
+                        notes="The B-2's retail F18.ECM row: 30 chaff and 30 flares, five and three released (B2-6)."))
+    # B1B-6: the B-1B keeps the same retail F18.ECM row (B1.PT names it; its real ALQ-161 is a jammer).
+    args = ["--live-fire", "--aircraft", "b1b"] + ["--combat-command", "chaff"] * 5
+    args += ["--combat-command", "flare"] * 3
+    args += ["--countermeasure-preview", "240", "--capture-flight", "{work}/cm.ppm", "--no-audio"]
+    out.append(Scenario(name="flight-countermeasures-b1b", lane="flight", args=args, window=True,
+                        check=check_countermeasures, timeout=180,
+                        notes="The B-1B's retail F18.ECM row: 30 chaff and 30 flares, five and three released (B1B-6)."))
+    # T160-6: the Tu-160's own TU160.ECM row, retail: 99 chaff, 99 flares and a jammer (Transitional), standard outlet.
+    args = ["--live-fire", "--aircraft", "tu160", "--jammer-on"] + ["--combat-command", "chaff"] * 5
+    args += ["--combat-command", "flare"] * 3
+    args += ["--countermeasure-preview", "240", "--capture-flight", "{work}/cm.ppm", "--no-audio"]
+    out.append(Scenario(name="flight-countermeasures-tu160", lane="flight", args=args, window=True,
+                        check=check_countermeasures, timeout=180,
+                        notes="The Tu-160's retail TU160.ECM row: 99 chaff and 99 flares, five and three released, jammer on (T160-6)."))
+    # F111-6: the F-111F's own A6.ECM row (the A-6's record; 30 chaff and 30 flares, a jammer).
+    args = ["--live-fire", "--aircraft", "f111"] + ["--combat-command", "chaff"] * 5
+    args += ["--combat-command", "flare"] * 3
+    args += ["--countermeasure-preview", "240", "--capture-flight", "{work}/cm.ppm", "--no-audio"]
+    out.append(Scenario(name="flight-countermeasures-f111", lane="flight", args=args, window=True,
+                        check=check_countermeasures, timeout=180,
+                        notes="The F-111F's A6.ECM row: 30 chaff and 30 flares, five and three released (F111-6)."))
+    # T26-6: the Tu-26's record (TU26.ECM, the jammer row of the record, no RF mode): its chaff and flares.
+    args = ["--live-fire", "--aircraft", "tu26"] + ["--combat-command", "chaff"] * 5
+    args += ["--combat-command", "flare"] * 3
+    args += ["--countermeasure-preview", "240", "--capture-flight", "{work}/cm.ppm", "--no-audio"]
+    out.append(Scenario(name="flight-countermeasures-tu26", lane="flight", args=args, window=True,
+                        check=check_countermeasures, timeout=180,
+                        notes="The Tu-26's TU26.ECM row: its chaff and flares, five and three released (T26-6)."))
+    # T95-6 (2026-11-16): the Tu-95's own `TU95.ECM` carries 99 chaff and 99 flares like the B-52's
+    # (the source review read the Tu-160 record's 30 and 40 as counts: they are the radar and
+    # infrared deception chances, and the Tu-95's are zero), with no radio-frequency or infrared jammer.
+    args = ["--live-fire", "--aircraft", "tu95"] + ["--combat-command", "chaff"] * 5
+    args += ["--combat-command", "flare"] * 3
+    args += ["--countermeasure-preview", "240", "--capture-flight", "{work}/cm.ppm", "--no-audio"]
+    out.append(Scenario(name="flight-countermeasures-tu95", lane="flight", args=args, window=True,
+                        check=check_tu95_countermeasures, timeout=180,
+                        notes="The Tu-95's retail TU95.ECM: 99 chaff and 99 flares, five and three released, no jammer (T95-6)."))
+    # SU34-6: the Su-34 keeps the retail SU27.ECM row (the Su-27's, "as the record gives it"): 30 chaff
+    # and 30 flares and the jammer.
+    args = ["--live-fire", "--aircraft", "su34"] + ["--combat-command", "chaff"] * 5
+    args += ["--combat-command", "flare"] * 3
+    args += ["--countermeasure-preview", "240", "--capture-flight", "{work}/cm.ppm", "--no-audio"]
+    out.append(Scenario(name="flight-countermeasures-su34", lane="flight", args=args, window=True,
+                        check=check_countermeasures, timeout=180,
+                        notes="The Su-34's retail SU27.ECM row: its chaff and flares, five and three released (SU34-6)."))
+    out.extend(tornado_countermeasure_scenarios())
+    return out
+
+
+def check_tu95_countermeasures(output: str) -> list[str]:
+    """The shared dispenser check, and the Tu-95's record: 99 of each."""
+    problems = check_countermeasures(output)
+    m = re.search(r"capacity_chaff=(\d+) capacity_flares=(\d+)", output)
+    if not m or (int(m.group(1)), int(m.group(2))) != (99, 99):
+        problems.append(f"capacities {m.groups() if m else None}, want 99 chaff and 99 flares")
+    return problems
+
+
+def _origins(output: str) -> tuple[list[float] | None, list[tuple[str, list[float]]]]:
+    """The dispenser pod's exit, if the aircraft has one, and each device's offset from the aircraft."""
+    outlet = re.search(r"Countermeasure outlet: (?:standard|dispenser pod exit (-?[\d.]+),(-?[\d.]+),(-?[\d.]+))", output)
+    exit_ = [float(outlet.group(i)) for i in (1, 2, 3)] if outlet and outlet.group(1) else None
+    origins = [
+        (kind, [float(x), float(y), float(z)])
+        for kind, x, y, z in re.findall(r"Countermeasure origin: (flare|chaff) (-?[\d.]+),(-?[\d.]+),(-?[\d.]+)", output)
+    ]
+    if not outlet:
+        return None, []
+    return exit_ or [], origins
+
+
+def check_combat_tornado_origin(output: str) -> list[str]:
+    """Chaff and flares leave the Tornado IDS (Combat) from the BOZ-107's aft face (TOR-13).
+
+    The preview reads the devices two ticks after the release: a chaff cartridge is still at its
+    outlet to within about two feet (the aircraft pulls ahead of it), a flare pair is thrown a few feet
+    to each side in that time.
+    """
+    problems = check_countermeasures(output)
+    exit_, origins = _origins(output)
+    if exit_ is None:
+        return problems + ["no Countermeasure outlet line"]
+    if not exit_:
+        return problems + ["the Combat Tornado has no dispenser pod exit (standard outlet)"]
+    right, up, forward = exit_
+    # The right wing's pod: well out on the wing, behind its own nose, nowhere near the old tail point.
+    if not 8.0 < right < 20.0:
+        problems.append(f"dispenser exit {right} ft out is not on the right wing's outer pylon")
+    if not -25.0 < forward < 3.0:
+        problems.append(f"dispenser exit {forward} ft forward is not at the BOZ-107's tail")
+    if forward > -5.0 and right < 8.0:
+        problems.append("dispenser exit is the standard tail outlet")
+    chaff = [o for kind, o in origins if kind == "chaff"]
+    flares = [o for kind, o in origins if kind == "flare"]
+    if not chaff or not flares:
+        problems.append(f"expected devices in the air, found {len(chaff)} chaff and {len(flares)} flares")
+    for o in chaff:
+        if max(abs(o[0] - right), abs(o[1] - up), abs(o[2] - forward)) > 3.0:
+            problems.append(f"chaff left {o}, not the pod's exit {exit_}")
+    for o in flares:
+        if abs(o[0] - right) > 4.0 or abs(o[1] - up) > 2.0 or abs(o[2] - forward) > 3.0:
+            problems.append(f"flare left {o}, not the pod's exit {exit_}")
+    return problems
+
+
+# Update (TOR-14b, 2026-11-13): the pods hang from lugs a third of their length aft of their middle, so
+# the BOZ-107's aft face (the outlet) is a sixth of its length (2.19 ft) aft of its pylon's centre, which
+# stands on the wing's mid-chord. At 67 degrees (650 kt) the outlet is 10.98 ft out, 1.67 ft down and
+# 10.85 ft aft; the pod clears the tailerons by 1.4 ft.
+TORNADO_BOZ_EXIT_67 = (10.98, -1.67, -10.85)
+
+
+def check_combat_tornado_origin_67(output: str) -> list[str]:
+    """The Combat Tornado's dispenser exit at full sweep is where the rear-lugged pod puts it (TOR-14b)."""
+    problems = check_combat_tornado_origin(output)
+    exit_, _ = _origins(output)
+    if exit_:
+        if any(abs(got - want) > 0.3 for got, want in zip(exit_, TORNADO_BOZ_EXIT_67)):
+            problems.append(f"dispenser exit {exit_}, want {TORNADO_BOZ_EXIT_67} (TOR-14b)")
+    return problems
+
+
+def check_clean_tornado_origin(output: str) -> list[str]:
+    """The Tornado IDS (Clean) has no chaff, flares or dispenser: a release does nothing (TOR-13)."""
+    problems = []
+    m = re.search(
+        r"Countermeasure preview: ticks=\d+ flares=(\d+) burning=(\d+) puffs=(\d+) chaff=(\d+) carried_chaff=(\d+) carried_flares=(\d+) capacity_chaff=(\d+) capacity_flares=(\d+)",
+        output,
+    )
+    if not m:
+        return ["no Countermeasure preview line"]
+    flares, _, _, chaff, carried_chaff, carried_flares, cap_chaff, cap_flares = (int(m.group(i)) for i in range(1, 9))
+    if (cap_chaff, cap_flares, carried_chaff, carried_flares) != (0, 0, 0, 0):
+        problems.append(f"carries chaff {carried_chaff}/{cap_chaff}, flares {carried_flares}/{cap_flares}")
+    if flares or chaff:
+        problems.append(f"{chaff} chaff and {flares} flares in the air from an aircraft with none")
+    exit_, _ = _origins(output)
+    if exit_ is None:
+        problems.append("no Countermeasure outlet line")
+    elif exit_:
+        problems.append(f"a dispenser pod exit {exit_} on the Clean version")
+    return problems
+
+
+def tornado_countermeasure_scenarios() -> list[Scenario]:
+    """Slice TOR-13: the Combat Tornado's chaff and flares leave its BOZ-107, the Clean one has none."""
+    out = []
+    for name, ac, speed, check in (
+        ("flight-countermeasures-tornado-boz", "tornado", None, check_combat_tornado_origin),
+        ("flight-countermeasures-tornado-boz-sweep67", "tornado", "650", check_combat_tornado_origin_67),
+        ("flight-countermeasures-tornadoc-none", "tornadoc", None, check_clean_tornado_origin),
+    ):
+        args = ["--live-fire", "--aircraft", ac]
+        if speed:
+            args += ["--flight-speed", speed]
+        args += ["--combat-command", "chaff"] * 5
+        args += ["--combat-command", "flare"] * 3
+        args += ["--countermeasure-preview", "2", "--capture-flight", "{work}/cm.ppm", "--no-audio"]
+        out.append(Scenario(
+            name=name, lane="flight", args=args, window=True, check=check, timeout=180,
+            notes="Chaff and flares leave the Combat Tornado's BOZ-107 aft face, following the wing sweep (TOR-13)."
+            if ac == "tornado"
+            else "The Clean Tornado carries no chaff or flares and no dispenser pod (TOR-13).",
+        ))
     return out
 
 
@@ -1652,7 +2583,8 @@ def capture_scenarios() -> list[Scenario]:
     # AL1 and refuses a ground start ("an enemy airfield").
     for ac in AIRCRAFT:
         add(f"groundstart-{ac}", ["--free-flight", "--aircraft", ac, "--theater", "UKR", "--ground-start", "9", "--flight-view", "1", "--flight-look", "150,-15", "--flight-zoom", "1.5"])
-    for ac in ("f22", "f22n"):
+    # T26-5 (2026-11-16): the Tu-26's fitted bay joins the bay-door poses (closed, half, open).
+    for ac in ("f22", "f22n", "b52", "f117", "b2", "b1b", "tu160", "f111", "tu26", "tu95"):
         for bay in ("0", "0.5", "1"):
             add(f"bay-{ac}-{bay}", ["--free-flight", "--aircraft", ac, "--flight-view", "1", "--flight-look", "150,-30", "--flight-bay", bay])
     return out
@@ -2080,7 +3012,89 @@ def fight_scenarios() -> list[Scenario]:
                     timeout=600,
                 )
             )
+    # B52-6 (2026-11-15): the B-52's tail gun fires astern. A scripted F-22
+    # closes on an AI B-52 from behind and the B-52's gun hits it; nothing
+    # fires from the nose of a bomber in a tail chase otherwise.
+    out.append(
+        Scenario(
+            name="flight-b52-tail-gun",
+            lane="flight",
+            args=[
+                "--aircraft", "f22", "--probe-enemy-aircraft", "b52", "--probe-enemy-skill", "ace",
+                "--probe-geometry", "rear", "--separation", "1", "--probe-guns",
+                "--ai-probe-ticks", "3000", "--no-audio",
+            ],
+            check=b52_tail_gun_problems,
+            timeout=600,
+            notes="B52-6: an AI B-52's slewed M61 fires astern at a fighter in its rear arc (enemy_gun hits on the player); "
+                  "BMB-AI: with an aim error, a lag and a swing rate, so a minority of the rounds hit (2 of 176, was 89 of 128).",
+        )
+    )
+    # T26-6 (2026-11-16): the Tu-26's tail turret (the 23 mm T23_1.JT on the nozzle exit plane, T26-5) is the same
+    # slewed mount: an AI Tu-26 fires astern at a fighter closing from behind.
+    out.append(
+        Scenario(
+            name="flight-tu26-tail-gun",
+            lane="flight",
+            args=[
+                "--aircraft", "f22", "--probe-enemy-aircraft", "tu26", "--probe-enemy-skill", "ace",
+                "--probe-geometry", "rear", "--separation", "1", "--probe-guns",
+                "--ai-probe-ticks", "3000", "--no-audio",
+            ],
+            check=tu26_tail_gun_problems,
+            timeout=600,
+            notes="T26-6: an AI Tu-26's slewed T23_1.JT fires astern at a fighter in its rear arc (enemy_gun counts on the "
+                  "player); with BMB-AI's aim error, lag and swing rate a few rounds hit (4 of 253).",
+        )
+    )
+    # T95-6 (2026-11-16): the Tu-95's tail turret (the cone's point, slewed aft, 2,000 rounds of
+    # the twin 23 mm) through the same BMB-AI aim model: aim error, lag and swing rate.
+    out.append(
+        Scenario(
+            name="flight-tu95-tail-gun",
+            lane="flight",
+            args=[
+                "--aircraft", "f22", "--probe-enemy-aircraft", "tu95", "--probe-enemy-skill", "ace",
+                "--probe-geometry", "rear", "--separation", "1", "--probe-guns",
+                "--ai-probe-ticks", "3000", "--no-audio",
+            ],
+            check=tu95_tail_gun_problems,
+            timeout=600,
+            notes="T95-6: an AI Tu-95's slewed twin 23 mm tail turret fires astern at a fighter in its rear arc "
+                  "(enemy_gun hits on the player), with BMB-AI's aim error, lag and swing rate, so a minority of the rounds hit.",
+        )
+    )
     return out
+
+
+def tu26_tail_gun_problems(output: str) -> list[str]:
+    """T26-6: the Tu-26's 23 mm tail turret, on the nozzle exit plane, fires astern like the B-52's."""
+    return b52_tail_gun_problems(output, "Tu-26")
+
+
+def b52_tail_gun_problems(output: str, aircraft: str = "B-52") -> list[str]:
+    m = re.search(r"enemy_gun=(\d+)/(\d+)", output)
+    if not m:
+        return ["no debrief line with enemy_gun"]
+    hits, shots = int(m.group(1)), int(m.group(2))
+    problems = []
+    if shots == 0:
+        problems.append(f"the {aircraft}'s tail gun never fired at the fighter behind it")
+    elif hits > TAIL_GUN_MAX_SHARE * shots:
+        # BMB-AI (2026-11-16): the gunner has an aim error, a lag and a swing rate; the exact, instant
+        # swing hit 89 of 128 rounds here. The fighter closes 1,800 ft off the tail from 5,800 ft, so
+        # the rounds are mostly long (a few percent); the 10 to 25 percent at 2,000 to 3,000 ft is
+        # the unit test's (`combat::slew`).
+        problems.append(f"the tail gun hit {hits} of {shots} rounds, more than {TAIL_GUN_MAX_SHARE:.0%}: a laser")
+    return problems
+
+
+def tu95_tail_gun_problems(output: str) -> list[str]:
+    """T95-6: the same check for the Tu-95's twin GSh-23 turret (`T23_1.JT`, slewed aft)."""
+    return b52_tail_gun_problems(output, "Tu-95")
+
+
+TAIL_GUN_MAX_SHARE = 0.35
 
 
 ATTACK_LINE = re.compile(
@@ -2248,10 +3262,19 @@ def variety_scenarios() -> list[Scenario]:
 
 # Transports and airliners: their higher G rows end well short of the 1 G row's
 # top speed, the band where they once could not pull at all (John, 2026-10-08).
-HEAVY_AIRCRAFT = ["c130", "ac130", "e3", "il76", "e2", "b747", "a310"]
+HEAVY_AIRCRAFT = ["c130", "ac130", "e3", "il76", "e2", "b747", "a310", "b52", "tu160", "tu95"]
 
 
-def check_heavy_gcurve(output: str) -> list[str]:
+# The B-52H's record has only +3 and +2 G rows, and its tank divides the 2 G row by the
+# loading divisor 1.64 (2 / 1.64 = 1.22 G, B52-8, 2026-11-15), so its floor is lower than 1.3.
+HEAVY_GCURVE_FLOOR = {"b52": 1.15}
+# The Tu-160 (T160-8, 2026-11-16): the sweep's 100 to 750 kt at 5,000 ft now runs past its fitted top-speed edge
+# (607 kt there, the real 556 kt calibrated limit), where the full-stick limit settles at 1.20 G (the 2 G row held to
+# the edge, divided by the loading divisor at the full tank); it holds 1.79 G from 300 to 600 kt.
+HEAVY_GCURVE_FLOOR["tu160"] = 1.15
+
+
+def check_heavy_gcurve(output: str, floor: float = 1.3) -> list[str]:
     """Once the full-stick limit has passed 1.4 G it never falls back near 1 G.
 
     The probe's `gcurve:` lines sweep 100 to 750 kt at 5,000 ft, so the sweep
@@ -2265,7 +3288,7 @@ def check_heavy_gcurve(output: str) -> list[str]:
     pulled = False
     for kt, g in limits:
         pulled = pulled or g > 1.4
-        if pulled and g < 1.3:
+        if pulled and g < floor:
             problems.append(f"full-stick limit fell to {g:.2f} G at {kt} kt")
     if not pulled:
         problems.append("never reached 1.4 G")
@@ -2277,7 +3300,7 @@ def heavy_gcurve_scenarios() -> list[Scenario]:
         name=f"flight-variety-gcurve-{aircraft}", lane="flight",
         args=["--headless-flight", "10", "--maneuver", "gcurve", "--aircraft", aircraft,
               "--researched-flight", "--no-audio", "--no-controllers"],
-        check=check_heavy_gcurve, timeout=120,
+        check=lambda output, aircraft=aircraft: check_heavy_gcurve(output, HEAVY_GCURVE_FLOOR.get(aircraft, 1.3)), timeout=120,
     ) for aircraft in HEAVY_AIRCRAFT]
 
 

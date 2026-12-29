@@ -220,6 +220,89 @@ def antiship_problems(output: str) -> list[str]:
     return problems
 
 
+def antiship_b52_problems(output: str) -> list[str]:
+    """B52-6 (2026-11-15): two AGM-84E from the B-52's pylons (station 1 of the run) at the Krivak:
+    designated on the A-G page through its radar, launched, seeker active, the ship hit."""
+    parts = runs(output)
+    if len(parts) != 1:
+        return [f"{len(parts)} runs finished, want 1"]
+    run, label, problems = parts[0], "B-52 AGM-84E", []
+    designated = DESIGNATED.search(run)
+    if designated is None or designated.group(1) != KRIVAK:
+        problems.append(f"{label}: the Krivak was not designated on the A-G page")
+    launch = _launch(run, label, problems)
+    if launch and launch.group(3) != KRIVAK:
+        problems.append(f"{label}: launched at {launch.group(3)}, want the Krivak")
+    end = _end(run, label, problems)
+    if end and int(end.group(3)) >= int(end.group(4)):
+        problems.append(f"{label}: the Krivak was not hit ({end.group(3)}/{end.group(4)})")
+    return problems
+
+
+def antiship_tu160_problems(output: str) -> list[str]:
+    """T160-6 (2026-11-16): an AS-16 from the Tu-160's forward bay (station 0 of the run, six loaded) at the
+    Krivak: designated on the A-G page through its radar, launched in CUED, midcourse, the seeker active
+    on the ship, the ship hit."""
+    parts = runs(output)
+    if len(parts) != 1:
+        return [f"{len(parts)} runs finished, want 1"]
+    run, label, problems = parts[0], "Tu-160 AS-16", []
+    designated = DESIGNATED.search(run)
+    if designated is None or designated.group(1) != KRIVAK:
+        problems.append(f"{label}: the Krivak was not designated on the A-G page")
+    launch = _launch(run, label, problems)
+    if launch and (launch.group(3) != KRIVAK or launch.group(5) != "Midcourse"):
+        problems.append(f"{label}: launched at {launch.group(3)} seeker {launch.group(5)}, want the Krivak midcourse")
+    if not any(f[1] == "Pitbull" and f[2] == KRIVAK for f in FLIGHT.findall(run)):
+        problems.append(f"{label}: the seeker never went active on the Krivak")
+    end = _end(run, label, problems)
+    if end and int(end.group(3)) >= int(end.group(4)):
+        problems.append(f"{label}: the Krivak was not hit ({end.group(3)}/{end.group(4)})")
+    return problems
+
+
+def antiship_tu26_problems(output: str) -> list[str]:
+    """T26-6 (2026-11-16): two AS-16 (Kh-15) from the Tu-26's outer glove row (station 3 of the run) and from
+    its belly bay (station 4, loaded by the run) at the Krivak: each designated on the A-G page through the
+    Tu-26's radar, launched, seeker active, the ship hit. The bay's launch comes about a second after the
+    glove row's (the doors open first)."""
+    parts = runs(output)
+    if len(parts) != 2:
+        return [f"{len(parts)} runs finished, want 2"]
+    problems: list[str] = []
+    for run, label in ((parts[0], "Tu-26 glove AS-16"), (parts[1], "Tu-26 bay AS-16")):
+        designated = DESIGNATED.search(run)
+        if designated is None or designated.group(1) != KRIVAK:
+            problems.append(f"{label}: the Krivak was not designated on the A-G page")
+        launch = _launch(run, label, problems)
+        if launch and (launch.group(3) != KRIVAK or launch.group(5) != "Midcourse"):
+            problems.append(f"{label}: launched at {launch.group(3)} seeker {launch.group(5)}, want the Krivak midcourse")
+        if not any(f[1] == "Pitbull" and f[2] == KRIVAK for f in FLIGHT.findall(run)):
+            problems.append(f"{label}: the seeker never went active on the Krivak")
+        end = _end(run, label, problems)
+        if end and int(end.group(3)) >= int(end.group(4)):
+            problems.append(f"{label}: the Krivak was not hit ({end.group(3)}/{end.group(4)})")
+    return problems
+
+
+def tu95_as16_problems(output: str) -> list[str]:
+    """T95-6 (2026-11-16): an AS-16 from the Tu-95's belly bay (run 1) and one from its pylon beam
+    (run 2) are each designated on the A-G page through the Bear's radar (`TU95R.SEE`, enabled in
+    T95-7), locked CUED, launched and kill the column's lead truck. The bay's missile waits for the
+    doors (the press asks for them, the store leaves at 0.95): it leaves about a second after the
+    pylon's."""
+    parts = runs(output)
+    if len(parts) != 2:
+        return [f"{len(parts)} runs finished, want 2"]
+    problems: list[str] = []
+    _cued_kill(parts[0], "Tu-95 AS-16 from the bay", problems)
+    _cued_kill(parts[1], "Tu-95 AS-16 from the pylon beam", problems)
+    bay, beam = (LAUNCH.search(part) for part in parts)
+    if bay and beam and float(bay.group(1)) - float(beam.group(1)) < 0.5:
+        problems.append(f"the bay's AS-16 left at {bay.group(1)} s, the beam's at {beam.group(1)} s: no door wait")
+    return problems
+
+
 def sarh_problems(output: str) -> list[str]:
     parts = runs(output)
     if len(parts) != 2:
@@ -287,6 +370,24 @@ def other_missile_problems(output: str) -> list[str]:
     return problems
 
 
+def m2000_as15_problems(output: str) -> list[str]:
+    parts = runs(output)
+    if len(parts) != 1:
+        return [f"{len(parts)} runs finished, want 1"]
+    problems: list[str] = []
+    _cued_kill(parts[0], "Mirage 2000 AS-15", problems)
+    return problems
+
+
+def gripen_maverick_problems(output: str) -> list[str]:
+    parts = runs(output)
+    if len(parts) != 1:
+        return [f"{len(parts)} runs finished, want 1"]
+    problems: list[str] = []
+    _cued_kill(parts[0], "Gripen AGM-65G", problems)
+    return problems
+
+
 def scenarios() -> list[Scenario]:
     run = ["--a2g-run"]
     col = run + ["UKR", "QUCOL", "--speed", "350", "--seconds", "60"]
@@ -312,6 +413,54 @@ def scenarios() -> list[Scenario]:
             ],
             check=other_missile_problems,
             notes="SLAM IR, Shrike anti-radiation and AS-15 SARH retain their ground guidance.",
+        ),
+        Scenario(
+            name="a2g-sarh-as15-m2000", lane="flight",
+            args=col + ["--aircraft", "m2000", "--load", "AS15", "--station", "1", "--count", "2", "--attack", "sarh",
+                        "--from", "4", "--altitude", "3000"],
+            timeout=300, check=m2000_as15_problems,
+            notes="The Mirage 2000's belly AS-15 (row 5, default load) is designated, locks CUED on the page, launches and kills the column's lead truck (M2K-6).",
+        ),
+        # VAR-3b (2026-12-18): the Rafale M (RAFALEF.PT) holds the AS-15 by default where the Rafale C holds
+        # the Maverick; the same page, cue, launch and kill as the Mirage 2000's belly AS-15.
+        Scenario(
+            name="a2g-sarh-as15-rafalef", lane="flight",
+            args=col + ["--aircraft", "rafalef", "--load", "AS15", "--station", "1", "--count", "2", "--attack", "sarh",
+                        "--from", "4", "--altitude", "3000"],
+            timeout=300, check=m2000_as15_problems,
+            notes="The Rafale M's default-load AS-15 (row 5) is designated, locks CUED on the page, launches and kills the column's lead truck (VAR-3b).",
+        ),
+        Scenario(
+            name="a2g-maverick-gripen", lane="flight",
+            args=col + ["--aircraft", "gripen", "--load", "AGM65G", "--station", "1", "--count", "2",
+                        "--attack", "maverick", "--from", "6", "--altitude", "3000"],
+            timeout=300, check=gripen_maverick_problems,
+            notes="The Gripen's default-load AGM-65G (row 6, inner wing) is designated, locks CUED on the page, launches and kills the column's lead truck (GRI-6).",
+        ),
+        Scenario(
+            name="a2g-maverick-f111", lane="flight",
+            args=col + ["--aircraft", "f111", "--load", "AGM65G", "--station", "2", "--count", "4",
+                        "--attack", "maverick", "--from", "6", "--altitude", "3000"],
+            timeout=300,
+            expect=[r"^a2g-run: kill 0x50000000 class 0x0400$", r"^a2g-run: target 0x50000000 hp 0/200$"],
+            notes="The F-111F's default-load AGM-65G (row 7, the outer wing pylon, four a side) is designated, "
+                  "launched from the page and kills the column's lead truck (F111-6).",
+        ),
+        Scenario(
+            name="a2g-maverick-f5e", lane="flight",
+            args=col + ["--aircraft", "f5e", "--load", "AGM65G", "--station", "2", "--count", "2",
+                        "--attack", "maverick", "--from", "6", "--altitude", "3000"],
+            timeout=300,
+            expect=[r"^a2g-run: kill 0x50000000 class 0x0400$", r"^a2g-run: target 0x50000000 hp 0/200$"],
+            notes="An AGM-65G loaded on the F-5E's wing pair (row 5, empty by default) is launched from the page and kills the column's lead truck (F5E-6).",
+        ),
+        Scenario(
+            name="a2g-maverick-mf1", lane="flight",
+            args=col + ["--aircraft", "mf1", "--load", "AGM65G", "--station", "4", "--count", "2",
+                        "--attack", "maverick", "--from", "6", "--altitude", "3000"],
+            timeout=300,
+            expect=[r"^a2g-run: kill 0x50000000 class 0x0400$", r"^a2g-run: target 0x50000000 hp 0/200$"],
+            notes="An AGM-65G loaded on the Mirage F1's belly pair (row 5, kept after the A2/C2-style refusals; tanks by default) is launched from the page and kills the column's lead truck (MF1-6).",
         ),
         Scenario(
             name="a2g-sarh-uncued", lane="flight",
@@ -390,6 +539,42 @@ def scenarios() -> list[Scenario]:
             then=[Step(fleet + ["--aircraft", "rafale", "--load", "AM39"], timeout=300)],
             check=antiship_problems,
             notes="Harpoon and Exocet at the Krivak on the A-G track.",
+        ),
+        Scenario(
+            name="a2g-sarh-as16-tu95", lane="flight",
+            args=col + ["--aircraft", "tu95", "--load", "AS16", "--station", "3", "--count", "2", "--attack", "sarh",
+                        "--from", "4", "--altitude", "3000"],
+            timeout=300,
+            then=[Step(col + ["--aircraft", "tu95", "--load", "AS16", "--station", "4", "--count", "2",
+                              "--attack", "sarh", "--from", "4", "--altitude", "3000"], timeout=300)],
+            check=tu95_as16_problems,
+            notes="T95-6: the Tu-95's default AS-16, one from the belly bay (the doors open first) and one from the pylon beam, each designated on the A-G page through the Bear's radar, launched at the column's lead truck and killing it.",
+        ),
+        Scenario(
+            name="a2g-antiship-b52", lane="flight",
+            args=fleet + ["--aircraft", "b52", "--load", "AGM84E", "--station", "1", "--count", "2"],
+            timeout=300,
+            check=antiship_b52_problems,
+            notes="B52-6: two AGM-84E from the B-52's underwing pylons at the Krivak, designated through the B-52's radar.",
+        ),
+        Scenario(
+            name="a2g-antiship-tu160", lane="flight",
+            # The AS-16 reaches 6.58 nmi: the run starts 6 nmi out (the Su-25's and Su-35's pass).
+            args=run + ["UKR", "QUSFLT", "--unit", KRIVAK, "--attack", "antiship", "--from", "6", "--altitude", "5000",
+                        "--speed", "450", "--seconds", "180", "--aircraft", "tu160", "--load", "AS16",
+                        "--station", "0", "--count", "6"],
+            timeout=300,
+            check=antiship_tu160_problems,
+            notes="T160-6: an AS-16 (Kh-15) from the Tu-160's forward bay at the Krivak, designated through the "
+                  "Tu-160's radar (now enabled, Transitional), launched CUED, active on the ship, hit.",
+        ),
+        Scenario(
+            name="a2g-antiship-tu26", lane="flight",
+            args=fleet + ["--aircraft", "tu26", "--load", "AS16", "--station", "3", "--count", "2"],
+            timeout=300,
+            then=[Step(fleet + ["--aircraft", "tu26", "--load", "AS16", "--station", "4", "--count", "2"], timeout=300)],
+            check=antiship_tu26_problems,
+            notes="T26-6: two AS-16 from the Tu-26's outer glove row and from its bay at the Krivak, designated through the Tu-26's radar (TU26R.SEE, enabled in T26-7).",
         ),
         Scenario(
             name="a2g-sarh", lane="flight",

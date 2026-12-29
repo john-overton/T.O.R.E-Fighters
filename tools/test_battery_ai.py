@@ -98,6 +98,52 @@ class ProbeCheckTests(unittest.TestCase):
         self.assertTrue(all(n.startswith("ai-") for n in names))
         self.assertGreater(len(names), 300)
 
+class CrosswindLandingTests(unittest.TestCase):
+    """The landing's rudder (2026-12-21): `WHEELS ON` is judged for heading and side speed."""
+
+    WHEELS = ("t=27978 (233.2s) WHEELS ON Friendly 1-2 heading_deg={h} track_deg=-2.08 drift_deg=-2.98 "
+              "side_fps={s} cross_ft=-7.0 sink_fps=6.0 kt=109 bank_deg=-0.4 phase=Final\n")
+
+    def check(self, heading: str, side: str, extra: str = "") -> list[str]:
+        return ai.crosswind_landing(2.0, 12.0)(CLEAN + self.WHEELS.format(h=heading, s=side) + extra)
+
+    def test_an_aligned_touchdown_passes(self):
+        self.assertEqual(self.check("0.90", "-9.6"), [])
+
+    def test_a_crabbed_or_sliding_touchdown_fails(self):
+        self.assertTrue(any("degrees off the runway" in p for p in self.check("-5.68", "9.6")))
+        self.assertTrue(any("sideways" in p for p in self.check("0.5", "20.0")))
+
+    def test_a_go_around_or_no_touchdown_fails(self):
+        self.assertIn("went around", self.check("0.1", "1.0", "t=1 (0.0s) GO-AROUND Friendly 1-2 #1: agl=384\n"))
+        self.assertIn("no WHEELS ON line for Friendly 1-2", ai.crosswind_landing(2.0, 12.0)(CLEAN))
+
+
+class PatternHeavyLandingTests(unittest.TestCase):
+    """The replay case (2026-12-27): the probe's landing line is judged for the pattern's lowest
+    height, go-arounds and the runway left at the stop."""
+
+    LINE = ("AI probe landing: Friendly 1-2 B52 bank_pattern=25 bank_final=24 lowest_agl_pattern={low} "
+            "lowest_final_out=322 go_arounds={rounds} touchdown_kt=112 cross_ft=-0 past_threshold_ft=1290 "
+            "runway_left_ft={left} runway_ft=5532 predicted_ft=5510 fuel_start=283926 dumped_lbs=239646\n")
+
+    def own(self, low: str, rounds: str, left: str) -> list[str]:
+        problems = ai.pattern_heavy_landing(900, 130)(CLEAN + self.LINE.format(low=low, rounds=rounds, left=left))
+        return [p for p in problems if any(k in p for k in ("over the ground", "went around", "runway left"))]
+
+    def test_a_high_pattern_and_a_stop_on_the_runway_pass(self):
+        self.assertEqual(self.own("944", "0", "1129"), [])
+
+    def test_a_low_pattern_a_go_around_or_an_overrun_fails(self):
+        self.assertTrue(any("over the ground" in p for p in self.own("394", "0", "1129")))
+        self.assertTrue(any("went around" in p for p in self.own("944", "1", "1129")))
+        self.assertTrue(any("runway left" in p for p in self.own("944", "0", "-1242")))
+        self.assertTrue(any("runway left" in p for p in self.own("944", "0", "-")))
+
+    def test_no_landing_line_fails(self):
+        self.assertIn("no AI probe landing line for Friendly 1-2", ai.pattern_heavy_landing(900, 130)(CLEAN))
+
+
 class ShortStripTests(unittest.TestCase):
     """John, 2026-09-30: no ground start on a short strip, and since slice AL1 none at a Redfor
     field, so no AI scenario or fuzz seed uses one."""
@@ -285,6 +331,317 @@ class DataLinkPictureTests(unittest.TestCase):
         self.assertTrue(any("did not hold" in p for p in problems), problems)
         problems = self.check(self.MEMBERS + self.LOCKED + self.LOCKED)
         self.assertTrue(any("over a lock" in p for p in problems), problems)
+
+
+F117_CLEAN = """AI probe: aircraft=F-117 actors=3 ticks=7200 enemy_skill=None mission=free
+t=0 (0.0s) Enemy 1-1 F117: alive=true agl=5000 kt=379 x=1 z=2 hdg=197 terrain_agl=5000
+actor=1 Friendly 1-2 F117 activity=In formation alive=true rounds=2 x=1.0 y=2.0 z=3.0 hdg=4.0
+actor=2 Enemy 1-1 F117 activity=In formation alive=true rounds=2 x=1.0 y=2.0 z=3.0 hdg=4.0
+actor=3 Enemy 1-2 F117 activity=In formation alive=true rounds=2 x=1.0 y=2.0 z=3.0 hdg=4.0
+AI probe attack: clicks=0 steps=0 presses=0 missiles=0 gun_bursts=0 gun_rounds=0 player_hits=0 player_kills=0 hits=0 destroyed=0 lost_friendly=0/1 lost_enemy=0/2 player_alive=true player_damaged=0 ejections=0 perceived=0
+AI probe totals: wings=3 ticks=7200 shots=0 dropped=0 warnings=0 live_projectiles=0 player_hp=262 target_hp=[131] checksum=0
+AI probe invariants: actors=3 samples=7200 anomalies=0 peak_heading_rate=1.0 peak_bank_rate=1.0 peak_kt=450 peak_alt_ft=5000 kinds=[]
+"""
+
+
+class F117UnarmedTests(unittest.TestCase):
+    """The F-117A engages nobody (F117-9): both GBU-27 stay in the bays."""
+
+    def test_a_fight_where_nobody_fired_passes(self):
+        self.assertEqual(ai.f117_unarmed_problems(F117_CLEAN, shots=0), [])
+        # Against shooters the shot count is theirs; the F-117s still hold both bombs.
+        self.assertEqual(ai.f117_unarmed_problems(F117_CLEAN.replace("shots=0", "shots=4")), [])
+
+    def test_a_spent_store_fails(self):
+        text = F117_CLEAN.replace("actor=1 Friendly 1-2 F117 activity=In formation alive=true rounds=2", "actor=1 Friendly 1-2 F117 activity=In formation alive=true rounds=1")
+        self.assertTrue(any("it fired" in p for p in ai.f117_unarmed_problems(text)))
+
+    def test_a_shot_in_an_all_f117_fight_fails(self):
+        self.assertTrue(any("1 shots" in p for p in ai.f117_unarmed_problems(F117_CLEAN.replace("shots=0", "shots=1"), shots=0)))
+
+    def test_no_f117_in_the_list_fails(self):
+        self.assertTrue(any("no F-117" in p for p in ai.f117_unarmed_problems(CLEAN)))
+
+    def test_the_scenarios_exist(self):
+        names = {s.name for s in ai.scenarios()}
+        for name in ("ai-f117-quick-mission-2v2", "ai-f117-vs-f16c-2v2", "ai-merged-airfield-f117-wing2"):
+            self.assertIn(name, names)
+
+
+F111_STORES = ai.F111_STANDARD_STORES
+F111_FIGHT = "\n".join(
+    [f"AI stores: actor={n} tanks=0 external_fuel=0 payload=24105 stations=[{F111_STORES}]" for n in (1, 2, 3)]
+    + ["AI probe totals: wings=3 ticks=7200 shots=0 dropped=0 warnings=0 live_projectiles=0 player_hp=250 target_hp=[125]"]
+)
+
+
+class F111UnarmedTests(unittest.TestCase):
+    """The F-111F engages nobody (F111-9): its standard load has no air-to-air store and no gun."""
+
+    def test_a_fight_where_nobody_fired_passes(self):
+        self.assertEqual([p for p in ai.f111_unarmed_problems(F111_FIGHT, wings=3, shots=0) if "stores" in p or "shots" in p], [])
+        # Against shooters the shot count is theirs; the F-111Fs still hold their whole load.
+        text = F111_FIGHT.replace("shots=0", "shots=3")
+        self.assertEqual([p for p in ai.f111_unarmed_problems(text, wings=3) if "stores" in p or "shots" in p], [])
+
+    def test_a_spent_store_fails(self):
+        text = F111_FIGHT.replace("AGM-65 x4", "AGM-65 x3", 1)
+        self.assertTrue(any("stores changed" in p for p in ai.f111_unarmed_problems(text, wings=3)))
+
+    def test_a_shot_in_an_all_f111_fight_fails(self):
+        text = F111_FIGHT.replace("shots=0", "shots=1")
+        self.assertTrue(any("1 shots" in p for p in ai.f111_unarmed_problems(text, wings=3, shots=0)))
+
+    def test_a_missing_wing_fails(self):
+        self.assertTrue(any("stores lines" in p for p in ai.f111_unarmed_problems("AI probe totals: shots=0 dropped=0\n", wings=3)))
+
+    def test_the_scenarios_exist(self):
+        names = {s.name for s in ai.scenarios()}
+        for name in ("ai-f111-quick-mission-2v2", "ai-f111-vs-su27-2v2"):
+            self.assertIn(name, names)
+
+
+HEAVY_LANDED = """\
+t=70289 (585.7s) Friendly 1-2 B2: phase=Rollout activity="Landing" alive=true agl=11 kt=160 x=268127 z=1423486 hdg=2 terrain_agl=11
+AI probe phases: Friendly 1-2: Waiting@0.0s Taxi@60.0s LineUp@73.3s TakeoffRoll@83.7s ClimbOut@139.9s Airborne@205.2s Marshal@250.0s Approach@250.0s Final@555.9s Rollout@585.7s TaxiClear@600.9s Parked@900.0s
+AI probe pavement: ground_samples=66500 off_pavement=0
+"""
+
+
+class HeavyBomberTests(unittest.TestCase):
+    """BMB-AI: the touchdown speed and the heavy scenarios' own checks."""
+
+    def test_the_touchdown_speed_is_read_from_the_rollout_line(self):
+        self.assertEqual(ai.touchdown_problems(HEAVY_LANDED, 175), [])
+        self.assertTrue(any("160 kt" in p for p in ai.touchdown_problems(HEAVY_LANDED, 150)))
+        self.assertTrue(any("never touched down" in p for p in ai.touchdown_problems("", 175)))
+
+    def test_a_takeoff_that_never_finished_its_climb_out_fails(self):
+        text = HEAVY_LANDED.replace("Airborne@205.2s ", "")
+        self.assertTrue(any("Airborne" in p for p in ai.heavy_takeoff(text)))
+
+    def test_the_heavy_scenarios_exist(self):
+        names = {s.name for s in ai.scenarios()}
+        for name in (
+            "ai-merged-airfield-b2-wing2", "ai-merged-airfield-b52-wing2",
+            "ai-heavy-takeoff-b2-gre-a1", "ai-heavy-takeoff-b52-gre-a1", "ai-heavy-takeoff-f117-gre-a2",
+            "ai-heavy-takeoff-tu26-gre-a1", "ai-merged-airfield-tu26-wing2",
+            "ai-heavy-land-b2-ukr-a2", "ai-heavy-land-b52-ukr-a2", "ai-heavy-land-f117-ukr-a2",
+            "ai-merged-airfield-b1b-wing2", "ai-heavy-takeoff-b1b-gre-a1", "ai-heavy-land-b1b-ukr-a2",
+            "ai-heavy-takeoff-tu160-gre-a1", "ai-heavy-land-tu160-ukr-a2", "ai-merged-airfield-tu160-wing2",
+            "ai-heavy-takeoff-f111-gre-a1", "ai-heavy-land-f111-ukr-a2", "ai-merged-airfield-f111-wing2",
+            "ai-heavy-land-tu26-ukr-a2",
+            # SU34-8 (2026-11-16): the Su-34 takes off and lands under the ordinary laws and passes cleanly.
+            "ai-heavy-takeoff-su34-gre-a1", "ai-heavy-land-su34-ukr-a2",
+            # SU34-9: and parks on the pavement after a full cycle.
+            "ai-merged-airfield-su34-wing2",
+        ):
+            self.assertIn(name, names)
+
+    def test_the_b52_mission_scenarios_exist_and_the_gun_fight_check_reads_harpoons_and_shots(self):
+        names = {s.name for s in ai.scenarios()}
+        self.assertIn("ai-b52-quick-mission-2v2", names)
+        self.assertIn("ai-b52-vs-su27-2v2", names)
+        stores = "\n".join(
+            f"AI stores: actor={n} tanks=0 external_fuel=0 payload=16588 stations=[M61 x1200, AGM-84E x{h}, MK-82 x0]"
+            for n, h in ((1, 12), (2, 12), (3, 12))
+        )
+        text = stores + "\nAI probe totals: wings=3 ticks=7200 shots=251 dropped=0 warnings=0\n"
+        problems = ai.b52_gun_fight_problems(text)
+        self.assertFalse([p for p in problems if "Harpoon" in p or "shot" in p or "stores" in p], problems)
+        self.assertTrue(any("Harpoons" in p for p in ai.b52_gun_fight_problems(text.replace("AGM-84E x12", "AGM-84E x11", 1))))
+        self.assertTrue(any("never fired" in p for p in ai.b52_gun_fight_problems(text.replace("shots=251", "shots=0"))))
+
+    def test_the_b1b_mission_scenarios_exist_and_the_check_reads_guns_stores_and_shots(self):
+        names = {s.name for s in ai.scenarios()}
+        self.assertIn("ai-b1b-quick-mission-2v2", names)
+        self.assertIn("ai-b1b-vs-su27-2v2", names)
+        actors = "\n".join(
+            f"actor={n} Friendly 1-{n} B1b activity=In formation alive=true rounds={r} x=1.0 y=2.0 z=3.0 hdg=4.0"
+            for n, r in ((1, 12), (2, 12), (3, 12))
+        )
+        stores = "\n".join(
+            f"AI stores: actor={n} tanks=0 external_fuel=0 payload=42000 stations=[MK-82AIR7 x4, MK-82AIR7 x4, MK-82AIR7 x4]"
+            for n in (1, 2, 3)
+        )
+        text = actors + "\n" + stores + "\nAI probe attack: player missiles=0 gun_bursts=0 gun_rounds=0 \nAI probe totals: wings=3 ticks=7200 shots=0 dropped=0 warnings=0\n"
+        check = ai.b1b_no_air_to_air_checker()
+        problems = check(text)
+        self.assertFalse([p for p in problems if "B-1B" in p], problems)
+        self.assertTrue(any("store rounds" in p for p in check(text.replace("rounds=12", "rounds=1254", 1))))
+        self.assertTrue(any("carries" in p for p in check(text.replace("MK-82AIR7 x4, MK-82AIR7", "AGM-84E x4, MK-82AIR7", 1))))
+        self.assertTrue(any("no B-1B actor" in p for p in check(stores)))
+        self.assertTrue(any("a shot was fired" in p for p in check(text.replace("shots=0", "shots=4"))))
+        self.assertFalse(any("a shot was fired" in p for p in ai.b1b_no_air_to_air_checker(False)(text.replace("shots=0", "shots=4"))))
+        self.assertFalse(any("store rounds" in p for p in ai.b1b_no_air_to_air_checker(False)(text.replace("rounds=12", "rounds=0", 1))))
+
+    def test_the_tu160_mission_scenarios_exist_and_the_fight_check_reads_guns_stores_and_shots(self):
+        names = {s.name for s in ai.scenarios()}
+        self.assertIn("ai-tu160-quick-mission-2v2", names)
+        self.assertIn("ai-tu160-vs-su27-2v2", names)
+        actors = "\n".join(
+            f"actor={n} Friendly 1-{n} Tu160 activity=Flying alive=true rounds=12 x=1 y=2 z=3" for n in (1, 2)
+        )
+        stores = "\n".join(
+            f"AI stores: actor={n} tanks=0 external_fuel=0 payload=16588 stations=[AS-16 x12, MK-82 x0]" for n in (1, 2)
+        )
+        text = actors + "\n" + stores + "\nAI probe attack: wings=2 missiles=0 gun_bursts=0 gun_rounds=0 \n"
+        check = ai.tu160_no_air_to_air_checker()
+        problems = check(text)
+        self.assertFalse([p for p in problems if "Tu-160" in p], problems)
+        self.assertTrue(any("a gun?" in p for p in check(text.replace("rounds=12", "rounds=1254", 1))))
+        self.assertTrue(any("carries" in p for p in check(text.replace("AS-16 x12", "AIM-9M x2", 1))))
+        self.assertTrue(any("fired" in p for p in check(text.replace("missiles=0", "missiles=1"))))
+
+
+    def test_the_tu26_mission_scenarios_exist_and_the_gun_fight_check_reads_the_missiles_the_shots_and_the_hits(self):
+        names = {s.name for s in ai.scenarios()}
+        self.assertIn("ai-tu26-quick-mission-2v2", names)
+        self.assertIn("ai-tu26-vs-su27-2v2", names)
+        stores = "\n".join(
+            f"AI stores: actor={n} tanks=0 external_fuel=0 payload=15873 stations=[23mmx1 x1900, AS-16 x{h}, AS-16 x2, AS-16 x2, AS-16 x0]"
+            for n, h in ((1, 2), (2, 2), (3, 2))
+        )
+        actors = "\n".join(f"actor={n} Friendly 1-{n} Tu26 activity=Landed alive=true rounds={1950 - n} x=1.0 y=2.0 z=3.0 hdg=1.0" for n in (1, 2, 3))
+        text = (stores + "\n" + actors + "\nAI probe attack: clicks=2 steps=0 hits=3 destroyed=0 lost_friendly=0/1\n"
+                "AI probe totals: wings=3 ticks=7200 shots=189 dropped=0 warnings=0\n")
+        problems = ai.tu26_gun_fight_problems(text)
+        self.assertFalse([p for p in problems if "AS-16" in p or "shot" in p or "hit" in p or "round" in p or "stores" in p], problems)
+        self.assertTrue(any("AS-16" in p for p in ai.tu26_gun_fight_problems(text.replace("AS-16 x2", "AS-16 x1", 1))))
+        self.assertTrue(any("never fired" in p for p in ai.tu26_gun_fight_problems(text.replace("shots=189", "shots=0"))))
+        # Since B21 (2026-12-19) no bomber chases another, so a fight with no hit passes.
+        self.assertFalse([p for p in ai.tu26_gun_fight_problems(text.replace("hits=3", "hits=0")) if "hit" in p])
+        self.assertTrue(any("spent" in p for p in ai.tu26_gun_fight_problems(text.replace("rounds=1949", "rounds=2006").replace("rounds=1948", "rounds=2006").replace("rounds=1947", "rounds=2006"))))
+
+    def test_the_tu95_mission_scenarios_exist_and_the_gun_fight_check_reads_as16_and_shots(self):
+        names = {s.name for s in ai.scenarios()}
+        for name in ("ai-tu95-quick-mission-2v2", "ai-tu95-vs-su27-2v2", "ai-merged-airfield-tu95-wing2",
+                     "ai-heavy-takeoff-tu95-gre-a1", "ai-heavy-land-tu95-ukr-a2"):
+            self.assertIn(name, names)
+        stores = "\n".join(
+            f"AI stores: actor={n} tanks=0 external_fuel=0 payload=42329 stations=[23mmx1 x1900, AS-16 x6, AS-16 x10]"
+            for n in (1, 2, 3)
+        )
+        text = stores + "\nAI probe totals: wings=3 ticks=7200 shots=263 dropped=0 warnings=0\n"
+        problems = ai.tu95_gun_fight_problems(text)
+        self.assertFalse([p for p in problems if "AS-16" in p or "shot" in p or "stores" in p], problems)
+        self.assertTrue(any("lost AS-16" in p for p in ai.tu95_gun_fight_problems(text.replace("AS-16 x10", "AS-16 x9", 1))))
+        self.assertTrue(any("never fired" in p for p in ai.tu95_gun_fight_problems(text.replace("shots=263", "shots=0"))))
+
+    def test_the_su34_mission_scenarios_exist_and_the_fight_check_reads_aa11s_and_shots(self):
+        names = {s.name for s in ai.scenarios()}
+        self.assertIn("ai-su34-quick-mission-2v2", names)
+        self.assertIn("ai-su34-vs-su27-2v2", names)
+        stores = "\n".join(
+            f"AI stores: actor={n} tanks=0 external_fuel=0 payload=463 stations=[GSh-301 x180, AS-14 x4, AT-12 x4, AA-11 x{a}]"
+            for n, a in ((1, 2), (2, 2), (3, 0))
+        )
+        text = stores + "\nAI probe totals: wings=3 ticks=7200 shots=182 dropped=0 warnings=0\n"
+        problems = ai.su34_air_fight_problems(text)
+        self.assertFalse([p for p in problems if "AA-11" in p or "shot" in p or "stores" in p or "holds" in p], problems)
+        self.assertTrue(any("AA-11" in p for p in ai.su34_air_fight_problems(text.replace("AA-11 x0", "AA-11 x2"))))
+        self.assertTrue(any("no shot" in p for p in ai.su34_air_fight_problems(text.replace("shots=182", "shots=0"))))
+        self.assertTrue(any("holds 5 AS-14" in p for p in ai.su34_air_fight_problems(text.replace("AS-14 x4", "AS-14 x5", 1))))
+
+
+class TailGunnerTests(unittest.TestCase):
+    """2026-12-19, the bomber gunners: the bomber-vs-Su-27 fights check that the tail guns fired, inside the arcs."""
+
+    def test_the_tail_guns_must_fire_inside_their_arcs(self):
+        fired = CLEAN.replace(
+            "AI probe invariants:", "AI probe slewed guns: rounds=43 with_target=43 out_of_arc=0\nAI probe invariants:"
+        )
+        self.assertEqual(ai.tail_guns_fired_problems(fired), [])
+        self.assertTrue(any("never fired" in p for p in ai.tail_guns_fired_problems(CLEAN)))
+        out = fired.replace("out_of_arc=0", "out_of_arc=2")
+        self.assertTrue(any("outside the arcs" in p for p in ai.tail_guns_fired_problems(out)))
+
+    def test_the_bomber_vs_su27_fights_check_their_tail_guns(self):
+        checks = {s.name: s.check for s in ai.scenarios()}
+        for name in ("ai-b52-vs-su27-2v2", "ai-tu26-vs-su27-2v2", "ai-tu95-vs-su27-2v2"):
+            self.assertIs(checks[name], ai.tail_guns_fired_problems, name)
+
+
+def matrix_case(name: str, *extra: str) -> str:
+    """One `--probe-matrix` case: its header, then a clean probe's own lines and `extra` before the closing line."""
+    body = CLEAN.replace("AI probe invariants:", "".join(f"{line}\n" for line in extra) + "AI probe invariants:")
+    return f"AI probe matrix: {name}\n{body}"
+
+
+class ProbeMatrixTests(unittest.TestCase):
+    """The fighter matrix and the bomber and support sets (2026-12-19)."""
+
+    def test_the_matrices_are_split_by_probe_group(self):
+        by_name = {s.name: s for s in ai.scenarios()}
+        self.assertEqual(ai.FIGHTER_MATRIX_CASES, 3744)
+        self.assertNotIn("--probe-matrix-opponents", by_name["ai-probe-matrix"].args)
+        for group in ("bombers", "support"):
+            args = by_name[f"ai-probe-{group}"].args
+            self.assertEqual(args[args.index("--probe-matrix-opponents") + 1], group)
+            self.assertEqual(args[args.index("--probe-matrix-skills") + 1], "novice,ace")
+        self.assertEqual(ai.BOMBER_MATRIX_CASES, 252)
+
+    def test_the_fighter_matrix_wants_every_case_and_no_anomaly(self):
+        text = matrix_case("F22-SU27-skill0-Head-legacy") * ai.FIGHTER_MATRIX_CASES
+        self.assertEqual(ai.matrix_problems(text), [])
+        self.assertTrue(ai.matrix_problems(matrix_case("F22-SU27-skill0-Head-legacy")))
+        flap = matrix_case("F22-SU27-skill0-Head-legacy", "AI probe anomaly: t=9 (0.1s) activity flapping: Enemy 1-1 x")
+        self.assertTrue(any("flapping" in p for p in ai.matrix_problems(text + flap)))
+
+    # The entry the bomber set carried until B21 (2026-12-19) ended the tail-gun flap; kept here to test the
+    # known-anomaly mechanism itself.
+    KNOWN = (
+        ai.KnownMatrixAnomaly(
+            cases=rf"^[A-Z0-9]+-({'|'.join(ai.TAIL_GUNNERS)})-skill\d-Rear-",
+            anomaly=r"^activity flapping: Enemy 1-[12] \d+ changes in 3 s, now (Attacking|Acquiring)$",
+            why="tail-gun bombers flap Attacking/Acquiring against a fighter astern",
+        ),
+    )
+
+    def bombers(self, *cases: str) -> list[str]:
+        return ai.group_matrix_problems("".join(cases), cases=len(cases), known=self.KNOWN)
+
+    def test_no_group_carries_a_known_anomaly_since_b21(self):
+        self.assertEqual(ai.KNOWN_MATRIX_ANOMALIES, {})
+
+    def test_the_tail_gun_flap_is_known_in_rear_cases_only(self):
+        flap = "AI probe anomaly: t=138 (1.1s) activity flapping: Enemy 1-1 30 changes in 3 s, now Attacking"
+        guns = "AI probe slewed guns: rounds=43 with_target=43 out_of_arc=0"
+        self.assertEqual(self.bombers(matrix_case("F22-B52-skill3-Rear-researched", flap, guns)), [])
+        # The same flap in a head-on case, or by a bomber with no tail gun, is not known.
+        problems = self.bombers(matrix_case("F22-B52-skill3-Rear-researched", flap, guns),
+                                matrix_case("F22-B52-skill3-Head-researched", flap))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("Head", problems[0])
+        self.assertTrue(self.bombers(matrix_case("F22-B52-skill3-Rear-researched", flap, guns),
+                                     matrix_case("FAXX-B1-skill0-Rear-legacy", flap)))
+        # Once no case shows it, the entry must go.
+        problems = self.bombers(matrix_case("F22-B52-skill3-Rear-researched", guns))
+        self.assertTrue(any("no longer seen" in p for p in problems), problems)
+
+    def test_after_three_seconds_the_lanes_allowances_apply_but_never_to_the_arcs(self):
+        flap = "AI probe anomaly: t=138 (1.1s) activity flapping: Enemy 1-1 30 changes in 3 s, now Attacking"
+        guns = "AI probe slewed guns: rounds=43 with_target=43 out_of_arc=0"
+        rear = matrix_case("F22-TU95-skill0-Rear-legacy", flap, guns)
+        late = "AI probe anomaly: t=600 (5.0s) activity flapping: Enemy 1-1 30 changes in 3 s, now Pursuing"
+        early = "AI probe anomaly: t=300 (2.5s) activity flapping: Friendly 2-1 30 changes in 3 s, now Pursuing"
+        arc = "AI probe anomaly: t=900 (7.5s) tail gun fired out of arc: Enemy 1-1 station=0"
+        self.assertEqual(self.bombers(rear, matrix_case("F22-TU95-skill0-Side-legacy", late)), [])
+        self.assertTrue(self.bombers(rear, matrix_case("F22-TU95-skill0-Side-legacy", early)))
+        self.assertTrue(any("out of arc" in p for p in self.bombers(rear, matrix_case("F22-TU95-skill0-Side-legacy", arc))))
+
+    def test_a_bomber_lost_early_an_unfinished_case_and_a_silent_tail_gun_fail(self):
+        flap = "AI probe anomaly: t=138 (1.1s) activity flapping: Enemy 1-1 30 changes in 3 s, now Attacking"
+        guns = "AI probe slewed guns: rounds=43 with_target=43 out_of_arc=0"
+        rear = matrix_case("F22-B52-skill3-Rear-researched", flap, guns)
+        lost = matrix_case("F22-B2-skill0-Side-legacy").replace("t=1289 (10.7s) destroyed: Enemy 1-1",
+                                                               "t=200 (1.7s) destroyed: Enemy 1-1")
+        self.assertTrue(any("inside the first 3 s" in p for p in self.bombers(rear, lost)))
+        unfinished = matrix_case("F22-B2-skill0-Side-legacy").split("AI probe invariants:")[0]
+        self.assertTrue(any("did not finish" in p for p in self.bombers(rear, unfinished)))
+        silent = matrix_case("F22-B52-skill3-Rear-researched", flap)
+        self.assertTrue(any("B52 tail gun never fired" in p for p in self.bombers(silent)))
+        self.assertTrue(any("of 2 cases" in p for p in ai.group_matrix_problems(rear, cases=2)))
 
 
 if __name__ == "__main__":

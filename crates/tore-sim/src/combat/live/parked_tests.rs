@@ -47,6 +47,7 @@ fn far() -> Launcher {
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     }
 }
 fn run(s: &mut State, ticks: usize, water: bool) -> Vec<Event> {

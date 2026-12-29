@@ -21,6 +21,7 @@ pub mod datalink;
 pub mod debrief;
 pub mod frame;
 pub mod grounding;
+mod jammers;
 pub mod mission;
 pub mod mission_layout;
 pub mod radio_calls;
@@ -40,6 +41,14 @@ pub mod test_support;
 
 #[cfg(test)]
 mod content_tests;
+
+#[cfg(test)]
+mod pod_equipment_tests;
+#[cfg(test)]
+mod tornado_versions_tests;
+
+#[cfg(test)]
+mod sensor_equipment_tests;
 
 /// A result whose error is any boxed error, as the mission code reports them.
 pub type WorldResult<T> = Result<T, Box<dyn std::error::Error>>;

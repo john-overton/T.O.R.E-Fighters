@@ -3376,6 +3376,648 @@ mod tests {
         assert_eq!(spec.wings[2].aircraft, AircraftId::Mig17);
         assert_eq!(spec.wings[5].aircraft, AircraftId::Mig17);
     }
+    /// Slice M25-9: the MiG-25 is offered as the player's aircraft and, because
+    /// the AI can fly it, in every AI wing field. The same test shape as the
+    /// MiG-17 one above, but the identity the mission flies is named exactly.
+    #[test]
+    fn the_mig25_is_a_quick_mission_player_and_a_wing_choice() {
+        let mut q = full_catalog();
+        // The player's own list offers it by its selection key, M25.PT.
+        let player = q
+            .aircraft_files
+            .iter()
+            .position(|f| f == AircraftId::Mig25.selection_key())
+            .unwrap();
+        q.apply(6, player);
+        assert_eq!(q.player(), Some(AircraftId::Mig25));
+        // The AI's list offers it too, in every wing field.
+        for field in AI_AIRCRAFT_FIELDS {
+            let index = q.ai_choice(AircraftId::Mig25).unwrap();
+            q.apply(field, index);
+            assert_eq!(q.wing_aircraft(field), Some(AircraftId::Mig25));
+        }
+        // The mission the draft flies carries the MiG-25 as the player and in
+        // every wing.
+        let spec = q.mission_spec().unwrap();
+        assert_eq!(spec.wings[0].aircraft, AircraftId::Mig25);
+        for wing in spec.wings.iter().skip(1) {
+            assert_eq!(wing.aircraft, AircraftId::Mig25);
+        }
+    }
+    /// Slice F16A-7: the F-16A is offered as the player's aircraft and, because
+    /// the AI can fly it, in every AI wing field. The same test shape as the
+    /// MiG-25 one above, but the identity the mission flies is named exactly,
+    /// and it is never aliased to the F-16C.
+    #[test]
+    fn the_f16a_is_a_quick_mission_player_and_a_wing_choice() {
+        let mut q = full_catalog();
+        // The player's own list offers it by its selection key, F16.PT.
+        let player = q
+            .aircraft_files
+            .iter()
+            .position(|f| f == AircraftId::F16A.selection_key())
+            .unwrap();
+        q.apply(6, player);
+        assert_eq!(q.player(), Some(AircraftId::F16A));
+        // The AI's list offers it too, in every wing field.
+        for field in AI_AIRCRAFT_FIELDS {
+            let index = q.ai_choice(AircraftId::F16A).unwrap();
+            q.apply(field, index);
+            assert_eq!(q.wing_aircraft(field), Some(AircraftId::F16A));
+        }
+        // The mission the draft flies carries the F-16A as the player and in
+        // every wing.
+        let spec = q.mission_spec().unwrap();
+        assert_eq!(spec.wings[0].aircraft, AircraftId::F16A);
+        for wing in spec.wings.iter().skip(1) {
+            assert_eq!(wing.aircraft, AircraftId::F16A);
+        }
+    }
+    /// Slice M31-9: the MiG-31 is offered as the player's aircraft and, because
+    /// the AI can fly it, in every AI wing field. The same test shape as the
+    /// MiG-25 and F-16A ones above, but the identity the mission flies is named
+    /// exactly, and it is never aliased to another MiG.
+    #[test]
+    fn the_mig31_is_a_quick_mission_player_and_a_wing_choice() {
+        let mut q = full_catalog();
+        // The player's own list offers it by its selection key, MIG31.PT.
+        let player = q
+            .aircraft_files
+            .iter()
+            .position(|f| f == AircraftId::Mig31.selection_key())
+            .unwrap();
+        q.apply(6, player);
+        assert_eq!(q.player(), Some(AircraftId::Mig31));
+        // The AI's list offers it too, in every wing field.
+        for field in AI_AIRCRAFT_FIELDS {
+            let index = q.ai_choice(AircraftId::Mig31).unwrap();
+            q.apply(field, index);
+            assert_eq!(q.wing_aircraft(field), Some(AircraftId::Mig31));
+        }
+        // The mission the draft flies carries the MiG-31 as the player and in
+        // every wing.
+        let spec = q.mission_spec().unwrap();
+        assert_eq!(spec.wings[0].aircraft, AircraftId::Mig31);
+        for wing in spec.wings.iter().skip(1) {
+            assert_eq!(wing.aircraft, AircraftId::Mig31);
+        }
+    }
+    /// Slice M2K-9: the Mirage 2000 is offered as the player's aircraft and,
+    /// because the AI can fly it, in every AI wing field. The identity the
+    /// mission flies is named exactly (`M2000.PT`), never aliased to the
+    /// Rafale or to `M2000E.PT`.
+    #[test]
+    fn the_m2000_is_a_quick_mission_player_and_a_wing_choice() {
+        let mut q = full_catalog();
+        // The player's own list offers it by its selection key, M2000.PT.
+        let player = q
+            .aircraft_files
+            .iter()
+            .position(|f| f == AircraftId::M2000.selection_key())
+            .unwrap();
+        q.apply(6, player);
+        assert_eq!(q.player(), Some(AircraftId::M2000));
+        // The AI's list offers it too, in every wing field.
+        for field in AI_AIRCRAFT_FIELDS {
+            let index = q.ai_choice(AircraftId::M2000).unwrap();
+            q.apply(field, index);
+            assert_eq!(q.wing_aircraft(field), Some(AircraftId::M2000));
+        }
+        // The mission the draft flies carries the Mirage 2000 as the player
+        // and in every wing.
+        let spec = q.mission_spec().unwrap();
+        assert_eq!(spec.wings[0].aircraft, AircraftId::M2000);
+        for wing in spec.wings.iter().skip(1) {
+            assert_eq!(wing.aircraft, AircraftId::M2000);
+        }
+    }
+    /// Slice F15E-9: the F-15E is offered as the player's aircraft and,
+    /// because the AI can fly it, in every AI wing field. The identity the
+    /// mission flies is named exactly (`F15E.PT`), never aliased to the
+    /// F-15C (`F15.PT`).
+    #[test]
+    fn the_f15e_is_a_quick_mission_player_and_a_wing_choice() {
+        let mut q = full_catalog();
+        // The player's own list offers it by its selection key, F15E.PT.
+        let player = q
+            .aircraft_files
+            .iter()
+            .position(|f| f == AircraftId::F15E.selection_key())
+            .unwrap();
+        q.apply(6, player);
+        assert_eq!(q.player(), Some(AircraftId::F15E));
+        // The AI's list offers it too, in every wing field.
+        for field in AI_AIRCRAFT_FIELDS {
+            let index = q.ai_choice(AircraftId::F15E).unwrap();
+            q.apply(field, index);
+            assert_eq!(q.wing_aircraft(field), Some(AircraftId::F15E));
+        }
+        // The mission the draft flies carries the F-15E as the player and in
+        // every wing, and never the F-15C.
+        let spec = q.mission_spec().unwrap();
+        assert_eq!(spec.wings[0].aircraft, AircraftId::F15E);
+        for wing in spec.wings.iter().skip(1) {
+            assert_eq!(wing.aircraft, AircraftId::F15E);
+            assert_ne!(wing.aircraft, AircraftId::F15);
+        }
+    }
+
+    /// Slice B2-9: the B-2 Spirit is offered as the player's aircraft and,
+    /// because the AI can fly it, in every AI wing field. The identity the
+    /// mission flies is named exactly (`B2.PT`), never aliased to the F-117 or
+    /// the B-1B-shaped template it was authored from.
+    #[test]
+    fn the_b2_is_a_quick_mission_player_and_a_wing_choice() {
+        let mut q = full_catalog();
+        // The player's own list offers it by its selection key, B2.PT.
+        let player = q
+            .aircraft_files
+            .iter()
+            .position(|f| f == AircraftId::B2.selection_key())
+            .unwrap();
+        q.apply(6, player);
+        assert_eq!(q.player(), Some(AircraftId::B2));
+        // The AI's list offers it too, in every wing field.
+        for field in AI_AIRCRAFT_FIELDS {
+            let index = q.ai_choice(AircraftId::B2).unwrap();
+            q.apply(field, index);
+            assert_eq!(q.wing_aircraft(field), Some(AircraftId::B2));
+        }
+        // The mission the draft flies carries the B-2 as the player and in
+        // every wing, and never another aircraft.
+        let spec = q.mission_spec().unwrap();
+        assert_eq!(spec.wings[0].aircraft, AircraftId::B2);
+        for wing in spec.wings.iter().skip(1) {
+            assert_eq!(wing.aircraft, AircraftId::B2);
+        }
+    }
+
+    /// B52-9 (2026-11-16): the B-52 Stratofortress is offered as the player's
+    /// aircraft and in every AI wing field, by its own selection key
+    /// (`B52.PT`), and a draft carries it as the player and in every wing. It
+    /// never stands in for the B-2 or the F-117, the other batch A bombers.
+    #[test]
+    fn the_b52_is_a_quick_mission_player_and_a_wing_choice() {
+        let mut q = full_catalog();
+        assert_eq!(AircraftId::B52.selection_key(), "B52.PT");
+        let player = q
+            .aircraft_files
+            .iter()
+            .position(|f| f == AircraftId::B52.selection_key())
+            .unwrap();
+        assert_eq!(q.aircraft_names[player], "B-52 Stratofortress");
+        q.apply(6, player);
+        assert_eq!(q.player(), Some(AircraftId::B52));
+        for field in AI_AIRCRAFT_FIELDS {
+            let index = q.ai_choice(AircraftId::B52).unwrap();
+            assert_eq!(q.values(field)[index], "B-52 Stratofortress");
+            q.apply(field, index);
+            assert_eq!(q.wing_aircraft(field), Some(AircraftId::B52));
+        }
+        let spec = q.mission_spec().unwrap();
+        assert_eq!(spec.wings[0].aircraft, AircraftId::B52);
+        for wing in spec.wings.iter().skip(1) {
+            assert_eq!(wing.aircraft, AircraftId::B52);
+        }
+        // The stealth night rule is the B-2's and the F-117's, not the B-52's.
+        assert!(
+            !tore_formats::quick_template::tables::NIGHT_STEALTH_AIRCRAFT
+                .contains(&AircraftId::B52.pt())
+        );
+        let mut night = spec;
+        night.condition = tore_world::mission::Condition::Night;
+        assert!(!tore_world::surface::resolve::night_stealth(&night));
+    }
+
+    /// B1B-9 (2026-11-16): the B-1B Lancer is offered as the player's aircraft
+    /// and in every AI wing field, by its own selection key (`B1.PT`), and a
+    /// draft carries it as the player and in every wing. It never stands in
+    /// for the B-2 or the B-52, the other bombers the AI flies, and the
+    /// stealth night rule is not its own. The name is the retail one, with its
+    /// space ("B- 1B Lancer").
+    #[test]
+    fn the_b1b_is_a_quick_mission_player_and_a_wing_choice() {
+        let mut q = full_catalog();
+        assert_eq!(AircraftId::B1b.selection_key(), "B1.PT");
+        let player = q
+            .aircraft_files
+            .iter()
+            .position(|f| f == AircraftId::B1b.selection_key())
+            .unwrap();
+        assert_eq!(q.aircraft_names[player], "B- 1B Lancer");
+        q.apply(6, player);
+        assert_eq!(q.player(), Some(AircraftId::B1b));
+        for field in AI_AIRCRAFT_FIELDS {
+            let index = q.ai_choice(AircraftId::B1b).unwrap();
+            assert_eq!(q.values(field)[index], "B- 1B Lancer");
+            q.apply(field, index);
+            assert_eq!(q.wing_aircraft(field), Some(AircraftId::B1b));
+        }
+        let spec = q.mission_spec().unwrap();
+        assert_eq!(spec.wings[0].aircraft, AircraftId::B1b);
+        for wing in spec.wings.iter().skip(1) {
+            assert_eq!(wing.aircraft, AircraftId::B1b);
+            assert_ne!(wing.aircraft, AircraftId::B2);
+            assert_ne!(wing.aircraft, AircraftId::B52);
+        }
+        assert!(
+            !tore_formats::quick_template::tables::NIGHT_STEALTH_AIRCRAFT
+                .contains(&AircraftId::B1b.pt())
+        );
+        let mut night = spec;
+        night.condition = tore_world::mission::Condition::Night;
+        assert!(!tore_world::surface::resolve::night_stealth(&night));
+    }
+
+    /// T160-9 (2026-11-16): the Tu-160 Blackjack is offered as the player's
+    /// aircraft and in every AI wing field, by its own selection key
+    /// (`TU160.PT`), and a draft carries it as the player and in every wing.
+    /// It never stands in for the B-1B, the B-52 or the B-2, the other long
+    /// bombers.
+    #[test]
+    fn the_tu160_is_a_quick_mission_player_and_a_wing_choice() {
+        let mut q = full_catalog();
+        assert_eq!(AircraftId::Tu160.selection_key(), "TU160.PT");
+        let player = q
+            .aircraft_files
+            .iter()
+            .position(|f| f == AircraftId::Tu160.selection_key())
+            .unwrap();
+        assert_eq!(q.aircraft_names[player], AircraftId::Tu160.label());
+        q.apply(6, player);
+        assert_eq!(q.player(), Some(AircraftId::Tu160));
+        for field in AI_AIRCRAFT_FIELDS {
+            let index = q.ai_choice(AircraftId::Tu160).unwrap();
+            assert_eq!(q.values(field)[index], AircraftId::Tu160.label());
+            q.apply(field, index);
+            assert_eq!(q.wing_aircraft(field), Some(AircraftId::Tu160));
+        }
+        let spec = q.mission_spec().unwrap();
+        assert_eq!(spec.wings[0].aircraft, AircraftId::Tu160);
+        for wing in spec.wings.iter().skip(1) {
+            assert_eq!(wing.aircraft, AircraftId::Tu160);
+        }
+        // The stealth night rule is the B-2's and the F-117's, not the
+        // Tu-160's.
+        assert!(
+            !tore_formats::quick_template::tables::NIGHT_STEALTH_AIRCRAFT
+                .contains(&AircraftId::Tu160.pt())
+        );
+        let mut night = spec;
+        night.condition = tore_world::mission::Condition::Night;
+        assert!(!tore_world::surface::resolve::night_stealth(&night));
+    }
+
+    /// F111-9 (2026-11-16): the F-111F Aardvark is offered as the player's
+    /// aircraft and in every AI wing field, by its own selection key
+    /// (`F111.PT`), and a draft carries it as the player and in every wing. It
+    /// never stands in for another bomber, and the stealth night rule is not
+    /// its own.
+    #[test]
+    fn the_f111_is_a_quick_mission_player_and_a_wing_choice() {
+        let mut q = full_catalog();
+        assert_eq!(AircraftId::F111.selection_key(), "F111.PT");
+        let player = q
+            .aircraft_files
+            .iter()
+            .position(|f| f == AircraftId::F111.selection_key())
+            .unwrap();
+        assert_eq!(q.aircraft_names[player], "F-111F Aardvark");
+        q.apply(6, player);
+        assert_eq!(q.player(), Some(AircraftId::F111));
+        for field in AI_AIRCRAFT_FIELDS {
+            let index = q.ai_choice(AircraftId::F111).unwrap();
+            assert_eq!(q.values(field)[index], "F-111F Aardvark");
+            q.apply(field, index);
+            assert_eq!(q.wing_aircraft(field), Some(AircraftId::F111));
+        }
+        let spec = q.mission_spec().unwrap();
+        assert_eq!(spec.wings[0].aircraft, AircraftId::F111);
+        for wing in spec.wings.iter().skip(1) {
+            assert_eq!(wing.aircraft, AircraftId::F111);
+        }
+        assert!(
+            !tore_formats::quick_template::tables::NIGHT_STEALTH_AIRCRAFT
+                .contains(&AircraftId::F111.pt())
+        );
+        let mut night = spec;
+        night.condition = tore_world::mission::Condition::Night;
+        assert!(!tore_world::surface::resolve::night_stealth(&night));
+    }
+
+    /// T26-9 (2026-11-16): the Tu-26 Backfire-C is offered as the player's
+    /// aircraft and in every AI wing field, by its own selection key
+    /// (`TU26.PT`), and a draft carries it as the player and in every wing. It
+    /// never stands in for the Tu-95 or the Tu-160, the other Russian bombers,
+    /// and it has no stealth night rule.
+    #[test]
+    fn the_tu26_is_a_quick_mission_player_and_a_wing_choice() {
+        let mut q = full_catalog();
+        assert_eq!(AircraftId::Tu26.selection_key(), "TU26.PT");
+        let player = q
+            .aircraft_files
+            .iter()
+            .position(|f| f == AircraftId::Tu26.selection_key())
+            .unwrap();
+        assert_eq!(q.aircraft_names[player], "Tu- 26 Backfire-C");
+        q.apply(6, player);
+        assert_eq!(q.player(), Some(AircraftId::Tu26));
+        for field in AI_AIRCRAFT_FIELDS {
+            let index = q.ai_choice(AircraftId::Tu26).unwrap();
+            assert_eq!(q.values(field)[index], "Tu- 26 Backfire-C");
+            q.apply(field, index);
+            assert_eq!(q.wing_aircraft(field), Some(AircraftId::Tu26));
+        }
+        let spec = q.mission_spec().unwrap();
+        assert_eq!(spec.wings[0].aircraft, AircraftId::Tu26);
+        for wing in spec.wings.iter().skip(1) {
+            assert_eq!(wing.aircraft, AircraftId::Tu26);
+        }
+        assert_ne!(AircraftId::Tu26.pt(), AircraftId::Tu95.pt());
+        assert_ne!(AircraftId::Tu26.pt(), AircraftId::Tu160.pt());
+        // The stealth night rule is the B-2's and the F-117's, not the Tu-26's.
+        assert!(
+            !tore_formats::quick_template::tables::NIGHT_STEALTH_AIRCRAFT
+                .contains(&AircraftId::Tu26.pt())
+        );
+        let mut night = spec;
+        night.condition = tore_world::mission::Condition::Night;
+        assert!(!tore_world::surface::resolve::night_stealth(&night));
+    }
+
+    /// T95-9 (2026-11-16): the Tu-95 Bear-H is offered as the player's
+    /// aircraft and in every AI wing field, by its own selection key
+    /// (`TU95.PT`), and a draft carries it as the player and in every wing. It
+    /// never stands in for the Tu-26 or the Su-34, the other batch C bombers,
+    /// and the stealth night rule is not its.
+    #[test]
+    fn the_tu95_is_a_quick_mission_player_and_a_wing_choice() {
+        let mut q = full_catalog();
+        assert_eq!(AircraftId::Tu95.selection_key(), "TU95.PT");
+        let player = q
+            .aircraft_files
+            .iter()
+            .position(|f| f == AircraftId::Tu95.selection_key())
+            .unwrap();
+        assert_eq!(q.aircraft_names[player], "Tu- 95 Bear-H");
+        q.apply(6, player);
+        assert_eq!(q.player(), Some(AircraftId::Tu95));
+        for field in AI_AIRCRAFT_FIELDS {
+            let index = q.ai_choice(AircraftId::Tu95).unwrap();
+            assert_eq!(q.values(field)[index], "Tu- 95 Bear-H");
+            q.apply(field, index);
+            assert_eq!(q.wing_aircraft(field), Some(AircraftId::Tu95));
+        }
+        let spec = q.mission_spec().unwrap();
+        assert_eq!(spec.wings[0].aircraft, AircraftId::Tu95);
+        for wing in spec.wings.iter().skip(1) {
+            assert_eq!(wing.aircraft, AircraftId::Tu95);
+        }
+        assert!(
+            !tore_formats::quick_template::tables::NIGHT_STEALTH_AIRCRAFT
+                .contains(&AircraftId::Tu95.pt())
+        );
+        let mut night = spec;
+        night.condition = tore_world::mission::Condition::Night;
+        assert!(!tore_world::surface::resolve::night_stealth(&night));
+    }
+
+    /// Slice GRI-9: the Saab Gripen is offered as the player's aircraft and,
+    /// because the AI can fly it, in every AI wing field. The identity the
+    /// mission flies is named exactly (`GRIPEN.PT`), never aliased to another
+    /// fighter record.
+    #[test]
+    fn the_gripen_is_a_quick_mission_player_and_a_wing_choice() {
+        let mut q = full_catalog();
+        // The player's own list offers it by its selection key, GRIPEN.PT.
+        let player = q
+            .aircraft_files
+            .iter()
+            .position(|f| f == AircraftId::Gripen.selection_key())
+            .unwrap();
+        q.apply(6, player);
+        assert_eq!(q.player(), Some(AircraftId::Gripen));
+        // The AI's list offers it too, in every wing field.
+        for field in AI_AIRCRAFT_FIELDS {
+            let index = q.ai_choice(AircraftId::Gripen).unwrap();
+            q.apply(field, index);
+            assert_eq!(q.wing_aircraft(field), Some(AircraftId::Gripen));
+        }
+        // The mission the draft flies carries the Gripen as the player and in
+        // every wing.
+        let spec = q.mission_spec().unwrap();
+        assert_eq!(spec.wings[0].aircraft, AircraftId::Gripen);
+        for wing in spec.wings.iter().skip(1) {
+            assert_eq!(wing.aircraft, AircraftId::Gripen);
+        }
+    }
+
+    /// Slice F5E-9: the F-5E Tiger is offered as the player's aircraft and,
+    /// because the AI can fly it, in every AI wing field. The identity the
+    /// mission flies is named exactly (`F5E.PT`), never aliased to the
+    /// separate desert and snow records `F5EE.PT` and `F5EV.PT`. Update (VAR-1,
+    /// 2026-12-18): those two are identities of their own now, so they appear
+    /// in the lists beside it, each under its own key.
+    #[test]
+    fn the_f5e_is_a_quick_mission_player_and_a_wing_choice() {
+        let mut q = full_catalog();
+        assert_eq!(AircraftId::F5E.selection_key(), "F5E.PT");
+        for (key, id) in [("F5EE.PT", AircraftId::F5ee), ("F5EV.PT", AircraftId::F5ev)] {
+            assert_eq!(id.selection_key(), key);
+            assert_ne!(id, AircraftId::F5E);
+            assert!(q.aircraft_files.iter().any(|f| f == key));
+            assert!(q.wing_files.iter().any(|f| f == key));
+        }
+        // The player's own list offers it by its selection key, F5E.PT.
+        let player = q
+            .aircraft_files
+            .iter()
+            .position(|f| f == AircraftId::F5E.selection_key())
+            .unwrap();
+        q.apply(6, player);
+        assert_eq!(q.player(), Some(AircraftId::F5E));
+        // The AI's list offers it too, in every wing field.
+        for field in AI_AIRCRAFT_FIELDS {
+            let index = q.ai_choice(AircraftId::F5E).unwrap();
+            q.apply(field, index);
+            assert_eq!(q.wing_aircraft(field), Some(AircraftId::F5E));
+        }
+        // The mission the draft flies carries the F-5E as the player and in
+        // every wing.
+        let spec = q.mission_spec().unwrap();
+        assert_eq!(spec.wings[0].aircraft, AircraftId::F5E);
+        for wing in spec.wings.iter().skip(1) {
+            assert_eq!(wing.aircraft, AircraftId::F5E);
+        }
+    }
+
+    /// Slice MF1-9: the Mirage F1 is offered as the player's aircraft and,
+    /// because the AI can fly it, in every AI wing field. The identity the
+    /// mission flies is named exactly (`MF1.PT`), never aliased to the
+    /// Mirage 2000 or the Rafale, whose lists keep their own rows.
+    #[test]
+    fn the_mf1_is_a_quick_mission_player_and_a_wing_choice() {
+        let mut q = full_catalog();
+        assert_eq!(AircraftId::Mf1.selection_key(), "MF1.PT");
+        assert_ne!(AircraftId::Mf1, AircraftId::M2000);
+        assert_ne!(AircraftId::Mf1, AircraftId::Rafale);
+        // The player's own list offers it by its selection key, MF1.PT, as a
+        // row of its own beside the Mirage 2000 and the Rafale.
+        for other in [AircraftId::M2000, AircraftId::Rafale] {
+            assert_ne!(AircraftId::Mf1.selection_key(), other.selection_key());
+            assert_ne!(AircraftId::Mf1.label(), other.label());
+            assert!(q.aircraft_files.iter().any(|f| f == other.selection_key()));
+        }
+        let player = q
+            .aircraft_files
+            .iter()
+            .position(|f| f == AircraftId::Mf1.selection_key())
+            .unwrap();
+        q.apply(6, player);
+        assert_eq!(q.player(), Some(AircraftId::Mf1));
+        // The AI's list offers it too, in every wing field.
+        for field in AI_AIRCRAFT_FIELDS {
+            let index = q.ai_choice(AircraftId::Mf1).unwrap();
+            q.apply(field, index);
+            assert_eq!(q.wing_aircraft(field), Some(AircraftId::Mf1));
+        }
+        // The mission the draft flies carries the Mirage F1 as the player and
+        // in every wing, and neither the Mirage 2000 nor the Rafale.
+        let spec = q.mission_spec().unwrap();
+        assert_eq!(spec.wings[0].aircraft, AircraftId::Mf1);
+        for wing in spec.wings.iter().skip(1) {
+            assert_eq!(wing.aircraft, AircraftId::Mf1);
+        }
+        for wing in &spec.wings {
+            assert_ne!(wing.aircraft, AircraftId::M2000);
+            assert_ne!(wing.aircraft, AircraftId::Rafale);
+        }
+    }
+
+    /// Slice TOR-9: the Panavia Tornado IDS is offered as the player's
+    /// aircraft and, because the AI can fly it, in every AI wing field. The
+    /// identity the mission flies is named exactly (`TOR.PT`), never aliased
+    /// to the Su-24 (`SU24.PT`), which stays a parked target and appears in
+    /// no aircraft list in its place.
+    #[test]
+    fn the_tornado_is_a_quick_mission_player_and_a_wing_choice() {
+        let mut q = full_catalog();
+        assert_eq!(AircraftId::Tornado.selection_key(), "TOR.PT");
+        // The Su-24 is not a selectable aircraft or in any list.
+        assert!(!q.aircraft_files.iter().any(|f| f == "SU24.PT"));
+        assert!(!q.wing_files.iter().any(|f| f == "SU24.PT"));
+        // The player's own list offers it by its selection key, TOR.PT.
+        let player = q
+            .aircraft_files
+            .iter()
+            .position(|f| f == AircraftId::Tornado.selection_key())
+            .unwrap();
+        q.apply(6, player);
+        assert_eq!(q.player(), Some(AircraftId::Tornado));
+        // The AI's list offers it too, in every wing field.
+        for field in AI_AIRCRAFT_FIELDS {
+            let index = q.ai_choice(AircraftId::Tornado).unwrap();
+            q.apply(field, index);
+            assert_eq!(q.wing_aircraft(field), Some(AircraftId::Tornado));
+        }
+        // The mission the draft flies carries the Tornado as the player and
+        // in every wing.
+        let spec = q.mission_spec().unwrap();
+        assert_eq!(spec.wings[0].aircraft, AircraftId::Tornado);
+        for wing in spec.wings.iter().skip(1) {
+            assert_eq!(wing.aircraft, AircraftId::Tornado);
+        }
+    }
+    /// F117-9 (2026-11-15): the F-117A is offered as the player's aircraft and
+    /// in every AI wing field, by its own selection key, and a draft carries it
+    /// as the player and in every wing. It never stands in for another
+    /// aircraft, and the stealth night rule keys on the same `F117.PT`.
+    #[test]
+    fn the_f117_is_a_quick_mission_player_and_a_wing_choice() {
+        let mut q = full_catalog();
+        assert_eq!(AircraftId::F117.selection_key(), "F117.PT");
+        let player = q
+            .aircraft_files
+            .iter()
+            .position(|f| f == AircraftId::F117.selection_key())
+            .unwrap();
+        assert_eq!(q.aircraft_names[player], "F-117A Nighthawk");
+        q.apply(6, player);
+        assert_eq!(q.player(), Some(AircraftId::F117));
+        for field in AI_AIRCRAFT_FIELDS {
+            let index = q.ai_choice(AircraftId::F117).unwrap();
+            assert_eq!(q.values(field)[index], "F-117A Nighthawk");
+            q.apply(field, index);
+            assert_eq!(q.wing_aircraft(field), Some(AircraftId::F117));
+        }
+        let spec = q.mission_spec().unwrap();
+        assert_eq!(spec.wings[0].aircraft, AircraftId::F117);
+        for wing in spec.wings.iter().skip(1) {
+            assert_eq!(wing.aircraft, AircraftId::F117);
+        }
+        // The retail night rule's pair is the F-117 and the B-2, by file name,
+        // and the draft's spec wakes it at night whether the F-117 is the
+        // player's or only a friendly AI wing's (the enemy's never counts).
+        assert!(
+            tore_formats::quick_template::tables::NIGHT_STEALTH_AIRCRAFT
+                .contains(&AircraftId::F117.pt())
+        );
+        let mut night = spec.clone();
+        night.condition = tore_world::mission::Condition::Night;
+        assert!(tore_world::surface::resolve::night_stealth(&night));
+        night.wings[0].aircraft = AircraftId::F18;
+        night.wings[1].count = 2;
+        assert!(
+            tore_world::surface::resolve::night_stealth(&night),
+            "an AI wing's F-117 counts"
+        );
+        night.wings[1].aircraft = AircraftId::F18;
+        night.wings[2].aircraft = AircraftId::F18;
+        assert!(!tore_world::surface::resolve::night_stealth(&night));
+        night.wings[3].aircraft = AircraftId::F117;
+        assert!(
+            !tore_world::surface::resolve::night_stealth(&night),
+            "the enemy's F-117 does not"
+        );
+    }
+    /// SU34-9 (2026-11-16): the Su-34 Platypus is offered as the player's
+    /// aircraft and in every AI wing field, by its own selection key
+    /// (`SU34.PT`), and a draft carries it as the player and in every wing. It
+    /// never stands in for the Su-27 or the Su-35, the Flankers its record was
+    /// copied from, and it has no part in the stealth night rule.
+    #[test]
+    fn the_su34_is_a_quick_mission_player_and_a_wing_choice() {
+        let mut q = full_catalog();
+        assert_eq!(AircraftId::Su34.selection_key(), "SU34.PT");
+        let player = q
+            .aircraft_files
+            .iter()
+            .position(|f| f == AircraftId::Su34.selection_key())
+            .unwrap();
+        assert_eq!(q.aircraft_names[player], "Su-34 Platypus");
+        q.apply(6, player);
+        assert_eq!(q.player(), Some(AircraftId::Su34));
+        for field in AI_AIRCRAFT_FIELDS {
+            let index = q.ai_choice(AircraftId::Su34).unwrap();
+            assert_eq!(q.values(field)[index], "Su-34 Platypus");
+            q.apply(field, index);
+            assert_eq!(q.wing_aircraft(field), Some(AircraftId::Su34));
+        }
+        let spec = q.mission_spec().unwrap();
+        assert_eq!(spec.wings[0].aircraft, AircraftId::Su34);
+        for wing in spec.wings.iter().skip(1) {
+            assert_eq!(wing.aircraft, AircraftId::Su34);
+            assert_ne!(wing.aircraft, AircraftId::Su27);
+            assert_ne!(wing.aircraft, AircraftId::Su35);
+        }
+        assert!(
+            !tore_formats::quick_template::tables::NIGHT_STEALTH_AIRCRAFT
+                .contains(&AircraftId::Su34.pt())
+        );
+        let mut night = spec;
+        night.condition = tore_world::mission::Condition::Night;
+        assert!(!tore_world::surface::resolve::night_stealth(&night));
+    }
     #[test]
     fn the_vertical_lifters_lead_wingmen_in_the_air_and_off_the_ground() {
         // The CH-47, the V-22, the AV-8 and the Yak-141 are offered to the AI

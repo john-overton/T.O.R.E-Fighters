@@ -486,7 +486,32 @@ def scenarios() -> list[Scenario]:
             name="menus-ordnance-availability",
             lane="menus",
             args=["--validate-ordnance", "--no-audio"],
-            expect=[r"ordnance audit: 36 aircraft, 14 recovered weapon stations, 3411 weapon placements, 180 tank placements, 78 weapon and 9 tank records; passed"],
+            # B5-2 (2026-11-10): 18 stations, 4,652 weapon and 233 tank placements
+            # after the Tornado's outer wing row went and the F-5E and Mirage F1
+            # default loads were cleared (ordnance_audit.rs has the per-aircraft note).
+            # F15E-5 (2026-11-10): 4,644 weapon placements, the F-15E's bomb and wing pairs refuse eight clipping stores.
+            # MF1-6 (2026-11-11, agent decision following John's F-15E A2 0.3 ft line): 4,618 weapon placements on the branch alone, the Mirage F1's belly and wing pairs refuse 34 stores.
+            # Mirage F1 merge (2026-11-11): both refusal sets on m3-aircraft, 4,644 less 34 = 4,610 weapon placements (measured).
+            # TOR-6 (2026-11-11, m3-tornado): 4,616 weapon placements, the Tornado's shoulder and inner wing pairs refuse 36 clipping stores (agent decision applying John's F-15E A2 precedent; the coordinator recomputes the total at integration).
+            # TOR-6b (2026-11-11, m3-tornado): 4,623 weapon placements, the Tornado's AIM-9 side rail row takes seven missiles (John's side rail, appended in the retired outer pair's place); the coordinator recomputes the total at integration.
+            # Tornado merge (2026-11-11): the Tornado's refusals and side rail are independent of the F-15E's and the Mirage F1's, so 4,610 less the Tornado's 29 (TOR.PT 85 to 56) = 4,581 weapon placements (measured).
+            # BMB-A1 (2026-11-15): 48 aircraft, 20 recovered stations and 4,792 weapon placements after the B-52 (71), B-2 (102) and F-117 (38) joined; tanks stay 233.
+            # BMB-A2 (2026-11-15): 4,776 weapon placements, the B-2's four bay rows lose the designator bit 0x400 (B-2 102 to 86; designator pods 84 to 80).
+            # F117-5 (2026-11-15): 4,784, the F-117's two bay rows take the Paveway II bombs (F-117 38 to 46).
+            # B2-5 (2026-11-15): 4,776, the B-2's two Mk 82 bay rows refuse four stores that do not fit (B-2 86 to 78).
+            # B52-5 (2026-11-15): 4,746 and 21 recovered stations, the B-52's bay rows take five stores and its new pylon row 22 less five (B-52 71 to 33).
+            # Batch A integration (2026-11-15): 4,732, measured. The B-2 bays refuse four stores (B-2 86 to 78) and the B-52 bays, folded onto the shared grid, hold three stores (B-52 71 to 27); the slices alone gave 4,776 and 4,746, not added.
+            # BMB-B1/B2 (2026-11-15): 51 aircraft and 249 tank placements after the B-1B, Tu-160 and F-111F joined (F-111F 16 tank); the integration of batches A and B is dated in ordnance_audit.rs.
+            # Bomber batches A, B and C integration (2026-11-16): 54 aircraft, 23 recovered stations, 5,395 weapon, 257 tank, 278 Cheat-only and 82 designator pod placements, measured: 5,093 plus the Tu-26 (129), Tu-95 (36) and Su-34 (137 weapon, 8 tank) joined with their BMB-C2 station corrections (the batch's own 5,447 was from the pre-round-2 5,145; not added). Dated in ordnance_audit.rs.
+            # B1B-5 (2026-11-16): 5,344 weapon placements, the B-1B's three bay rows refuse 17 stores (B-1B 63 to 12); the other pins stand.
+            # T160-5 (2026-11-16): 5,385, the Tu-160's two bay rows refuse five stores that do not fit (Tu-160 70 to 60).
+            # F111-5 (2026-11-16): 5,398 weapon placements, the F-111F from 228 to 231 (its bay admits three bombs, its two AIM-9 rails seven missiles each, and its inner pylons refuse 14 stores that enter the airframe); dated in ordnance_audit.rs.
+            # T26-5 (2026-11-16): 5,350 weapon placements, the Tu-26's bay row refuses 19 stores, its intake pair 17 and its glove rows 4 and 5 (Tu-26 129 to 84, minus 45; measured; the coordinator recomputes the total at integration).
+            # T95-5 (2026-11-16): 5,365 weapon placements, measured: the Tu-95's bay row refuses 30 stores that do not clear the opened bay (TU95.PT 36 to 6); every other pin is unchanged.
+            # SU34-5 (2026-11-16): 5,357 weapon placements and 80 designator pod placements, measured: the Su-34 holds 99 (from 137); its rows 6 and 7 lose the designator bit 0x400 (B7), which also admits the multi-pod rocket stores (8 placements), and 30 stores are refused by name (22 on row 6, four on row 7, four on the tips). The coordinator recomputes the total at integration (B4).
+            # Batch B and C integration (round 7, 2026-11-16, measured): 54 aircraft, 22 recovered stations, 5,228 weapon (5,395 - 51 B-1B - 10 Tu-160 + 3 F-111F - 45 Tu-26 - 30 Tu-95 - 34 Su-34), 257 tank, 81 designator pod and 284 Cheat-only placements; dated in ordnance_audit.rs.
+            # VAR-1 (2026-12-18, measured): 70 aircraft after the sixteen variants joined, 29 recovered stations, 7,540 weapon (5,228 plus 2,312), 351 tank, 121 designator pod and 396 Cheat-only placements; dated in ordnance_audit.rs.
+            expect=[r"ordnance audit: 70 aircraft, 29 recovered weapon stations, 7540 weapon placements, 351 tank placements, 82 weapon and 9 tank records; passed"],
             notes="All reviewed source stations, compatible supported weapons/tanks, empty defaults and accepted-load restoration. The audit fails when a supported weapon or tank record is missing or a pinned count moves (ordnance_audit.rs).",
         )
     )
@@ -526,10 +551,14 @@ def scenarios() -> list[Scenario]:
                 r"creator matrix: \d+ setups started",
                 r"removed stores passed",
                 r"station transfer SU35\.PT AAML\.JT: row 5 \(paired=false\) -> row 6 \(paired=true, capacity=2\): \[1, 0\] -> \[1, 0\], moved=0; passed",
+                # The bay rows are sources too (2026-12-19): the B-52's first external row (the Harpoon pylons)
+                # fits nowhere else, so its bay to bay drags are checked only from its bay rows.
+                r"B-52 Stratofortress: bay row 3: [1-9]\d* station transfers checked",
+                r"station transfer B2\.PT PAVEWA3\.JT: row 7 \(paired=false\) -> row 8 \(paired=false, capacity=4\): \[4, 0\] -> \[4, 0\], moved=0; passed",
             ],
             forbid=[r"PROBLEM"],
             check=no_ordnance_leak,
-            notes="Loadouts for every aircraft incl. removed stores and exact transfer conservation, including the Su-35 single-to-pair refusal, then the whole Quick Mission creator matrix.",
+            notes="Loadouts for every aircraft incl. removed stores and exact transfer conservation (from the first external row and every bay row), including the Su-35 single-to-pair refusal and the B-2 bay refusals, then the whole Quick Mission creator matrix.",
         )
     )
     out.append(
@@ -777,6 +806,21 @@ def scenarios() -> list[Scenario]:
             )
     # The ordnance page's laser warning and sensor helper (slice BQ, B24): a laser missile loaded on
     # the F/A-18 (pod stations, no sensor), the Su-25 (built-in laser) and the F-16C (fixed Pave Spike).
+    # Slice M25-9 adds the MiG-25: its decoded wing mask admits a laser-guided store but it has no
+    # designator, so the lobby's Load Ordnance page warns and shows no sensor helper.
+    # Slice F16A-7 adds the F-16A: its decoded wing mask admits a laser-guided store and a Pave Spike
+    # pod, but its record has no Pave Spike row, so the lobby page warns and offers the pod helper.
+    # Slice M31-9 adds the MiG-31: its decoded wing mask admits a laser-guided store and a Pave Spike
+    # pod, but its record has no Pave Spike row, so the lobby page warns and offers the pod helper.
+    # Slice M2K-9 adds the Mirage 2000: its decoded wing mask admits a laser-guided store and a Pave
+    # Spike pod, but its record has no Pave Spike row, so the lobby page warns and offers the pod helper.
+    # Slice F15E-9 adds the F-15E: its record has the PAVESPK.SEE fixed pod row (F15E-0, John's decision 3,
+    # 2026-11-10), so the lobby page shows no laser warning (as the F-16C) and offers the sensor helper.
+    # Slice GRI-9 adds the Saab Gripen: the same warning and helper (measured, not assumed).
+    # Slice F5E-9 adds the F-5E Tiger (measured, not assumed; see the row below).
+    # Slice MF1-9 adds the Mirage F1: its decoded wing mask admits a laser-guided store, but its record
+    # has no Pave Spike row (the ALQ-167 centreline is cleared), so the lobby page warns and offers the pod helper.
+    # Slice TOR-9 adds the Tornado IDS (measured, not assumed; see the row below).
     for a, state, warning, helper, lobby in (
         ("f18", "ordnance", False, True, False),
         ("f18", "ordnance-laser", True, True, False),
@@ -784,6 +828,21 @@ def scenarios() -> list[Scenario]:
         ("su25", "ordnance-laser", False, True, False),
         ("f16c", "ordnance-laser", False, True, False),
         ("mig29", "ordnance", False, True, False),
+        ("mig25", "lobby-ordnance-laser", True, False, True),
+        ("f16a", "lobby-ordnance-laser", True, True, True),
+        ("mig31", "lobby-ordnance-laser", True, True, True),
+        ("m2000", "lobby-ordnance-laser", True, True, True),
+        ("f15e", "lobby-ordnance-laser", False, True, True),
+        ("gripen", "lobby-ordnance-laser", True, True, True),
+        ("f5e", "lobby-ordnance-laser", True, True, True),
+        ("mf1", "lobby-ordnance-laser", True, True, True),
+        ("tornado", "lobby-ordnance-laser", False, True, True),
+        # Slice F117-9: the F-117A has the PAVESPK.SEE row (its IRADS turret), so no warning, and its
+        # sensor helper line reads "Built-in IRADS" (measured, not assumed).
+        ("f117", "lobby-ordnance-laser", False, True, True),
+        # Slice B2-9: the B-2's decoded wing mask admits a laser store (the GBU-27 rows) and its record has
+        # the Pave Spike sensor row (`PAVESPK.SEE`, no pod body), so there is no warning, as the F-15E's.
+        ("b2", "lobby-ordnance-laser", False, True, True),
     ):
         out.append(
             Scenario(

@@ -14,6 +14,10 @@ use crate::{
     snapshot::{ProjectilePose, RenderSnapshot, StorePose, store_poses},
     terrain::{Overrides, Terrain},
 };
+mod b52_clearance;
+mod pod_clearance;
+mod tu160_clearance;
+mod tu95_clearance;
 use std::path::Path;
 use tore_formats::aircraft::{Aircraft, AircraftId};
 use tore_sim::{
@@ -25,7 +29,7 @@ use tore_sim::{
 const HEIGHT_FT: f64 = 4000.;
 
 /// The aircraft drawn, with a short file name each.
-const AIRCRAFT: [(AircraftId, &str); 22] = [
+const AIRCRAFT: [(AircraftId, &str); 57] = [
     (AircraftId::F18, "f18d"),
     (AircraftId::F16C, "f16c"),
     (AircraftId::F14, "f14"),
@@ -48,6 +52,42 @@ const AIRCRAFT: [(AircraftId, &str); 22] = [
     (AircraftId::Mig23, "mig23"),
     (AircraftId::A7, "a7"),
     (AircraftId::F22, "f22"),
+    (AircraftId::Mig25, "mig25"),
+    (AircraftId::F16A, "f16a"),
+    (AircraftId::Mig31, "mig31"),
+    (AircraftId::M2000, "m2000"),
+    (AircraftId::F15E, "f15e"),
+    (AircraftId::Gripen, "gripen"),
+    (AircraftId::F5E, "f5e"),
+    (AircraftId::Tornado, "tornado"),
+    (AircraftId::TornadoClean, "tornadoc"),
+    (AircraftId::Mf1, "mf1"),
+    (AircraftId::B52, "b52"),
+    (AircraftId::B2, "b2"),
+    (AircraftId::F117, "f117"),
+    (AircraftId::B1b, "b1b"),
+    (AircraftId::Tu160, "tu160"),
+    (AircraftId::F111, "f111"),
+    (AircraftId::Tu26, "tu26"),
+    (AircraftId::Tu95, "tu95"),
+    (AircraftId::Su34, "su34"),
+    // The variants batch (VAR-1, 2026-12-18).
+    (AircraftId::F15j, "f15j"),
+    (AircraftId::A7v, "a7v"),
+    (AircraftId::F18c, "f18c"),
+    (AircraftId::F16e, "f16e"),
+    (AircraftId::F16f, "f16f"),
+    (AircraftId::F31e, "f31e"),
+    (AircraftId::F31f, "f31f"),
+    (AircraftId::F31v, "f31v"),
+    (AircraftId::F5ee, "f5ee"),
+    (AircraftId::F5ev, "f5ev"),
+    (AircraftId::M2000e, "m2000e"),
+    (AircraftId::RafaleE, "rafalee"),
+    (AircraftId::RafaleF, "rafalef"),
+    (AircraftId::Su35b, "su35b"),
+    (AircraftId::Su27v, "su27v"),
+    (AircraftId::Mig29v, "mig29v"),
 ];
 
 /// Camera eye and look point, feet right, up and forward of the aircraft,
@@ -131,7 +171,8 @@ pub fn run() -> AppResult<()> {
         }
         let airframe = crate::aircraft::Airframe::load(resources, id)?;
         if std::env::var_os("TORE_STORES_PREVIEW_GEOMETRY").is_some() {
-            let shape = tore_formats::shape::Shape::parse(&resources[&airframe.profile.shape])?;
+            let shape = tore_formats::shape::Shape::parse(&resources[&airframe.profile.shape])?
+                .scaled(tore_formats::aircraft::scale::shape_axis_scale_f32(id));
             for face in &shape.faces {
                 println!(
                     "Preview face: {short} {:x} {:?} {:?}",
@@ -139,7 +180,8 @@ pub fn run() -> AppResult<()> {
                 );
             }
         }
-        let profile = Aircraft::parse(resources.get(id.pt()).ok_or("missing aircraft record")?)?;
+        let profile =
+            Aircraft::parse_as(resources.get(id.pt()).ok_or("missing aircraft record")?, id)?;
         let mut loadout = tore_sim::combat::loadout::Loadout::new(&profile, |name| {
             resources
                 .get(name)
@@ -240,6 +282,15 @@ pub fn run() -> AppResult<()> {
                 loadout.quantities[slot] = count;
             }
         }
+        // `TORE_STORES_PREVIEW_FUEL=POUNDS` sets the internal fuel (a bomber
+        // loaded with bay stores is over its maximum weight at the default
+        // tank, B52-5).
+        if let Some(fuel) = std::env::var("TORE_STORES_PREVIEW_FUEL")
+            .ok()
+            .and_then(|value| value.parse::<f64>().ok())
+        {
+            loadout.fuel_lbs = fuel.clamp(0., loadout.internal_capacity_lbs);
+        }
         for (station, count) in loadout
             .configuration
             .stations
@@ -256,13 +307,18 @@ pub fn run() -> AppResult<()> {
         {
             let shape = tore_formats::shape::Shape::parse(
                 resources.get(&profile.shape).ok_or("missing shape")?,
-            )?;
+            )?
+            .scaled(tore_formats::aircraft::scale::shape_axis_scale_f32(
+                profile.id,
+            ));
             let model = tore_sim::combat::hardpoints::Underside::of(
                 &shape,
                 tore_sim::combat::debris::scale(profile.id),
             );
+            let axes = tore_formats::aircraft::scale::right_up_forward(profile.id);
             for (row, h) in profile.hardpoints.iter().enumerate() {
-                let (mount, rack) = tore_sim::combat::hardpoints::placed(h, Some(&model));
+                let (mount, rack) =
+                    tore_sim::combat::hardpoints::placed_scaled(h, Some(&model), axes);
                 if let Some(slot) = config.hardpoint_slots[row] {
                     config.stations[slot].mount = mount;
                     config.stations[slot].rack = rack;
@@ -294,6 +350,20 @@ pub fn run() -> AppResult<()> {
                 .ok_or("missing fixture row")?;
             config.stations[slot].mount = point;
         }
+        // `TORE_STORES_PREVIEW_SWEEP=DEGREES` (25 to 67) poses a swing wing
+        // at that sweep: the wing is drawn swept and the swivelling wing
+        // stations ride it (TOR-5, `tore_sim::combat::swing`).
+        let sweep = std::env::var("TORE_STORES_PREVIEW_SWEEP")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok());
+        // Update (F111-3, 2026-11-15): the swing wing is the aircraft's own
+        // (`swing::spec`), so the F-111F is posed 16 to 72.5 degrees.
+        let turn = sweep
+            .zip(tore_sim::combat::swing::spec(id))
+            .map_or(0., |(degrees, spec)| {
+                spec.turn(spec.speed_for_sweep(degrees), 0., 0.)
+            });
+        config.set_wing_turn(turn);
         // `TORE_STORES_PREVIEW_COUNTS=f18d:2=8,a10:1=6` loads those
         // stations with that many stores (a rack close-up); the output
         // names carry `-n<station>x<count>` for each.
@@ -396,7 +466,59 @@ pub fn run() -> AppResult<()> {
             ),
             ("empty", store_poses(&config, |_| 0, loaded)),
         ];
-        clip_report(short, &airframe, &art, &loads[1].1);
+        clip_report(short, &airframe, &art, &loads[1].1, turn);
+        if std::env::var_os("TORE_STORES_PREVIEW_PODCLEAR").is_some() {
+            pod_clearance::pylon_centres(short, &airframe, &loads[1].1, sweep.unwrap_or(25.));
+            pod_clearance::report(
+                short,
+                &airframe,
+                &art,
+                &loads[1].1,
+                sweep.unwrap_or(25.),
+                airframe.start(&world),
+            );
+            continue;
+        }
+        if std::env::var_os("TORE_STORES_PREVIEW_CLEARANCE").is_some() {
+            clearance_report(short, &airframe, &art, &loads[1].1);
+        }
+        if std::env::var_os("TORE_STORES_PREVIEW_B52CLEAR").is_some() {
+            b52_clearance::report(
+                short,
+                id,
+                &airframe,
+                &art,
+                &loads[1].1,
+                &airframe.start(&world),
+            );
+            continue;
+        }
+        if std::env::var_os("TORE_STORES_PREVIEW_TU160CLEAR").is_some() {
+            tu160_clearance::report(
+                short,
+                id,
+                &airframe,
+                &art,
+                &loads[1].1,
+                &airframe.start(&world),
+            );
+            continue;
+        }
+        if std::env::var_os("TORE_STORES_PREVIEW_T95CLEAR").is_some() {
+            tu95_clearance::report(
+                short,
+                id,
+                &airframe,
+                &art,
+                &loads[1].1,
+                &airframe.start(&world),
+            );
+            continue;
+        }
+        if std::env::var_os("TORE_STORES_PREVIEW_BAYCLEAR").is_some() {
+            bay_clearance(short, id, &airframe, &art, &loads[1].1);
+            continue;
+        }
         if std::env::var_os("TORE_STORES_PREVIEW_AUDIT").is_some() {
             audit(short, &profile, &config, &airframe, &art, &loads[1].1);
             continue;
@@ -405,7 +527,18 @@ pub fn run() -> AppResult<()> {
         let ground = f64::from(world.height(state.position[0] as f32, state.position[2] as f32));
         state.position[1] = ground.max(0.) + HEIGHT_FT;
         state.gear = 0.;
-        state.flaps = 0.;
+        // `TORE_STORES_PREVIEW_FLAPS=0..1` poses the flaps (the B-52's pylons
+        // beside its drooping flap strips, B52-5); `TORE_STORES_PREVIEW_GEAR=1` the gear.
+        state.flaps = std::env::var("TORE_STORES_PREVIEW_FLAPS")
+            .ok()
+            .and_then(|value| value.parse::<f64>().ok())
+            .map_or(0., |value| value.clamp(0., 1.));
+        if std::env::var_os("TORE_STORES_PREVIEW_GEAR").is_some() {
+            state.gear = 1.;
+        }
+        if let Some((degrees, spec)) = sweep.zip(tore_sim::combat::swing::spec(id)) {
+            state.speed = spec.speed_for_sweep(degrees);
+        }
         state.yaw = 0.;
         state.pitch = 0.;
         state.bank = 0.;
@@ -435,7 +568,10 @@ pub fn run() -> AppResult<()> {
         }
         if cpu {
             for (view, eye, look, fov) in VIEWS {
-                if ["below", "side-front", "ahead", "top"].contains(&view) && preview_view(view) {
+                if (["below", "side-front", "ahead", "top"].contains(&view)
+                    || std::env::var_os("TORE_STORES_PREVIEW_ALL_VIEWS").is_some())
+                    && preview_view(view)
+                {
                     cpu_render(
                         &mut scenery,
                         &world,
@@ -451,6 +587,36 @@ pub fn run() -> AppResult<()> {
             continue;
         }
         let gpu = gpu.as_mut().expect("GPU preview initialized");
+        // `TORE_STORES_PREVIEW_CAMERAS=NAME:EX,EY,EZ:LX,LY,LZ:FOV|...` draws the
+        // loaded aircraft from those cameras only (eye and look point in feet
+        // right, up and forward of the aircraft; the file is
+        // `SHORT-camera-NAME.png`): the TOR-13 pod frames.
+        if let Ok(cameras) = std::env::var("TORE_STORES_PREVIEW_CAMERAS") {
+            for entry in cameras.split('|').filter(|e| !e.is_empty()) {
+                let parts: Vec<&str> = entry.split(':').collect();
+                let [name, eye, look, fov] = parts.as_slice() else {
+                    return Err("expected NAME:EX,EY,EZ:LX,LY,LZ:FOV".into());
+                };
+                let point = |text: &str| -> Result<[f64; 3], Box<dyn std::error::Error>> {
+                    let v: Vec<f64> = text.split(',').map(str::parse).collect::<Result<_, _>>()?;
+                    v.try_into()
+                        .map_err(|_| "expected three coordinates".into())
+                };
+                render(
+                    gpu,
+                    &mut scenery,
+                    &world,
+                    &art,
+                    &airframe,
+                    &state,
+                    &loads[1].1,
+                    &[],
+                    (point(eye)?, point(look)?, fov.parse()?),
+                    &out.join(format!("{short}-camera-{name}.png")),
+                )?;
+            }
+            continue;
+        }
         let close_only = std::env::var_os("TORE_STORES_PREVIEW_CLOSE").is_some();
         let loaded_only = std::env::var_os("TORE_STORES_PREVIEW_LOADED_ONLY").is_some();
         for (load, stores) in &loads {
@@ -498,6 +664,7 @@ pub fn run() -> AppResult<()> {
                     s.rack.location(),
                     tore_sim::combat::hardpoints::Location::Wing
                         | tore_sim::combat::hardpoints::Location::Separate
+                        | tore_sim::combat::hardpoints::Location::Beam
                 )
             })
             .max_by_key(|s| s.count)
@@ -525,11 +692,22 @@ pub fn run() -> AppResult<()> {
             .filter(|(on, _)| *on >= 2)
             .max_by_key(|(on, _)| *on)
             .map(|(_, s)| s.release_point(0));
+        // A fitted equipment pod body (a fixed designator/FLIR/jammer pod or a
+        // loaded designator pod, EQ-2): close on its drawn centre so the
+        // fitted body is reviewed like any other store.
+        let pod = loads[1]
+            .1
+            .iter()
+            .filter(|s| s.look == crate::snapshot::StoreLook::Pod)
+            .flat_map(crate::pylons::hung)
+            .find(|h| h.held)
+            .map(|h| h.centre);
         let close = [
             ("tip", tip),
             ("wing", wing),
             ("fuselage", fuselage),
             ("rack", rack),
+            ("pod", pod),
         ];
         for (name, target) in close {
             let Some(t) = target else { continue };
@@ -738,6 +916,21 @@ fn firing_frames(
         return Err("firing preview row is empty".into());
     }
     let bay = load.configuration.stations[slot].rack.location().bay();
+    let fire_camera = match std::env::var("TORE_STORES_PREVIEW_FIRE_CAMERA") {
+        Ok(text) => {
+            let parts: Vec<&str> = text.split(':').collect();
+            let [eye, look, fov] = parts.as_slice() else {
+                return Err("expected EX,EY,EZ:LX,LY,LZ:FOV".into());
+            };
+            let point = |text: &str| -> AppResult<[f64; 3]> {
+                let v: Vec<f64> = text.split(',').map(str::parse).collect::<Result<_, _>>()?;
+                v.try_into()
+                    .map_err(|_| "expected three coordinates".into())
+            };
+            Some((point(eye)?, point(look)?, fov.parse::<f64>()?))
+        }
+        Err(_) => None,
+    };
     let mut combat = crate::combat::Combat::with_loadout(airframe, load)?;
     combat.reset(&mut state)?;
     state.bay = 0.;
@@ -757,13 +950,53 @@ fn firing_frames(
         crate::combat::launcher(&state),
     );
     let mut fired = None;
-    for tick in 0..=400 {
+    // `TORE_STORES_PREVIEW_PRESSES=N` presses the trigger N times, one press a
+    // bomb, 12 ticks apart once the first has left (a ripple through a bay
+    // grid, B2-5): every release prints its station and where it left.
+    let presses = std::env::var("TORE_STORES_PREVIEW_PRESSES")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(1);
+    let mut pressed = 0;
+    let mut last_release = 0;
+    for tick in 0..=400 + 12 * u64::from(presses) {
         if tick > 0 {
-            combat.own_trigger().input.space(tick == 1, false, false);
+            let press =
+                pressed < presses && (tick == 1 || fired.is_some() && tick >= last_release + 12);
+            if press {
+                pressed += 1;
+            }
+            combat.own_trigger().input.space(press, false, false);
+            // The point the next store leaves, read before the release.
+            let before: Vec<_> = combat
+                .state
+                .own()
+                .configuration()
+                .stations
+                .iter()
+                .enumerate()
+                .map(|(i, s)| s.next_release_point(u32::from(combat.state.own().rounds(i))))
+                .collect();
             state.step(&crate::flight::PilotInput::default(), |x, z| {
                 f64::from(world.height(x as f32, z as f32))
             });
             let events = combat.step(&mut state, world)?;
+            if presses > 1 {
+                for event in &events {
+                    if let live::Event::Fired { station, .. } = event {
+                        last_release = tick;
+                        fired.get_or_insert(tick);
+                        println!(
+                            "Stores ripple: {short} tick={tick} station={station} at [{:.2} {:.2} {:.2}] bay={:.3} remaining={}",
+                            before[*station][0],
+                            before[*station][1],
+                            before[*station][2],
+                            state.bay,
+                            combat.state.own().rounds(*station)
+                        );
+                    }
+                }
+            }
             if events
                 .iter()
                 .any(|e| matches!(e, live::Event::Fired { station, .. } if *station == slot))
@@ -779,9 +1012,16 @@ fn firing_frames(
                 }
             }
         }
+        // `TORE_STORES_PREVIEW_FIRE_CAMERA=EX,EY,EZ:LX,LY,LZ:FOV` (feet right, up
+        // and forward of the aircraft) draws the release from that camera
+        // every 12 ticks through the doors' opening, the release and the
+        // doors' closing (F117-5); without it the frames are the fixed few.
+        let sequence =
+            fire_camera.is_some() && tick % 12 == 0 && tick <= 300 + 12 * u64::from(presses);
         if tick == 0
             || tick == 60
             || tick == 400
+            || sequence
             || fired.is_some_and(|first| [first, first + 3, first + 12].contains(&tick))
         {
             let own = combat.state.own();
@@ -801,7 +1041,7 @@ fn firing_frames(
                 &state,
                 &stores,
                 &snapshot.projectiles,
-                (eye, look, fov),
+                fire_camera.unwrap_or((eye, look, fov)),
                 &out.join(format!("{short}-fire-row{row}-t{tick:03}.png")),
             )?;
         }
@@ -1174,6 +1414,7 @@ fn clip_report(
     airframe: &crate::aircraft::Airframe,
     art: &CombatArt,
     stores: &[StorePose],
+    turn: f64,
 ) {
     use crate::snapshot::StoreLook;
     for store in stores {
@@ -1205,7 +1446,7 @@ fn clip_report(
         for place in crate::pylons::hung(store).iter().filter(|p| p.held) {
             for q in &points {
                 let v: [f64; 3] = std::array::from_fn(|i| place.centre[i] + q[i]);
-                if let Some(face) = airframe.underside(v[0], v[2], v[1] - 12., 0)
+                if let Some(face) = airframe.underside_at(turn, v[0], v[2], v[1] - 12., 0)
                     && v[1] - face > worst.0
                 {
                     worst = (v[1] - face, v);
@@ -1221,6 +1462,371 @@ fn clip_report(
             worst.1[0],
             worst.1[1],
             worst.1[2]
+        );
+    }
+}
+
+/// A store's body points in its own frame, feet (a weapon shape's faces, or a
+/// ring of points round a fitted body), as the clip report reads them.
+fn store_points(store: &StorePose, art: &CombatArt) -> Vec<[f64; 3]> {
+    use crate::snapshot::StoreLook;
+    let shape = store
+        .shape
+        .as_deref()
+        .and_then(|name| art.shape(name))
+        .filter(|_| store.look == StoreLook::Store);
+    match shape {
+        Some(shape) => shape
+            .faces
+            .iter()
+            .filter(|f| !crate::pylons::texture_only(f))
+            .flat_map(|f| f.positions.iter())
+            .map(|q| [q[0], q[2], q[1]].map(|v| f64::from(v) / 3.))
+            .collect(),
+        None => {
+            let size = store.size();
+            let radius = size.top;
+            (0..16)
+                .flat_map(|k| {
+                    let (s, c) = (f64::from(k) * std::f64::consts::TAU / 16.).sin_cos();
+                    [-0.5, -0.25, 0., 0.25, 0.5].map(|a| [c * radius, s * radius, a * size.length])
+                })
+                .collect()
+        }
+    }
+}
+
+/// F117-5 bay clearances in feet with the doors open
+/// (`TORE_STORES_PREVIEW_BAYCLEAR`): for each bay store, the room between its
+/// drawn shape and the two door planes (the recess walls above them), the
+/// bay's ends, the recess roof and belly plane, the fuselage's top skin, the
+/// trapeze rail and the other bay's store. Positive is clear; negative is
+/// the depth by which the store reaches into the part.
+fn bay_clearance(
+    short: &str,
+    id: AircraftId,
+    airframe: &crate::aircraft::Airframe,
+    art: &CombatArt,
+    stores: &[StorePose],
+) {
+    use tore_sim::combat::bays::{RAIL_DROP, RAIL_HALF, opening};
+    let Some(o) = opening(id) else {
+        println!("Bay clearance: {short} has no fitted opening");
+        return;
+    };
+    let Some(shape) = airframe.poses.first() else {
+        return;
+    };
+    // The top skin height at a point of the plan, feet: the highest upward
+    // face over it.
+    let top = |x: f64, y: f64| -> Option<f64> {
+        let mut best: Option<f64> = None;
+        for face in shape
+            .faces
+            .iter()
+            .filter(|f| f.normal.is_some_and(|n| n[1] > 0.))
+        {
+            let p: Vec<[f64; 3]> = face
+                .positions
+                .iter()
+                .map(|q| q.map(|v| f64::from(v) / 3.))
+                .collect();
+            for i in 1..p.len().saturating_sub(1) {
+                let (a, b, c) = (p[0], p[i], p[i + 1]);
+                let d = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+                if d.abs() < 1e-12 {
+                    continue;
+                }
+                let u = ((x - a[0]) * (c[1] - a[1]) - (y - a[1]) * (c[0] - a[0])) / d;
+                let v = ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / d;
+                if u >= -1e-9 && v >= -1e-9 && u + v <= 1. + 1e-9 {
+                    let z = a[2] + u * (b[2] - a[2]) + v * (c[2] - a[2]);
+                    best = Some(best.map_or(z, |h: f64| h.max(z)));
+                }
+            }
+        }
+        best
+    };
+    let roof = o.belly + o.depth;
+    // The recess roof over a point: level, or a plane rising from the outer
+    // wall to the inner one (the B-2's, B2-5).
+    let roof_at = |x: f64| {
+        let t = (o.outer - (x - o.centre).abs()) / (o.outer - o.inner);
+        o.belly + o.depth + (o.inner_depth - o.depth) * t.clamp(0., 1.)
+    };
+    let leaf = (o.outer - o.inner) / 2.;
+    println!(
+        "Bay clearance: {short} opening x {:.2} to {:.2} ft each side of {:.2}, {:.2} to {:.2} ft forward, belly {:.3} ft, roof {:.3} ft (depth {:.2} outer, {:.2} inner), leaf {:.2} ft, hangs to {:.2} ft with the doors open",
+        o.inner,
+        o.outer,
+        o.centre,
+        o.aft,
+        o.fore,
+        o.belly,
+        roof,
+        o.depth,
+        o.inner_depth,
+        leaf,
+        o.belly - leaf
+    );
+    let mut placed: Vec<(String, Vec<[f64; 3]>)> = Vec::new();
+    // One line a bay: its name, the worst of the seven figures (the door
+    // planes, the ends, the roof, the lowest hang, the rail) and the worst
+    // reach into the top skin.
+    type BayRow = (String, [f64; 7], (f64, [f64; 3]));
+    let mut rows: Vec<BayRow> = Vec::new();
+    for store in stores.iter().filter(|s| s.rack.location().bay()) {
+        let points = store_points(store, art);
+        for place in crate::pylons::hung(store).iter().filter(|p| p.held) {
+            // Vertices and the midpoints of every drawn edge would be exact;
+            // the shape's own vertices are the fin tips, wing tips, nose and
+            // tail, which is where the extremes are.
+            let moved: Vec<[f64; 3]> = points
+                .iter()
+                .map(|q| std::array::from_fn(|i| place.centre[i] + q[i]))
+                .collect();
+            let sign = if place.centre[0] < o.centre { -1. } else { 1. };
+            let name = format!(
+                "row{} {} {}",
+                store.hardpoint,
+                store.shape.as_deref().unwrap_or("body"),
+                if sign < 0. { "left" } else { "right" }
+            );
+            let fold = |f: fn(f64, f64) -> f64, start: f64, k: &dyn Fn(&[f64; 3]) -> f64| {
+                moved.iter().map(k).fold(start, f)
+            };
+            let inner = fold(f64::min, f64::MAX, &|p| sign * (p[0] - o.centre) - o.inner);
+            let outer = fold(f64::min, f64::MAX, &|p| o.outer - sign * (p[0] - o.centre));
+            let aft = fold(f64::min, f64::MAX, &|p| p[2] - o.aft);
+            let fore = fold(f64::min, f64::MAX, &|p| o.fore - p[2]);
+            let ceiling = fold(f64::min, f64::MAX, &|p| roof_at(p[0]) - p[1]);
+            let below = fold(f64::max, f64::MIN, &|p| o.belly - p[1]);
+            let mut skin = (f64::MIN, [0.; 3]);
+            for p in &moved {
+                if let Some(h) = top(p[0], p[2])
+                    && p[1] - h > skin.0
+                {
+                    skin = (p[1] - h, *p);
+                }
+            }
+            // The rail box and the store's nearest vertex to it.
+            let rail = |p: &[f64; 3]| {
+                if o.rail[0] == o.rail[1] {
+                    return f64::MAX;
+                }
+                let centre = o.centre + sign * (o.inner + o.outer) / 2.;
+                let d = [
+                    (p[0] - centre).abs() - RAIL_HALF,
+                    p[1] - roof,
+                    (p[2] - (o.rail[0] + o.rail[1]) / 2.).abs() - (o.rail[1] - o.rail[0]) / 2.,
+                ];
+                let low = (roof - RAIL_DROP) - p[1];
+                // Distance to the box: roof - drop <= up <= roof.
+                let dy = if p[1] > roof {
+                    d[1]
+                } else if low > 0. {
+                    low
+                } else {
+                    0.
+                };
+                [d[0].max(0.), dy.max(0.), d[2].max(0.)]
+                    .iter()
+                    .map(|v| v * v)
+                    .sum::<f64>()
+                    .sqrt()
+            };
+            let rail_gap = fold(f64::min, f64::MAX, &rail);
+            // An opening with no rail reports a gap no store can lack.
+            let rail_gap = if o.rail[0] == o.rail[1] {
+                99.
+            } else {
+                rail_gap
+            };
+            // The stores of one bay report as one line: the worst of each
+            // figure (the B-2's grid holds up to 40 a bay).
+            let figures = [inner, outer, aft, fore, ceiling, below, rail_gap];
+            match rows.iter_mut().find(|r| r.0 == name) {
+                Some(row) => {
+                    for (k, f) in figures.iter().enumerate() {
+                        row.1[k] = if k == 5 {
+                            row.1[k].max(*f)
+                        } else {
+                            row.1[k].min(*f)
+                        };
+                    }
+                    if skin.0 > row.2.0 {
+                        row.2 = skin;
+                    }
+                }
+                None => rows.push((name.clone(), figures, skin)),
+            }
+            placed.push((name, moved));
+        }
+    }
+    for (name, f, skin) in &rows {
+        println!(
+            "Bay clearance: {name}: inner door {:.2}, outer door {:.2}, aft end {:.2}, fore end {:.2}, roof {:.2}, hangs {:.2} below the belly plane, top skin {:.2} at [{:.2} {:.2} {:.2}], rail {:.2}",
+            f[0], f[1], f[2], f[3], f[4], f[5], -skin.0, skin.1[0], skin.1[1], skin.1[2], f[6]
+        );
+    }
+    // Every pair of stores for a few; the closest pair and how many touch for a
+    // full grid.
+    let mut closest: Option<(f64, usize, usize)> = None;
+    let mut touching = 0;
+    let boxes: Vec<([f64; 3], [f64; 3])> = placed
+        .iter()
+        .map(|(_, v)| {
+            (
+                std::array::from_fn(|i| v.iter().map(|p| p[i]).fold(f64::MAX, f64::min)),
+                std::array::from_fn(|i| v.iter().map(|p| p[i]).fold(f64::MIN, f64::max)),
+            )
+        })
+        .collect();
+    for (a, one) in placed.iter().enumerate() {
+        for (b, two) in placed.iter().enumerate().skip(a + 1) {
+            // Boxes more than a foot apart cannot hold the closest pair.
+            let apart = (0..3)
+                .map(|i| (boxes[a].0[i] - boxes[b].1[i]).max(boxes[b].0[i] - boxes[a].1[i]))
+                .fold(f64::MIN, f64::max);
+            if placed.len() > 4 && apart > 1.0 {
+                continue;
+            }
+            let gap = one
+                .1
+                .iter()
+                .flat_map(|p| {
+                    two.1
+                        .iter()
+                        .map(move |q| (0..3).map(|i| (p[i] - q[i]).powi(2)).sum::<f64>().sqrt())
+                })
+                .fold(f64::MAX, f64::min);
+            if placed.len() <= 4 {
+                println!(
+                    "Bay clearance: {short} {} / {}: nearest vertices {gap:.2} ft apart",
+                    one.0, two.0
+                );
+            }
+            touching += usize::from(gap < 0.02);
+            if closest.is_none_or(|c| gap < c.0) {
+                closest = Some((gap, a, b));
+            }
+        }
+    }
+    if placed.len() > 4
+        && let Some((gap, a, b)) = closest
+    {
+        println!(
+            "Bay clearance: {short} {} stores, closest pair {} / {}: nearest vertices {gap:.3} ft apart, {touching} pairs under 0.02 ft",
+            placed.len(),
+            placed[a].0,
+            placed[b].0
+        );
+    }
+}
+
+/// TOR-5 clearances for the stores of `stores` (`TORE_STORES_PREVIEW_CLEARANCE`):
+/// the gap between every pair of held stores (their bounding boxes, negative
+/// when the boxes overlap), the gap from each store to the gear-down legs
+/// (Tornado only: the rig's gear faces at gear 1, sampled along their edges)
+/// and the store's lowest point against the gear's contact height.
+fn clearance_report(
+    short: &str,
+    airframe: &crate::aircraft::Airframe,
+    art: &CombatArt,
+    stores: &[StorePose],
+) {
+    // Each held store's box: label, min, max.
+    let mut boxes: Vec<(String, [f64; 3], [f64; 3])> = Vec::new();
+    for store in stores {
+        let points = store_points(store, art);
+        for place in crate::pylons::hung(store).iter().filter(|p| p.held) {
+            let moved: Vec<[f64; 3]> = points
+                .iter()
+                .map(|q| std::array::from_fn(|i| place.centre[i] + q[i]))
+                .collect();
+            let (mut low, mut high) = ([f64::MAX; 3], [f64::MIN; 3]);
+            for v in &moved {
+                for i in 0..3 {
+                    low[i] = low[i].min(v[i]);
+                    high[i] = high[i].max(v[i]);
+                }
+            }
+            let side = if place.side == 0 { "R" } else { "L" };
+            boxes.push((
+                format!(
+                    "row{} {} {side}{}",
+                    store.hardpoint,
+                    store.shape.as_deref().unwrap_or("body"),
+                    place.slot
+                ),
+                low,
+                high,
+            ));
+        }
+    }
+    let mut closest: Option<(f64, String)> = None;
+    for (a, one) in boxes.iter().enumerate() {
+        for two in &boxes[a + 1..] {
+            let gap = (0..3)
+                .map(|i| (one.1[i] - two.2[i]).max(two.1[i] - one.2[i]))
+                .fold(f64::MIN, f64::max);
+            if gap < 1.0 {
+                println!(
+                    "Stores preview: {short} pair {} / {}: gap {gap:.2} ft",
+                    one.0, two.0
+                );
+            }
+            if closest.as_ref().is_none_or(|c| gap < c.0) {
+                closest = Some((gap, format!("{} / {}", one.0, two.0)));
+            }
+        }
+    }
+    if let Some((gap, pair)) = closest {
+        println!("Stores preview: {short} closest pair {pair}: gap {gap:.2} ft");
+    }
+    // The gear plates of the aircraft whose stores hang close to them (the
+    // Tornado's; the Su-34's, SU34-5, 2026-11-16).
+    let gear_faces: &[usize] = match airframe.profile.id.source() {
+        tore_formats::aircraft::AircraftId::Tornado => &crate::tornado_animation::GEAR,
+        tore_formats::aircraft::AircraftId::Su34 => &crate::su34_animation::GEAR,
+        _ => return,
+    };
+    let Some(shape) = airframe.poses.first() else {
+        return;
+    };
+    let scale = f64::from(airframe.animation_scale());
+    let mut gear: Vec<[f64; 3]> = Vec::new();
+    for face in shape
+        .faces
+        .iter()
+        .filter(|f| gear_faces.contains(&f.address))
+    {
+        let p: Vec<[f64; 3]> = face
+            .positions
+            .iter()
+            .map(|q| [q[0], q[2], q[1]].map(|v| f64::from(v) * scale))
+            .collect();
+        for k in 0..p.len() {
+            let (a, b) = (p[k], p[(k + 1) % p.len()]);
+            for t in [0., 0.25, 0.5, 0.75] {
+                gear.push(std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t));
+            }
+        }
+    }
+    let ground = gear.iter().map(|g| g[1]).fold(f64::MAX, f64::min);
+    for (label, low, high) in &boxes {
+        let gap = gear
+            .iter()
+            .map(|g| {
+                let d: [f64; 3] =
+                    std::array::from_fn(|i| (low[i] - g[i]).max(g[i] - high[i]).max(0.));
+                d.iter().map(|v| v * v).sum::<f64>().sqrt()
+            })
+            .fold(f64::MAX, f64::min);
+        println!(
+            "Stores preview: {short} gear {label}: gap {gap:.2} ft, lowest point {:.2} ft, {:.2} ft above the ground (gear contact {ground:.2})",
+            low[1],
+            low[1] - ground
         );
     }
 }
@@ -1483,10 +2089,19 @@ fn audit(
                     .and_then(crate::store_sizes::body)
                     .map_or(store.size().length / 2., |b| b.along[1]);
                 let nose = place.centre[2] + nose_offset;
+                let tail_offset = store
+                    .shape
+                    .as_deref()
+                    .and_then(|name| art.shape(name))
+                    .and_then(crate::store_sizes::body)
+                    .map_or(-store.size().length / 2., |b| b.along[0]);
+                let tail = place.centre[2] + tail_offset;
+                let behind =
+                    chord.map_or_else(|| "unknown".to_owned(), |c| format!("{:.2}", tail - c[0]));
                 let ahead =
                     chord.map_or_else(|| "unknown".to_owned(), |c| format!("{:.2}", nose - c[1]));
                 println!(
-                    "Audit pylon: {short} row={row} shape={} centre={:.2?} pylon={:.2?} chord={chord:.2?} hanger_front={front:.2?} store_front={nose:.2} ahead={ahead}",
+                    "Audit pylon: {short} row={row} shape={} centre={:.2?} pylon={:.2?} chord={chord:.2?} hanger_front={front:.2?} store_front={nose:.2} ahead={ahead} store_tail={tail:.2} tail_ahead_of_trailing={behind}",
                     store.shape.as_deref().unwrap_or("body"),
                     place.centre,
                     place.pylon.point,

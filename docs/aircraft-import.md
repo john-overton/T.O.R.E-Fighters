@@ -20,6 +20,12 @@ from Quick Mission. Since 2026-09-22 it uses the validated F-22N import
 media. See the [variant contract](spec/fa-xx.md) for split flaps, the stowed
 hook and handling limits.
 
+Update (TOR-13, 2026-11-12): the Tornado IDS is a second such variant. `--aircraft tornado` is the
+"Tornado IDS (Combat)" (the record's jammer and countermeasures and fixed Sky Shadow and BOZ-107 pods on
+the outer wing pylons) and `--aircraft tornadoc` the "Tornado IDS (Clean)" (no jammer, chaff, flares or
+pods); both use the one imported `TOR.PT` with no extra media and neither aliases the other (see
+[stores on pylons](spec/stores-on-pylons.md#two-tornado-ids-versions-and-the-combat-version-outer-wing-pods-tor-13-2026-11-12)).
+
 Updated 2026-10-05. Start here when adding an aircraft. This guide joins the
 existing extraction, format, simulation, presentation and systems contracts;
 linked research remains authoritative for byte layouts and native behavior.
@@ -27,8 +33,8 @@ linked research remains authoritative for byte layouts and native behavior.
 
 The [23-aircraft variety matrix](spec/aircraft-variety.md) now tracks the initial
 ports of transports, gunship, airborne radar aircraft, powered-lift aircraft,
-helicopters, fighters including all four F-4s, and airliners. There are 36 retail
-import identities plus F/A-XX. Source roots are [reviewed](formats/aircraft-variety.md);
+helicopters, fighters including all four F-4s, and airliners. There are 70 retail
+import identities (54 until the variants batch of 2026-12-18) plus F/A-XX. Source roots are [reviewed](formats/aircraft-variety.md);
 [flight validation](baselines/variety-flight.md) separates source configuration,
 fitted handling and remaining visual/systems work. Milestones live in the
 [roadmap](ROADMAP.md#aircraft-variety-import).
@@ -182,7 +188,8 @@ restart checks. Original cockpit art does not imply complete instrument parity.
   effects; extracted definitions do not enable unsupported weapons.
 - [ ] Review `--sensor-summary` for this aircraft: its radar, infrared, visual and
   ECM records, volumes, look-down coefficient and assigned preset and jammer
-  generation. An unreviewed radar or ECM record fails the import on purpose;
+  generation. A radar or ECM record with no reviewed assignment loads as an
+  unreviewed profile that never enables a flying channel (EQ-1, 2026-11-06);
   assign it explicitly in the [component guide](radar.md) rather than borrowing
   another aircraft's. Do not write aircraft-specific sensor code.
 - [ ] Keep ordinary free flight externally clean. Validate deliberate range and
@@ -386,7 +393,7 @@ quantity; the seeds add no default ammunition or mass. The report labels them
 PT pointer. Missing required seed definitions fail the import with a reason.
 
 With the imported development profile, run `cargo run --locked -p tore-app --
---validate-ordnance --no-audio` for all 36 reviewed retail aircraft. It checks
+--validate-ordnance --no-audio` for all 70 reviewed retail aircraft. It checks
 source compatibility coverage, default and older-load preservation, weapon/tank
 replacement, accepted-load restoration and lightweight multiplayer validation.
 The battery scenario is `menus-ordnance-availability`. This validates current
@@ -403,7 +410,7 @@ cargo run --locked -p tore-app -- --free-flight --aircraft rafale --researched-f
 The LHX exclusion only skips unrelated bundled media; adapt source selection as
 specified in [EXTRACTION](EXTRACTION.md). Register and document new CLI identities
 only after source review. The reviewed additions are `f14`, `a4e`, `x31`, `mig29`, `su27`, `mig21`,
-`su25`, `mig23`, `su35`, `f22` and `f22n`.
+`su25`, `mig23`, `su35`, `f22`, `f22n`, `mig25`, `f16a`, `mig31`, `m2000`, `f15e`, `gripen`, `f5e`, `mf1` and `tornado` (the last batch 5 key, reviewed and accepted 2026-11-11).
 For FA-only CLI extraction, exclude `swpatch.lib` and unrelated disc archives,
 as shown in the [acceptance record](baselines/aircraft-fa-expansion.md).
 

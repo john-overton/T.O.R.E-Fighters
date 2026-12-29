@@ -9,7 +9,8 @@
 //! `Control`, `AirGuidance`, `Command` and `Step` are per-tick inputs and
 //! outputs of `Sequence::step`, never held between ticks.
 
-use super::{GroundStart, Kind, Lift, Sequence};
+use super::pattern::{Leg, Pattern};
+use super::{FuelHold, GroundStart, Kind, Lift, Sequence};
 use crate::checkpoint::{Checkpoint, CheckpointError, Loader, Saver, invalid};
 
 crate::checkpoint_struct!(GroundStart { end, order } shared { runway });
@@ -58,7 +59,46 @@ crate::checkpoint_struct!(Sequence {
     ground_trim,
     lift,
     hover_heading,
+    pattern,
+    landing_fuel,
+    next_runway_check,
+    fuel_hold,
+    dumped_lbs,
 } shared { runway });
+
+crate::checkpoint_struct!(FuelHold {
+    landing_fuel_lbs,
+    centre,
+});
+
+crate::checkpoint_struct!(Pattern {
+    leg,
+    side,
+    offset_ft,
+    radius_ft,
+    height_ft,
+    cross_height_ft,
+    base_along_ft,
+    turn_along_ft,
+    bank_deg,
+    heavy,
+    gate_ft,
+    gate_judged,
+    runway_ft,
+    upwind_heading_deg,
+});
+
+crate::checkpoint_enum!(Leg {
+    Join = 0,
+    Entry = 1,
+    Crossover = 2,
+    Outbound = 3,
+    Downwind = 4,
+    Base = 5,
+    Intercept = 6,
+    Upwind = 7,
+    Crosswind = 8,
+});
 
 crate::checkpoint_enum!(Lift {
     Conventional = 0,

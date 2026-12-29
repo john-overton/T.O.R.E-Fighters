@@ -41,6 +41,7 @@ from pathlib import Path
 from battery import Scenario, Step
 from battery_scenarios import _replay_checks as rc
 from battery_scenarios._replay_record import sections
+from battery_scenarios.replay_views import PLAN as VIEWS_PLAN, VIEWS, digests
 
 ROOT = Path(__file__).resolve().parents[2]
 FORMAT_2 = ROOT / "crates" / "tore-replay" / "tests" / "golden" / "format2.tore-replay"
@@ -385,6 +386,122 @@ def harm_problems(work: Path, out: str, name: str, mode: str) -> list[str]:
     return problems
 
 
+# F117-9 (2026-11-15): the F-117A's bay release through a recording. The same laser pass as the
+# F-16C's, on the F-117's own IRADS spot, from the left bay station.
+F117_PASS = [*RUN, *COLUMN, "--aircraft", "f117", "--load", "PAVEWA3", "--station", "0", "--count", "1",
+             "--attack", "laser", *LASER_PASS]
+
+
+# The same pass flown by an AI wingman on the human lead's spot (a buddy laser), recorded: the AI's
+# bomb leaves the left bay with its doors open (BMB-AI, 2026-11-16: the AI opens them for the release,
+# and the recording carries the door device as it does for a human).
+F117_AI_PASS = [*RUN, *COLUMN, "--pilot", "ai", "--aircraft", "f117", "--load", "PAVEWA3", "--station", "0",
+                "--order", "engage-my-target", "--order-at", "3", "--seconds", "150"]
+
+
+def f117_ai_problems(work: Path, output: str) -> list[str]:
+    """The AI-flown F-117's recording replays as the run drew it, and holds one guided release from
+    the AI's station 0 at the fitted left bay mount; its recorded doors are shut at the start and read
+    0.95 or more at some tick (BMB-AI)."""
+    problems = []
+    if len(VERIFY.findall(output)) < 2:
+        problems.append("f117 (AI wingman): its recording does not replay as the run drew it (no second verify-render PASS)")
+    path = work / "log-f117-ai" / "log.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    ai = [r["id"] for r in rows if r.get("type") == "aircraft" and not r.get("human") and r.get("pt") == "F117.PT"]
+    if len(ai) != 1:
+        return problems + [f"f117 (AI wingman): {len(ai)} AI F-117s recorded, want 1"]
+    events_ = [r for r in rows if r.get("type") == "event"]
+    releases = [r for r in kind(events_, "weapon.release") if r.get("subject") == ai[0]]
+    if len(releases) != 1 or releases[0]["fields"].get("station") != 0 or releases[0]["fields"].get("delivery") != "guided":
+        problems.append(f"f117 (AI wingman): releases {[r['fields'] for r in releases]}, want one guided release from station 0")
+    left = [r["fields"] for r in kind(events_, "stores.station") if r.get("subject") == ai[0] and r["fields"].get("slot") == 0]
+    if not left or abs(left[0].get("x_ft", 0) + 3.0) > 1e-6 or left[0].get("location") != 0x83:
+        problems.append(f"f117 (AI wingman): its left bay station was recorded as {left[:1]}, want x -3.0, location 131")
+    bay = [r["devices"]["bay"] for r in rows if r.get("id") == ai[0] and isinstance(r.get("devices"), dict)]
+    if not bay or bay[0] != 0 or max(bay) < 0.95:
+        problems.append(
+            f"f117 (AI wingman): its doors were recorded first {bay[0] if bay else None}, widest {max(bay) if bay else None}; "
+            "want shut at the start and open (0.95 or more) for the release"
+        )
+    return problems
+
+
+def f117_problems(work: Path, output: str) -> list[str]:
+    """The recording replays as the run drew it; the bomb left the left bay on the IRADS spot; the
+    recorded doors were shut before and after and fully open at the release; the sensor views draw
+    the same twice and differ from each other."""
+    problems = verify_problems(output, "f117", 5_000) + f117_ai_problems(work, output)
+    path = work / "log-f117" / "log.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    aircraft = [r for r in rows if r.get("type") == "aircraft"]
+    if not aircraft or aircraft[0].get("pt") != "F117.PT":
+        problems.append(f"f117: the recorded aircraft is {aircraft[0].get('pt') if aircraft else None}, want F117.PT")
+    names = {r.get("source") for r in rows if r.get("type") == "weapon"}
+    if "PAVEWA3.JT" not in names:
+        problems.append(f"f117: the recorded weapons are {sorted(n for n in names if n)}, want PAVEWA3.JT")
+    events_ = [r for r in rows if r.get("type") == "event"]
+    releases = kind(events_, "weapon.release")
+    if len(releases) != 1 or releases[0]["fields"].get("delivery") != "guided" or releases[0]["fields"].get("station") != 0:
+        problems.append(f"f117: releases {[r['fields'] for r in releases]}, want one guided release from station 0")
+    guided = kind(events_, "weapon.guided", released=True)
+    if not guided or not guided[0]["fields"].get("own") or guided[0]["fields"].get("spot_owner") != 0:
+        problems.append(f"f117: the bomb did not follow the shooter's own spot: {[g['fields'] for g in guided]}")
+    # The bay station's place is in the recording: the left bay's mount 3.0 ft out (F117-5), the
+    # fitted magazine location, the GBU-27 shape.
+    stations = kind(events_, "stores.station")
+    left = [r["fields"] for r in stations if r["fields"].get("slot") == 0]
+    if not left or abs(left[0].get("x_ft", 0) + 3.0) > 1e-6 or left[0].get("location") != 0x83 \
+            or left[0].get("shape") != "GB27.SH":
+        problems.append(f"f117: the left bay station was recorded as {left[:1]}, want x -3.0, location 131, GB27.SH")
+    # The doors (the recorded device `bay`), five samples a second.
+    bay = [(r["t"], r["devices"]["bay"]) for r in rows if r.get("type") == "aircraft_state" or
+           (isinstance(r.get("devices"), dict) and "bay" in r["devices"])]
+    if releases and bay:
+        t = releases[0]["t"]
+        if bay[0][1] != 0 or bay[-1][1] != 0:
+            problems.append(f"f117: the doors were not shut at the start and end: {bay[0]}, {bay[-1]}")
+        near = [b for tt, b in bay if abs(tt - t) <= 0.4]
+        if not near or max(near) < 0.95:
+            problems.append(f"f117: the doors were not open at the release ({t} s): {near}")
+        far = [(tt, b) for tt, b in bay if b > 0 and not t - 3.0 <= tt <= t + 3.0]
+        if far:
+            problems.append(f"f117: the doors were open away from the release: {far[:3]}")
+    else:
+        problems.append("f117: no recorded bay device samples")
+    first, second = digests(work / "a"), digests(work / "b")
+    if len(first) != len(VIEWS) or len(second) != len(VIEWS):
+        return problems + [f"f117: stills written: {len(first)} and {len(second)}, want {len(VIEWS)} each"]
+    if first != second:
+        problems.append("f117: a sensor view differs between two draws of the same tick")
+    if len(set(first)) != len(first):
+        problems.append("f117: two views drew the same picture")
+    return problems
+
+
+def f117_scenario() -> Scenario:
+    return Scenario(
+        name="replay-a2g-f117",
+        lane="replay",
+        args=[*F117_PASS, "--record", "{work}/f117.tore-replay", "--verify-render"],
+        timeout=600,
+        expect=[r"a2g-run: done"],
+        then=[
+            Step(["--recording-log", "{work}/f117.tore-replay", "--out", "{work}/log-f117", "--rate", "5"], timeout=180),
+            Step(["python3", "-c", VIEWS_PLAN, "{work}/plan.txt"], app=False, timeout=30),
+            Step(["--replay-stills", "{work}/f117.tore-replay", "{work}/plan.txt", "{work}/a"], timeout=600),
+            Step(["--replay-stills", "{work}/f117.tore-replay", "{work}/plan.txt", "{work}/b"], timeout=600),
+            Step([*F117_AI_PASS, "--record", "{work}/f117-ai.tore-replay", "--verify-render"], timeout=600),
+            Step(["--recording-log", "{work}/f117-ai.tore-replay", "--out", "{work}/log-f117-ai", "--rate", "5"], timeout=180),
+        ],
+        check_work=f117_problems,
+        notes="F117-9: an F-117A's IRADS laser pass recorded, replayed tick for tick and read back: the GBU-27 leaves the "
+              "left bay (the fitted bay mount in the recording), the recorded doors open for the release and shut after "
+              "it, and the HUD camera and the four Sensor Views draw the same at a tick every time; then an AI F-117 wingman's "
+              "release on the lead's spot, recorded with its doors shut and replayed tick for tick.",
+    )
+
+
 def scenarios() -> list[Scenario]:
     steps: list[Step] = []
     index: dict[str, int] = {}
@@ -430,6 +547,253 @@ def scenarios() -> list[Scenario]:
         return problems
 
     outputs = [f"{name}.tore-replay" for name, _, _ in PASSES] + ["pack-again.tore-replay"]
+
+    # B2-9: a B-2's bay ripple (twelve Mk 82 from the left bay's grid, 0.5 s apart) recorded, replayed tick for
+    # tick with `--verify-render` (the stores of every aircraft compared each tick) and read back as twelve
+    # releases and outcomes, the station's count falling 32 to 20.
+    b2_args = [*RUN, "UKR", "QUCOL", "--attack", "release", "--from", "1", "--altitude", "20000", "--speed", "300", "--repeat", "12",
+               "--gap", "0.5", "--aircraft", "b2", "--station", "0", "--load", "MK82", "--count", "32",
+               "--record", "{work}/b2-ripple.tore-replay", "--verify-render"]
+
+    def b2_check(work: Path, output: str) -> list[str]:
+        problems = verify_problems(output, "the B-2 ripple", 3_000)
+        rows = events(work, "b2-ripple")
+        for name in ("weapon.release", "weapon.outcome"):
+            got = len(kind(rows, name))
+            if not 11 <= got <= 12:
+                problems.append(f"{got} {name} events for a ripple of 12 presses")
+        if len(kind(rows, "stores.items")) < 11:
+            problems.append("fewer stores.items entries than releases")
+        problems += rc.file_problems(work, "log-b2-ripple/log.jsonl", rc.check_jsonl)
+        return problems
+
+    # B52-9: a B-52's bay ripple (eight Mk 82 from the forward row, 0.5 s apart, the doors opened by the run) recorded,
+    # replayed tick for tick with `--verify-render` and read back as eight releases and outcomes, the row's count
+    # falling 9 to 1; the recorded bay device opens for the release and shuts after it.
+    b52_args = [*RUN, "UKR", "QUCOL", "--attack", "release", "--from", "1", "--altitude", "20000", "--speed", "300", "--repeat", "8",
+                "--gap", "0.5", "--aircraft", "b52", "--station", "2", "--load", "MK82", "--count", "9",
+                "--record", "{work}/b52-ripple.tore-replay", "--verify-render"]
+
+    def b52_check(work: Path, output: str) -> list[str]:
+        problems = verify_problems(output, "the B-52 ripple", 3_000)
+        rows = events(work, "b52-ripple")
+        for name in ("weapon.release", "weapon.outcome"):
+            got = len(kind(rows, name))
+            if got != 8:
+                problems.append(f"{got} {name} events for a ripple of 8 presses (BMB-AI2: the first press is held, not lost)")
+        if len(kind(rows, "stores.items")) < 8:
+            problems.append("fewer stores.items entries than releases")
+        # The recorded bay device (five samples a second): shut at the start, open through the ripple, shut after.
+        path = work / "log-b52-ripple" / "log.jsonl"
+        rows_all = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        bay = [(r["t"], r["devices"]["bay"]) for r in rows_all
+               if r.get("id") == 0 and isinstance(r.get("devices"), dict) and "bay" in r["devices"]]
+        releases = [r["t"] for r in kind(rows, "weapon.release")]
+        if not bay or not releases:
+            problems.append("the B-52 ripple: no recorded bay device samples or no release")
+        else:
+            if bay[0][1] != 0 or bay[-1][1] != 0:
+                problems.append(f"the B-52 ripple: the doors were not shut at the start and end: {bay[0]}, {bay[-1]}")
+            for t in releases:
+                near = [b for tt, b in bay if abs(tt - t) <= 0.4]
+                if not near or max(near) < 0.95:
+                    problems.append(f"the B-52 ripple: the doors were not open at the release at {t} s: {near}")
+                    break
+        problems += rc.file_problems(work, "log-b52-ripple/log.jsonl", rc.check_jsonl)
+        return problems
+
+    # B1B-9: a B-1B's bay ripple (eight Mk 82 from the forward row, 0.5 s apart, 0.1 s presses, the doors opened by
+    # the run) recorded, replayed tick for tick with `--verify-render` and read back as eight releases and outcomes,
+    # the row's count falling 20 to 12; the recorded bay device opens for the release and shuts after it. The 0.1 s
+    # hold stays: a one-tick tap 0.5 s apart still loses a press to the release interval (6 of 8 now, 5 of 8
+    # before BMB-AI2), which is not the doors' loss. B1B-9 accepted 7 or 8 because the first press was spent
+    # opening the doors; BMB-AI2 holds a press made while the doors open, so the run gives all eight and the
+    # scenario pins exactly eight (round 7, 2026-11-16).
+    b1b_args = [*RUN, "UKR", "QUCOL", "--attack", "release", "--from", "1", "--altitude", "20000", "--speed", "300", "--repeat", "8",
+                "--hold", "0.1", "--gap", "0.5", "--aircraft", "b1b", "--station", "0", "--load", "MK82", "--count", "20",
+                "--record", "{work}/b1b-ripple.tore-replay", "--verify-render"]
+
+    def b1b_check(work: Path, output: str) -> list[str]:
+        problems = verify_problems(output, "the B-1B ripple", 3_000)
+        rows = events(work, "b1b-ripple")
+        for name in ("weapon.release", "weapon.outcome"):
+            got = len(kind(rows, name))
+            if got != 8:
+                problems.append(f"{got} {name} events for a ripple of 8 presses, want 8 (BMB-AI2: no press is lost while the doors open)")
+        if len(kind(rows, "stores.items")) < 8:
+            problems.append("fewer stores.items entries than releases")
+        path = work / "log-b1b-ripple" / "log.jsonl"
+        rows_all = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        bay = [(r["t"], r["devices"]["bay"]) for r in rows_all
+               if r.get("id") == 0 and isinstance(r.get("devices"), dict) and "bay" in r["devices"]]
+        releases = [r["t"] for r in kind(rows, "weapon.release")]
+        if not bay or not releases:
+            problems.append("the B-1B ripple: no recorded bay device samples or no release")
+        else:
+            if bay[0][1] != 0 or bay[-1][1] != 0:
+                problems.append(f"the B-1B ripple: the doors were not shut at the start and end: {bay[0]}, {bay[-1]}")
+            for t in releases:
+                near = [b for tt, b in bay if abs(tt - t) <= 0.4]
+                if not near or max(near) < 0.95:
+                    problems.append(f"the B-1B ripple: the doors were not open at the release at {t} s: {near}")
+                    break
+        problems += rc.file_problems(work, "log-b1b-ripple/log.jsonl", rc.check_jsonl)
+        return problems
+
+    # T160-9: a Tu-160's bay ripple (six Mk 82 from the forward row, 0.5 s apart, the doors opened by the run) recorded,
+    # replayed tick for tick with `--verify-render` and read back as six releases and outcomes; the recorded bay device
+    # opens for the release and shuts after it.
+    tu160_args = [*RUN, "UKR", "QUCOL", "--attack", "release", "--from", "1", "--altitude", "20000", "--speed", "300", "--repeat", "6",
+                  "--gap", "0.5", "--aircraft", "tu160", "--station", "0", "--load", "MK82", "--count", "6",
+                  "--record", "{work}/tu160-ripple.tore-replay", "--verify-render"]
+
+    def tu160_check(work: Path, output: str) -> list[str]:
+        problems = verify_problems(output, "the Tu-160 ripple", 3_000)
+        rows = events(work, "tu160-ripple")
+        for name in ("weapon.release", "weapon.outcome"):
+            got = len(kind(rows, name))
+            if not 5 <= got <= 6:
+                problems.append(f"{got} {name} events for a ripple of 6 presses")
+        if len(kind(rows, "stores.items")) < 5:
+            problems.append("fewer stores.items entries than releases")
+        path = work / "log-tu160-ripple" / "log.jsonl"
+        rows_all = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        bay = [(r["t"], r["devices"]["bay"]) for r in rows_all
+               if r.get("id") == 0 and isinstance(r.get("devices"), dict) and "bay" in r["devices"]]
+        releases = [r["t"] for r in kind(rows, "weapon.release")]
+        if not bay or not releases:
+            problems.append("the Tu-160 ripple: no recorded bay device samples or no release")
+        else:
+            if bay[0][1] != 0 or bay[-1][1] != 0:
+                problems.append(f"the Tu-160 ripple: the doors were not shut at the start and end: {bay[0]}, {bay[-1]}")
+            for t in releases:
+                near = [b for tt, b in bay if abs(tt - t) <= 0.4]
+                if not near or max(near) < 0.95:
+                    problems.append(f"the Tu-160 ripple: the doors were not open at the release at {t} s: {near}")
+                    break
+        problems += rc.file_problems(work, "log-tu160-ripple/log.jsonl", rc.check_jsonl)
+        return problems
+
+    # F111-9: an F-111F's pylon ripple (four Mk 82 from the outer pylon pair, row 7, 0.5 s apart at 650 knots with the
+    # wing held at 26 degrees by those very stores) recorded, replayed tick for tick with `--verify-render` (the stores
+    # of every aircraft compared each tick, the swing spec the host gives the racks among them) and read back as four
+    # releases and outcomes, the station's count falling 4 to 0. (The bay row cannot be flown by hand: its Mk 82 are
+    # 100 lb over the maximum takeoff weight the default tank leaves; the bay is `ai-strike-f111-bay` and
+    # `net-a2g-stores-f111`.)
+    f111_args = [*RUN, "UKR", "QUCOL", "--attack", "release", "--from", "1", "--altitude", "3000", "--speed", "650", "--repeat", "4",
+                 "--gap", "0.5", "--aircraft", "f111", "--station", "2", "--load", "MK82", "--count", "4",
+                 "--record", "{work}/f111-ripple.tore-replay", "--verify-render"]
+
+    def f111_check(work: Path, output: str) -> list[str]:
+        problems = verify_problems(output, "the F-111F ripple", 2_000)
+        rows = events(work, "f111-ripple")
+        for name in ("weapon.release", "weapon.outcome"):
+            got = len(kind(rows, name))
+            if not 3 <= got <= 4:
+                problems.append(f"{got} {name} events for a ripple of 4 presses")
+        if len(kind(rows, "stores.items")) < 3:
+            problems.append("fewer stores.items entries than releases")
+        problems += rc.file_problems(work, "log-f111-ripple/log.jsonl", rc.check_jsonl)
+        return problems
+
+    # T26-9: a Tu-26's bay ripple (eight Mk 82 in the belly bay row, 0.5 s apart, the doors opened by the run)
+    # recorded, replayed tick for tick with `--verify-render` and read back as eight releases and outcomes; the
+    # recorded bay device opens for the release and shuts after it. T26-9 pressed ten times for the eight (the
+    # doors' held-press loss and the release interval's cost two) and accepted 7 or 8; BMB-AI2 holds a press made
+    # while the doors open, so ten presses give all eight and the scenario pins exactly eight (round 7,
+    # 2026-11-16). Eight one-tick presses 0.5 s apart still give seven (the release interval, not the doors).
+    tu26_args = [*RUN, "UKR", "QUCOL", "--attack", "release", "--from", "1", "--altitude", "20000", "--speed", "300", "--repeat", "10",
+                 "--gap", "0.5", "--aircraft", "tu26", "--station", "4", "--load", "MK82", "--count", "8",
+                 "--record", "{work}/tu26-ripple.tore-replay", "--verify-render"]
+
+    def tu26_check(work: Path, output: str) -> list[str]:
+        problems = verify_problems(output, "the Tu-26 ripple", 3_000)
+        rows = events(work, "tu26-ripple")
+        # The bombs' own weapon (0): a surface weapon's miss (weapon 1) is in the log too.
+        for name in ("weapon.release", "weapon.outcome"):
+            got = len(kind(rows, name, weapon=0))
+            if got != 8:
+                problems.append(f"{got} {name} events for a ripple of 10 presses on 8 bombs, want 8 (BMB-AI2: no press is lost while the doors open)")
+        if len(kind(rows, "stores.items")) < 8:
+            problems.append("fewer stores.items entries than releases")
+        path = work / "log-tu26-ripple" / "log.jsonl"
+        rows_all = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        bay = [(r["t"], r["devices"]["bay"]) for r in rows_all
+               if r.get("id") == 0 and isinstance(r.get("devices"), dict) and "bay" in r["devices"]]
+        releases = [r["t"] for r in kind(rows, "weapon.release")]
+        if not bay or not releases:
+            problems.append("the Tu-26 ripple: no recorded bay device samples or no release")
+        else:
+            if bay[0][1] != 0 or bay[-1][1] != 0:
+                problems.append(f"the Tu-26 ripple: the doors were not shut at the start and end: {bay[0]}, {bay[-1]}")
+            for t in releases:
+                near = [b for tt, b in bay if abs(tt - t) <= 0.4]
+                if not near or max(near) < 0.95:
+                    problems.append(f"the Tu-26 ripple: the doors were not open at the release at {t} s: {near}")
+                    break
+        problems += rc.file_problems(work, "log-tu26-ripple/log.jsonl", rc.check_jsonl)
+        return problems
+
+    # T95-9: a Tu-95's bay ripple (six Mk 82 from the belly bay, 0.5 s apart, the doors opened by the run) recorded,
+    # replayed tick for tick with `--verify-render` and read back as six releases and outcomes, the row's count
+    # falling 6 to 1; the recorded bay device opens for the release and shuts after it.
+    tu95_args = [*RUN, "UKR", "QUCOL", "--attack", "release", "--from", "1", "--altitude", "20000", "--speed", "300", "--repeat", "6",
+                 "--gap", "0.5", "--aircraft", "tu95", "--station", "3", "--load", "MK82", "--count", "6",
+                 "--record", "{work}/tu95-ripple.tore-replay", "--verify-render"]
+
+    def tu95_check(work: Path, output: str) -> list[str]:
+        problems = verify_problems(output, "the Tu-95 ripple", 3_000)
+        rows = events(work, "tu95-ripple")
+        for name in ("weapon.release", "weapon.outcome"):
+            got = len(kind(rows, name))
+            if not 5 <= got <= 6:
+                problems.append(f"{got} {name} events for a ripple of 6 presses")
+        if len(kind(rows, "stores.items")) < 5:
+            problems.append("fewer stores.items entries than releases")
+        # The recorded bay device (five samples a second): shut at the start, open through the ripple, shut after.
+        path = work / "log-tu95-ripple" / "log.jsonl"
+        rows_all = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        bay = [(r["t"], r["devices"]["bay"]) for r in rows_all
+               if r.get("id") == 0 and isinstance(r.get("devices"), dict) and "bay" in r["devices"]]
+        releases = [r["t"] for r in kind(rows, "weapon.release")]
+        if not bay or not releases:
+            problems.append("the Tu-95 ripple: no recorded bay device samples or no release")
+        else:
+            if bay[0][1] != 0 or bay[-1][1] != 0:
+                problems.append(f"the Tu-95 ripple: the doors were not shut at the start and end: {bay[0]}, {bay[-1]}")
+            for t in releases:
+                near = [b for tt, b in bay if abs(tt - t) <= 0.4]
+                if not near or max(near) < 0.95:
+                    problems.append(f"the Tu-95 ripple: the doors were not open at the release at {t} s: {near}")
+                    break
+        problems += rc.file_problems(work, "log-tu95-ripple/log.jsonl", rc.check_jsonl)
+        return problems
+
+    # SU34-9: a Su-34's ripple (four Mk 82 from the wing row's pylons, 0.5 s apart: the outer pair, left then right,
+    # then the middle pair) recorded, replayed tick for tick with `--verify-render` and read back as four releases and
+    # outcomes, the row's count falling 4 to 0. The Su-34 has no bay, so the recorded bay device never leaves shut.
+    su34_args = [*RUN, "UKR", "QUCOL", "--attack", "release", "--from", "1", "--altitude", "5000", "--speed", "420",
+                 "--repeat", "4", "--gap", "0.5", "--aircraft", "su34", "--station", "2", "--load", "MK82",
+                 "--count", "4", "--record", "{work}/su34-ripple.tore-replay", "--verify-render"]
+
+    def su34_check(work: Path, output: str) -> list[str]:
+        problems = verify_problems(output, "the Su-34 ripple", 3_000)
+        rows = events(work, "su34-ripple")
+        for name in ("weapon.release", "weapon.outcome"):
+            got = len(kind(rows, name))
+            if not 3 <= got <= 4:
+                problems.append(f"{got} {name} events for a ripple of 4 presses")
+        if len(kind(rows, "stores.items")) < 3:
+            problems.append("fewer stores.items entries than releases")
+        path = work / "log-su34-ripple" / "log.jsonl"
+        rows_all = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+        bay = [r["devices"]["bay"] for r in rows_all
+               if r.get("id") == 0 and isinstance(r.get("devices"), dict) and "bay" in r["devices"]]
+        if any(b > 0.05 for b in bay):
+            problems.append(f"the Su-34 ripple: a bay device opened on a jet with no bay: {max(bay)}")
+        problems += rc.file_problems(work, "log-su34-ripple/log.jsonl", rc.check_jsonl)
+        return problems
+
     return [
         Scenario(
             name="replay-a2g",
@@ -441,5 +805,110 @@ def scenarios() -> list[Scenario]:
             then=steps,
             check_work=check,
             notes="bombs, rockets, lasers, JDAMs and HARMs recorded, replayed tick for tick and read back as events",
-        )
+        ),
+        f117_scenario(),
+        Scenario(
+            name="replay-a2g-b2-ripple",
+            lane="replay",
+            args=b2_args,
+            timeout=300,
+            expect=[r"a2g-run: done"],
+            outputs=["b2-ripple.tore-replay"],
+            then=[Step(["--recording-log", "{work}/b2-ripple.tore-replay", "--out", "{work}/log-b2-ripple", "--rate", "5"],
+                       timeout=300)],
+            check_work=b2_check,
+            notes="A B-2 bay ripple (twelve Mk 82 from the left bay grid) recorded, replayed tick for tick and read back "
+                  "as twelve releases and outcomes (B2-9).",
+        ),
+        Scenario(
+            name="replay-a2g-b52-ripple",
+            lane="replay",
+            args=b52_args,
+            timeout=300,
+            expect=[r"a2g-run: done"],
+            outputs=["b52-ripple.tore-replay"],
+            then=[Step(["--recording-log", "{work}/b52-ripple.tore-replay", "--out", "{work}/log-b52-ripple", "--rate", "5"],
+                       timeout=300)],
+            check_work=b52_check,
+            notes="A B-52 bay ripple (eight Mk 82 from the forward bay row) recorded, replayed tick for tick and read back "
+                  "as eight releases and outcomes (B52-9).",
+        ),
+        Scenario(
+            name="replay-a2g-b1b-ripple",
+            lane="replay",
+            args=b1b_args,
+            timeout=300,
+            expect=[r"a2g-run: done"],
+            outputs=["b1b-ripple.tore-replay"],
+            then=[Step(["--recording-log", "{work}/b1b-ripple.tore-replay", "--out", "{work}/log-b1b-ripple", "--rate", "5"],
+                       timeout=300)],
+            check_work=b1b_check,
+            notes="A B-1B bay ripple (eight Mk 82 from the forward bay row) recorded, replayed tick for tick and read back "
+                  "as eight releases and outcomes (B1B-9).",
+        ),
+        Scenario(
+            name="replay-a2g-tu160-ripple",
+            lane="replay",
+            args=tu160_args,
+            timeout=300,
+            expect=[r"a2g-run: done"],
+            outputs=["tu160-ripple.tore-replay"],
+            then=[Step(["--recording-log", "{work}/tu160-ripple.tore-replay", "--out", "{work}/log-tu160-ripple", "--rate", "5"],
+                       timeout=300)],
+            check_work=tu160_check,
+            notes="A Tu-160 bay ripple (six Mk 82 from the forward bay row) recorded, replayed tick for tick and read back "
+                  "as six releases and outcomes (T160-9).",
+        ),
+        Scenario(
+            name="replay-a2g-f111-ripple",
+            lane="replay",
+            args=f111_args,
+            timeout=300,
+            expect=[r"a2g-run: done"],
+            outputs=["f111-ripple.tore-replay"],
+            then=[Step(["--recording-log", "{work}/f111-ripple.tore-replay", "--out", "{work}/log-f111-ripple", "--rate", "5"],
+                       timeout=300)],
+            check_work=f111_check,
+            notes="An F-111F pylon ripple (four Mk 82 from the outer pylon pair at 650 knots, the wing held at 26 degrees "
+                  "by those stores) recorded, replayed tick for tick and read back as four releases and outcomes (F111-9).",
+        ),
+        Scenario(
+            name="replay-a2g-tu26-ripple",
+            lane="replay",
+            args=tu26_args,
+            timeout=300,
+            expect=[r"a2g-run: done"],
+            outputs=["tu26-ripple.tore-replay"],
+            then=[Step(["--recording-log", "{work}/tu26-ripple.tore-replay", "--out", "{work}/log-tu26-ripple", "--rate", "5"],
+                       timeout=300)],
+            check_work=tu26_check,
+            notes="A Tu-26 bay ripple (eight Mk 82 in the belly bay row) recorded, replayed tick for tick and read back "
+                  "as eight releases and outcomes, the belly doors open for them (T26-9).",
+        ),
+        Scenario(
+            name="replay-a2g-tu95-ripple",
+            lane="replay",
+            args=tu95_args,
+            timeout=300,
+            expect=[r"a2g-run: done"],
+            outputs=["tu95-ripple.tore-replay"],
+            then=[Step(["--recording-log", "{work}/tu95-ripple.tore-replay", "--out", "{work}/log-tu95-ripple", "--rate", "5"],
+                       timeout=300)],
+            check_work=tu95_check,
+            notes="A Tu-95 bay ripple (six Mk 82 from the belly bay) recorded, replayed tick for tick and read back "
+                  "as six releases and outcomes (T95-9).",
+        ),
+        Scenario(
+            name="replay-a2g-su34-ripple",
+            lane="replay",
+            args=su34_args,
+            timeout=300,
+            expect=[r"a2g-run: done"],
+            outputs=["su34-ripple.tore-replay"],
+            then=[Step(["--recording-log", "{work}/su34-ripple.tore-replay", "--out", "{work}/log-su34-ripple", "--rate", "5"],
+                       timeout=300)],
+            check_work=su34_check,
+            notes="A Su-34 ripple (four Mk 82 from the wing row's pylons) recorded, replayed tick for tick and read "
+                  "back as four releases and outcomes, with no bay device moving (SU34-9).",
+        ),
     ]

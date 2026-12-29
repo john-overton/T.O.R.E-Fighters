@@ -317,6 +317,15 @@ impl Ordnance {
         self.message = Some(words);
         true
     }
+    /// The weapons the page's catalog offers this load (flight support and
+    /// the station rules applied), for the loaded-performance probe.
+    pub(crate) fn catalog_weapons(&self) -> &[Weapon] {
+        &self.catalog
+    }
+    /// The external tanks the page's catalog offers this load.
+    pub(crate) fn catalog_tanks(&self) -> &[tore_sim::combat::live::TankStore] {
+        &self.tank_catalog
+    }
     /// Whether the lobby's page may use Cheat loading.
     pub fn cheat_allowed(&self) -> bool {
         !self.lobby || self.lobby_cheat
@@ -1289,7 +1298,7 @@ impl Ordnance {
                     designator_card(
                         &mut c,
                         &self.sprites,
-                        &self.designator_catalog[index],
+                        &self.named_pod(&self.designator_catalog[index]),
                         (x, y),
                         self.selected == Some(CatalogEntry::Designator(index)),
                         if self.selected == Some(CatalogEntry::Designator(index)) {
@@ -1400,7 +1409,7 @@ impl Ordnance {
                 designator_card(
                     &mut c,
                     &self.sprites,
-                    pod,
+                    &self.named_pod(pod),
                     (x + 3, y + 14),
                     self.station == index,
                     // A pod on a station blinks its box between red and yellow.
@@ -1683,6 +1692,14 @@ pub fn sensor_helper(loadout: &Loadout, pods: bool) -> Option<String> {
     let Some(sensor) = loadout.configuration.sight else {
         return pods.then(|| "No built-in designator: hang a Pave Spike pod to lase.".to_string());
     };
+    // The F-117's turret has its own name (F117-7, decision 26): the line
+    // says IRADS, whatever the shared gimbal rule calls its record.
+    if let Some(names) = loadout.configuration.aircraft.sensor_names() {
+        return Some(format!(
+            "Built-in {}: no pod needed for laser ordnance.",
+            names.sight
+        ));
+    }
     let (what, needs) = if sensor.laser {
         ("laser designator", "laser ordnance")
     } else {
@@ -1795,6 +1812,23 @@ fn guidance(w: &Weapon) -> &'static str {
             1 => "laser",
             _ => "",
         },
+    }
+}
+/// The name the page shows for a designator pod: the record's own ("Pave
+/// Spike"), or the aircraft's own for a pod it calls something else (the
+/// F-111F's bay pod is its Pave Tack, F111-7; text only).
+fn pod_name(aircraft: tore_formats::aircraft::AircraftId, pod: &DesignatorStore) -> String {
+    aircraft
+        .sensor_names()
+        .map_or_else(|| pod.name.clone(), |names| names.pod.to_owned())
+}
+impl Ordnance {
+    /// `pod` with the name the page shows for it on this aircraft ([`pod_name`]).
+    fn named_pod(&self, pod: &DesignatorStore) -> DesignatorStore {
+        DesignatorStore {
+            name: pod_name(self.loadout.configuration.aircraft, pod),
+            ..pod.clone()
+        }
     }
 }
 /// A laser designator pod's card: its name, its weight and "laser" in the
@@ -2259,10 +2293,11 @@ pub fn validate_sources(
                 }
                 let gun_station =
                     &gun.state.own().configuration().stations[gun.state.own().selected];
+                let (gun_launcher, gun_mount) = gun_station.gun_view(&launcher);
                 let pipper = tore_sim::combat::gunsight::solve(
                     &gun_station.weapon,
-                    &launcher,
-                    gun_station.gun_mount(),
+                    &gun_launcher,
+                    gun_mount,
                     None,
                 )?
                 .ok_or_else(|| format!("{id:?}: imported gun has no 1000-foot sight solution"))?;
@@ -2520,6 +2555,13 @@ fn check_station_transfer(
         };
         available.min(step)
     };
+    // A bay holds one of its two rows (the B-2's): a drag into a row whose
+    // other row would keep stores is refused, so nothing moves and nothing
+    // is lost. Taking a row's last stores into its own bay's other row moves.
+    let moved = match before.bay_alternative(target) {
+        Some(other) if before.quantities[other] > if other == source { moved } else { 0 } => 0,
+        _ => moved,
+    };
     let mut expected = LoadoutSpec::of(before);
     if expected.stations[target].quantity != 0 {
         return Err("station transfer probe needs an empty weapon destination".into());
@@ -2574,6 +2616,70 @@ fn validate_dragging(load: &Loadout, data: &BTreeMap<String, Vec<u8>>) -> AppRes
     source_catalog_drag(&mut ui, source, weapon, &mut pixels)?;
     // Isolate weapon conservation from deliberate replacement of a tank.
     ui.loadout.clear_tanks()?;
+    let (checked, skipped) = sweep_station_transfers(&mut ui, load, source, weapon, &mut pixels)?;
+    println!(
+        "{}: {checked} station transfers checked, {skipped} cross-page transfers skipped",
+        load.aircraft.label()
+    );
+    // The bay rows (2026-12-19): the first external row above never reaches a
+    // bomber's bays (the B-52's is its pylon Harpoon row, which fits no other
+    // station, so it checked none), so every editable bay row with a mount
+    // (`bays::station`) is swept as a source too, loaded through the catalog
+    // first when it starts empty. A bay drag the page refuses (into a B-2 bay
+    // row whose other row keeps stores) is checked as refused.
+    let editable = load.editable_stations();
+    for (row, slot) in load
+        .configuration
+        .hardpoint_slots
+        .iter()
+        .enumerate()
+        .filter_map(|(row, slot)| Some((row, (*slot)?)))
+    {
+        if slot == source
+            || tore_sim::combat::bays::station(load.aircraft, row).is_none()
+            || !editable.iter().any(|station| station.weapon == Some(slot))
+        {
+            continue;
+        }
+        let weapon = &load.configuration.stations[slot].weapon;
+        let mut ui = Ordnance::new(load.clone(), data)?;
+        if !ui
+            .catalog
+            .iter()
+            .any(|offered| offered.source == weapon.source)
+        {
+            println!(
+                "{}: bay row {row} ({}) is not on the catalog, its transfers skipped",
+                load.aircraft.label(),
+                weapon.source
+            );
+            continue;
+        }
+        if ui.loadout.quantities[slot] == 0 {
+            source_catalog_drag(&mut ui, slot, weapon, &mut pixels)?;
+        }
+        ui.loadout.clear_tanks()?;
+        let (checked, skipped) = sweep_station_transfers(&mut ui, load, slot, weapon, &mut pixels)?;
+        println!(
+            "{}: bay row {row}: {checked} station transfers checked, {skipped} cross-page transfers skipped",
+            load.aircraft.label()
+        );
+    }
+    Ok(())
+}
+
+/// Drag one step of `source`'s stores onto every other station that can take
+/// `weapon`, each from the loadout `ui` holds now with that station emptied,
+/// and check what moved ([`check_station_transfer`]). Returns the transfers
+/// checked and the ones skipped because the two stations are on different
+/// pages.
+fn sweep_station_transfers(
+    ui: &mut Ordnance,
+    load: &Loadout,
+    source: usize,
+    weapon: &Weapon,
+    pixels: &mut [u8],
+) -> AppResult<(usize, usize)> {
     let filled = ui.loadout.clone();
     let mut checked = 0;
     let mut skipped = 0;
@@ -2584,9 +2690,9 @@ fn validate_dragging(load: &Loadout, data: &BTreeMap<String, Vec<u8>>) -> AppRes
         ui.loadout.quantities[target] = 0;
         ui.loadout.refresh_equipment()?;
         let before = ui.loadout.clone();
-        let from = source_station_point(&mut ui, source, &mut pixels)?;
+        let from = source_station_point(ui, source, pixels)?;
         let source_page = ui.station_page;
-        let to = source_station_point(&mut ui, target, &mut pixels)?;
+        let to = source_station_point(ui, target, pixels)?;
         // Only the visible page has hit targets. Report skipped pairs rather
         // than allowing the first cross-page target to end the aircraft's sweep.
         if ui.station_page != source_page {
@@ -2620,11 +2726,7 @@ fn validate_dragging(load: &Loadout, data: &BTreeMap<String, Vec<u8>>) -> AppRes
         );
         checked += 1;
     }
-    println!(
-        "{}: {checked} station transfers checked, {skipped} cross-page transfers skipped",
-        load.aircraft.label()
-    );
-    Ok(())
+    Ok((checked, skipped))
 }
 
 fn validate_removed_stores(
@@ -2872,6 +2974,7 @@ mod tests {
                     store: Some(if i == 2 { "M61.JT" } else { "AIM9M.JT" }.into()),
                     count: if i == 2 { 500 } else { 4 },
                     weight_class: 0,
+                    slew: [0; 4],
                 })
                 .collect(),
         };
@@ -3002,6 +3105,7 @@ mod tests {
             store: Some(tank.source.clone()),
             count: 2,
             weight_class: 0,
+            slew: [0; 4],
         }];
         ui.loadout.configuration.refresh_tanks().unwrap();
         ui.tanks = vec![tank];
@@ -3055,6 +3159,7 @@ mod tests {
                     store: Some(tank.source.clone()),
                     count: 2,
                     weight_class: 0,
+                    slew: [0; 4],
                 }
             };
             ui.loadout.tank_hardpoints.push(source);
@@ -3555,6 +3660,53 @@ mod tests {
         let mut split = single.clone();
         split.quantities = vec![0, 1, 500];
         assert!(check_station_transfer(&single, &split, 0, 1).is_err());
+    }
+    /// 0.2.3 release blocker (2026-12-19): dragging a store from a loaded B-2
+    /// bay row into the other row of the same bay emptied the source row, so
+    /// `--validate-creator` saw 31 of 32 Mk 82 vanish. A bay holds one of its
+    /// rows, so that drag is refused, unless it takes the row's last store. A
+    /// drag into a row whose bay partner is another loaded station is refused
+    /// too, so that station keeps its stores.
+    #[test]
+    fn a_drag_into_a_b2_bay_row_never_empties_the_other_row() {
+        use tore_formats::aircraft::AircraftId;
+        // `B2.PT` rows 5 and 7 share the left bay, 6 and 8 the right; row 3 has
+        // no bay partner. Slots 0, 1 and 2 sit on the three listed rows.
+        for (rows, supply, expected, refused) in [
+            ([5, 7, 6], 3, [3, 0, 500], true),
+            ([5, 7, 6], 1, [0, 1, 500], false),
+            ([5, 8, 6], 3, [3, 0, 500], true),
+            ([5, 6, 3], 3, [2, 1, 500], false),
+        ] {
+            let mut ui = fixture();
+            ui.loadout.aircraft = AircraftId::B2;
+            ui.loadout.configuration.aircraft = AircraftId::B2;
+            let mut slots = vec![None; 9];
+            for (slot, row) in rows.into_iter().enumerate() {
+                slots[row] = Some(slot);
+            }
+            ui.loadout.configuration.hardpoint_slots = slots;
+            ui.loadout.quantities[0] = supply;
+            let before = ui.loadout.clone();
+            let mut pixels = vec![0; WIDTH * HEIGHT * 4];
+            let from = source_station_point(&mut ui, 0, &mut pixels).unwrap();
+            let to = source_station_point(&mut ui, 1, &mut pixels).unwrap();
+            drag(&mut ui, from, to);
+            assert_eq!(ui.loadout.quantities, expected, "rows {rows:?}, {supply}");
+            assert_eq!(ui.message.is_some(), refused, "rows {rows:?}, {supply}");
+            assert_eq!(
+                check_station_transfer(&before, &ui.loadout, 0, 1).unwrap(),
+                expected[1],
+                "rows {rows:?}, {supply}"
+            );
+            // The old outcome, the source row emptied for one moved store,
+            // stays a failure of the creator check.
+            if refused {
+                let mut lost = before.clone();
+                lost.quantities = vec![0, 1, if rows[1] == 8 { 0 } else { 500 }];
+                assert!(check_station_transfer(&before, &lost, 0, 1).is_err());
+            }
+        }
     }
     const AIM9M_WORDS: &str = "Not everyone has the AIM-9M: Hawk's game has no AIM-9M.";
     #[test]
@@ -4380,6 +4532,39 @@ mod tests {
             for pods in [false, true] {
                 assert_eq!(sensor_helper(&ui.loadout, pods).as_deref(), Some(words));
             }
+        }
+        // F117-7: the F-117's turret has its own name, whatever the gimbal.
+        let own = ui.loadout.configuration.aircraft;
+        ui.loadout.configuration.aircraft = tore_formats::aircraft::AircraftId::F117;
+        for gimbal in [CONE, Gimbal::Hemisphere] {
+            ui.loadout.configuration.sight = Some(sensor(true, gimbal));
+            assert_eq!(
+                sensor_helper(&ui.loadout, false).as_deref(),
+                Some("Built-in IRADS: no pod needed for laser ordnance.")
+            );
+        }
+        // F111-7: the F-111F's laser and FLIR pair is its Pave Tack.
+        ui.loadout.configuration.aircraft = tore_formats::aircraft::AircraftId::F111;
+        for gimbal in [CONE, Gimbal::Hemisphere] {
+            ui.loadout.configuration.sight = Some(sensor(true, gimbal));
+            assert_eq!(
+                sensor_helper(&ui.loadout, false).as_deref(),
+                Some("Built-in PAVE TACK: no pod needed for laser ordnance.")
+            );
+        }
+        ui.loadout.configuration.aircraft = own;
+    }
+    /// F111-7: the F-111F's bay pod reads "Pave Tack" on the page whatever
+    /// the record calls it; every other aircraft shows the record's name.
+    #[test]
+    fn the_f111s_bay_pod_is_named_pave_tack_on_the_page() {
+        use tore_formats::aircraft::AircraftId;
+        let ui = with_pod_station();
+        let pod = ui.designators.first().expect("the fixture's pod");
+        assert_eq!(pod.name, "Pave Spike");
+        assert_eq!(pod_name(AircraftId::F111, pod), "Pave Tack");
+        for id in [AircraftId::F16C, AircraftId::F15E, AircraftId::B2] {
+            assert_eq!(pod_name(id, pod), "Pave Spike", "{id:?}");
         }
     }
     /// The first and last row of `ink` in the page's pixels, and whether any

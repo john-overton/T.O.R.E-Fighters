@@ -15,6 +15,7 @@ fn launcher() -> Launcher {
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     }
 }
 fn gunship() -> State {

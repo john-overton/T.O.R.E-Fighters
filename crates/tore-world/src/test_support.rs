@@ -59,6 +59,7 @@ fn base_profile() -> Aircraft {
         object: BTreeMap::new(),
         hardpoints: vec![],
         sounds: BTreeMap::new(),
+        ai_script: None,
         envelopes: (-2..=6)
             .map(|g| Envelope {
                 g,
@@ -366,7 +367,9 @@ pub fn combat_fixture(guided: bool) -> live::State {
             ecm_hardpoint: Some(2),
             aircraft: AircraftId::F18,
             strike_class: tore_sim::models::strike_class::StrikeClass::Fighter,
+            behavior_family: tore_sim::ai::controller::BehaviorFamily::FighterStrike,
             stations: vec![Station {
+                slew: Default::default(),
                 weapon: w,
                 mount: [0.; 3],
                 count: 11,
@@ -390,10 +393,14 @@ pub fn combat_fixture(guided: bool) -> live::State {
                 infrared: None,
                 visual: None,
                 jammer: None,
+                unreviewed_radar: None,
+                unreviewed_jammer: None,
                 signature: sensors::SignatureProfile::default(),
             },
             sight: None,
             designator_pods: vec![],
+            fixed_pods: vec![],
+            wing_sweep: None,
         },
         true,
     )

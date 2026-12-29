@@ -19,6 +19,424 @@ use tore_input::{PilotCommand, PilotInput, Switch};
 /// Fitted heading-error response horizon; see the input-only control spec.
 pub const BANK_COMMAND_LEAD_SECONDS: f64 = 1.0;
 
+/// Flat rudder turns (opinionated, T.O.R.E, John, 2026-12-21; the numbers
+/// are fitted, agent): the share of full pedal a flat turn may use. Full
+/// pedal holds a slip of about 5 degrees (6 for the heavies' weaker
+/// weathercock) and turns the path 3.7 degrees a second (4.6).
+pub const FLAT_TURN_PEDAL: f64 = 1.0;
+/// Flat rudder turns: the error is turned out over this many seconds, so the
+/// rudder's band, the error its pedal turns out at full stretch, is about
+/// 2.2 degrees (2.7 for the heavies). Shorter than the bank law's
+/// [`BANK_COMMAND_LEAD_SECONDS`]: a flat turn answers without a roll first,
+/// and the shorter lead halved the cue's lag behind a moving column's aim.
+pub const FLAT_TURN_LEAD_SECONDS: f64 = 0.6;
+/// Flat rudder turns: the slip feedback, per second. The pedal drives the
+/// slip to the one the wanted turn needs this much faster than the
+/// airframe's own weathercock and side force would.
+pub const FLAT_TURN_SLIP_GAIN_PER_S: f64 = 1.0;
+/// Flat rudder turns are flown only above this multiple of the stall speed,
+/// well clear of the stall warning that a rudder can turn into a spin.
+pub const FLAT_TURN_MIN_STALL_RATIO: f64 = 1.2;
+
+/// Fine rudder corrections in a pull (a dive's, a pop-up's or a gun run's
+/// roll and pull): the pedal's share is whole while the wings are within
+/// this bank and fades out by twice it. A banked pedal's side force turns
+/// the path in pitch as well, and so moves the cue along the track: rolling
+/// out of a dive's roll-in it swung a release by 100 ft.
+pub const FINE_RUDDER_BANK_DEG: f64 = 15.0;
+
+/// How a fine rudder correction shares a turn with the bank (opinionated,
+/// T.O.R.E, John, 2026-12-21; the numbers are fitted, agent). One law,
+/// [`fine_turn`], flies every use; each use is a parameter set.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RudderLaw {
+    /// The share of full pedal the rudder may use. Its band, the heading
+    /// error it turns out at that pedal over [`FLAT_TURN_LEAD_SECONDS`],
+    /// scales with it.
+    pub pedal: f64,
+    /// The heading error, degrees, beyond which the rudder never acts: the
+    /// band is at most half of it, and the rudder fades out by twice the
+    /// band.
+    pub reach_deg: f64,
+    /// Wings level: inside the band the bank (or the roll and pull) is given
+    /// none of the error and the rudder turns alone, as a level bomb run's
+    /// flat turn. Otherwise trim only: the bank keeps the whole error and
+    /// the rudder adds its small turn on top.
+    pub wings_level: bool,
+    /// Beyond the reach, or with no reach at all, the pedal keeps the ball
+    /// centred: it cancels the sideslip ([`coordinate`]) within the same
+    /// share of full pedal. Off, the pedal is centred beyond the reach.
+    pub coordinate: bool,
+}
+
+impl RudderLaw {
+    /// A level bomb run's flat turns: full pedal, wings level, band from
+    /// the airframe alone (about 2.2 degrees, 2.7 for the heavies).
+    pub const LEVEL_BOMB: Self = Self {
+        pedal: FLAT_TURN_PEDAL,
+        reach_deg: f64::INFINITY,
+        wings_level: true,
+        coordinate: false,
+    };
+    /// A light share with the wings level, on the bank law: a straight run's
+    /// and a guided or seeker store's run.
+    pub const LIGHT_LEVEL: Self = Self {
+        pedal: LIGHT_RUDDER_PEDAL,
+        reach_deg: LIGHT_RUDDER_REACH_DEG,
+        wings_level: true,
+        coordinate: false,
+    };
+    /// A light share that only trims what the roll and pull leaves: a
+    /// rocket dive's or pop-up's cue and a gun run's tracking.
+    pub const LIGHT_TRIM: Self = Self {
+        pedal: LIGHT_RUDDER_PEDAL,
+        reach_deg: LIGHT_RUDDER_REACH_DEG,
+        wings_level: false,
+        coordinate: false,
+    };
+    /// Air-to-air gun tracking: a light share that only trims what the bank
+    /// and pull leave, inside a small reach ([`AIR_GUN_REACH_DEG`]).
+    pub const AIR_GUN: Self = Self {
+        pedal: AIR_GUN_PEDAL,
+        reach_deg: AIR_GUN_REACH_DEG,
+        wings_level: false,
+        coordinate: false,
+    };
+    /// General flight away from a fight (cruise, formation, a route, a
+    /// level-off): small heading corrections flat on the rudder within a few
+    /// degrees, and the ball kept centred beyond them.
+    pub const CRUISE: Self = Self {
+        pedal: LIGHT_RUDDER_PEDAL,
+        reach_deg: CRUISE_RUDDER_REACH_DEG,
+        wings_level: true,
+        coordinate: true,
+    };
+    /// The landing approach and final: the last few degrees of the line-up
+    /// flat on the rudder, wings level, with the whole pedal for the
+    /// decrab ([`LandingRudder`]).
+    pub const LANDING: Self = Self {
+        pedal: FLAT_TURN_PEDAL,
+        reach_deg: LANDING_RUDDER_REACH_DEG,
+        wings_level: true,
+        coordinate: true,
+    };
+}
+
+/// Fine rudder corrections on the attack runs other than the level bomb
+/// run (T.O.R.E, John, 2026-12-21: "yes lightly, and within reason"; fitted,
+/// agent): half of full pedal, so the band is about 1.1 degrees on the
+/// bank law (1.35 for the heavies) and the rudder is gone by 2.2. The
+/// share changed little between 0.3 and 0.75 in the measurements; half
+/// keeps the slip, and the speed it costs, small.
+pub const LIGHT_RUDDER_PEDAL: f64 = 0.5;
+/// The light uses' reach, degrees: never beyond it (a steep dive's heading
+/// band widens as its path's cosine shrinks; John expects the rudder to
+/// matter only within about 5 to 8 degrees of the wanted heading).
+pub const LIGHT_RUDDER_REACH_DEG: f64 = 5.0;
+
+/// Air-to-air gun tracking's share of full pedal (opinionated, T.O.R.E,
+/// John, 2026-12-21; fitted, agent).
+pub const AIR_GUN_PEDAL: f64 = 0.5;
+/// Air-to-air gun tracking's reach, degrees of heading error.
+pub const AIR_GUN_REACH_DEG: f64 = 5.0;
+/// Air-to-air gun tracking's rudder is whole while the wings are within this
+/// bank and fades out by twice it: the error is the bank law's, a heading,
+/// which a banked pedal turns less and pitches more.
+pub const AIR_GUN_BANK_DEG: f64 = 30.0;
+/// General flight's reach, degrees: small heading corrections only.
+pub const CRUISE_RUDDER_REACH_DEG: f64 = 3.0;
+/// The landing's reach, degrees: the last few degrees of the line-up.
+pub const LANDING_RUDDER_REACH_DEG: f64 = 5.0;
+/// Coordination: slip under this, degrees, is left alone, so a pedal is
+/// only seen when the ball is visibly off centre.
+pub const COORDINATE_DEADBAND_DEG: f64 = 0.5;
+/// Coordination: the slip feedback, per second (the airframe's own
+/// weathercock and side force take out about 1.5 a second).
+pub const COORDINATE_GAIN_PER_S: f64 = 1.0;
+
+/// Which fine rudder correction a motion flies (opinionated, T.O.R.E,
+/// John, 2026-12-21). Each use is a [`RudderLaw`] for the one law,
+/// [`fine_turn`]; `Off` keeps the pedal centred, as B44 does. A new use
+/// (air-to-air gun tracking, landing, general flight) is a new variant with
+/// its own parameter set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FineRudder {
+    #[default]
+    Off,
+    /// A committed level, laydown or fast-high run with an unguided bomb's
+    /// cue: [`RudderLaw::LEVEL_BOMB`].
+    LevelBomb,
+    /// A straight bomb or rocket run's cue on the bank law:
+    /// [`RudderLaw::LIGHT_LEVEL`].
+    Straight,
+    /// A guided or seeker store's run (laser, JDAM, seeker missiles) on the
+    /// bank law: [`RudderLaw::LIGHT_LEVEL`].
+    Guided,
+    /// A rocket dive's or pop-up's cue once rolled in, flown by the roll
+    /// and pull: [`RudderLaw::LIGHT_TRIM`].
+    Dive,
+    /// A gun run's tracking on the ground, flown by the roll and pull:
+    /// [`RudderLaw::LIGHT_TRIM`].
+    Gun,
+    /// Air-to-air gun tracking on the bank law: [`RudderLaw::AIR_GUN`].
+    AirGun,
+    /// General flight away from a fight: [`RudderLaw::CRUISE`].
+    Cruise,
+    /// The landing approach and final, gear down: [`RudderLaw::LANDING`],
+    /// with the decrab of [`LandingRudder`].
+    Landing,
+}
+
+impl FineRudder {
+    /// The use's parameters, or `None` for `Off`.
+    pub fn law(self) -> Option<RudderLaw> {
+        match self {
+            Self::Off => None,
+            Self::LevelBomb => Some(RudderLaw::LEVEL_BOMB),
+            Self::Straight | Self::Guided => Some(RudderLaw::LIGHT_LEVEL),
+            Self::Dive | Self::Gun => Some(RudderLaw::LIGHT_TRIM),
+            Self::AirGun => Some(RudderLaw::AIR_GUN),
+            Self::Cruise => Some(RudderLaw::CRUISE),
+            Self::Landing => Some(RudderLaw::LANDING),
+        }
+    }
+}
+
+/// A fine rudder turn's controls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FlatTurn {
+    /// The heading error, degrees, the bank law turns out: with the wings
+    /// held level none inside the rudder's band, the whole error beyond
+    /// twice the band; trim only, always the whole error.
+    pub coarse_error_deg: f64,
+    /// The pedal, -1..1 (positive yaws right).
+    pub pedal: f64,
+    /// How much of the turn is the rudder's: 1 inside the band, fading to
+    /// nothing at twice the band.
+    pub weight: f64,
+}
+
+/// A landing's crab and how much of it the rudder takes out this step
+/// (opinionated, T.O.R.E, John, 2026-12-21: "make use of rudder ... when
+/// landing"; fitted, agent). The airfield's final asks for a heading crabbed
+/// into the wind so the track follows the centre line; just before the
+/// touchdown the rudder yaws the nose out of the crab onto the track it
+/// wants, so the wheels touch aligned with the runway.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LandingRudder {
+    /// The wind correction in the heading asked for, degrees (positive
+    /// crabbed right of the track).
+    pub crab_deg: f64,
+    /// How much of the crab the rudder takes out, 0 to 1.
+    pub decrab: f64,
+}
+
+/// The flat rudder turn of a committed level bomb run (opinionated, T.O.R.E,
+/// John, 2026-12-21: real bombers made the final bomb-run corrections as
+/// small flat rudder turns, wings level, rather than banking; the law and
+/// its numbers are fitted, agent): [`fine_turn`] with
+/// [`RudderLaw::LEVEL_BOMB`] on the bank law.
+pub fn flat_turn(
+    error_deg: f64,
+    bank_deg: f64,
+    slip: f64,
+    speed_fps: f64,
+    tuning: &crate::models::Tuning,
+    authority: f64,
+) -> Option<FlatTurn> {
+    fine_turn(
+        error_deg,
+        Some(BankTurn::plain(bank_deg)),
+        slip,
+        speed_fps,
+        tuning,
+        authority,
+        RudderLaw::LEVEL_BOMB,
+        1.0,
+    )
+}
+
+/// The bank law a fine rudder correction shares its turn with: the present
+/// bank, and how the bank law turns an error into a turn rate (the error over
+/// `lead_s`, plus `feed_forward`, rad/s).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BankTurn {
+    pub bank_deg: f64,
+    pub lead_s: f64,
+    pub feed_forward: f64,
+}
+
+impl BankTurn {
+    /// The ordinary bank law ([`BANK_COMMAND_LEAD_SECONDS`]).
+    pub fn plain(bank_deg: f64) -> Self {
+        Self {
+            bank_deg,
+            lead_s: BANK_COMMAND_LEAD_SECONDS,
+            feed_forward: 0.0,
+        }
+    }
+}
+
+/// A fine rudder correction (opinionated, T.O.R.E, John, 2026-12-21; the
+/// law and its numbers are fitted, agent). `None` beyond twice the rudder's
+/// band, where the bank law flies the turn alone as before, and for an
+/// aircraft with no rudder.
+///
+/// `error_deg` is the heading still wanted, `bank` the present bank and the
+/// bank law's own turn when the bank law flies the turn (`None` under the
+/// roll and pull, whose bank is not a level turn's; air-to-air gun tracking
+/// gives its own shorter lead and the aim's turn), `slip` the present sideslip through the air as
+/// the lateral fraction of the airspeed (positive with the nose right of
+/// the flight path, as right pedal holds it), `authority` the airframe's
+/// low-speed control authority and `path_cos` the cosine of the flight
+/// path's climb or dive (1 on the bank law): the rudder turns the path
+/// across itself, so a steep dive's heading turns that much faster for the
+/// same pedal.
+///
+/// The aircraft's own tuning gives the rudder's reach: full pedal yaws the
+/// body at `rudder_rate`, the nose weathercocks back at `alignment_rate` and
+/// the side force turns the path toward the nose at `sideslip_force`, so a
+/// steady pedal `u` holds a slip of `u * rudder_rate / (alignment_rate +
+/// sideslip_force)` and turns the path at `sideslip_force` times that.
+///
+/// The rudder turns the path at the error over [`FLAT_TURN_LEAD_SECONDS`],
+/// at most the law's [`RudderLaw::pedal`] of its reach; its band is the
+/// error at which it reaches that most (at most half the law's
+/// [`RudderLaw::reach_deg`]). With [`RudderLaw::wings_level`], inside the
+/// band the bank law is given no error and the wings stay level; between
+/// one and two bands the rudder's part fades out as the bank law's error
+/// grows to the whole error, so neither the bank nor the pedal jumps.
+/// Trim only, the bank law keeps the whole error and the rudder's part
+/// fades the same way. Beyond two bands the turn is the bank law's alone.
+/// The pedal flies the rudder's rate less any turn the present bank makes
+/// beyond what the bank law asks (so a roll-out still turning is met with
+/// opposite pedal rather than overshooting), and drives the slip to the
+/// one that rate needs [`FLAT_TURN_SLIP_GAIN_PER_S`] faster than the
+/// airframe would, never past the law's share of full pedal.
+#[allow(clippy::too_many_arguments)]
+pub fn fine_turn(
+    error_deg: f64,
+    bank: Option<BankTurn>,
+    slip: f64,
+    speed_fps: f64,
+    tuning: &crate::models::Tuning,
+    authority: f64,
+    law: RudderLaw,
+    path_cos: f64,
+) -> Option<FlatTurn> {
+    const G: f64 = 32.174;
+    let (a, r, s) = (
+        tuning.alignment_rate,
+        tuning.rudder_rate,
+        tuning.sideslip_force,
+    );
+    if !(a >= 0.0 && r > 0.0 && s > 0.0 && authority > 0.0 && law.pedal > 0.0) {
+        return None;
+    }
+    // The heading's turn rate under the most pedal, rad/s.
+    let most = law.pedal * r * s / (a + s) * authority / path_cos;
+    let band_deg = (most * FLAT_TURN_LEAD_SECONDS)
+        .to_degrees()
+        .min(0.5 * law.reach_deg);
+    if band_deg.is_nan() || band_deg <= 0.0 {
+        return None;
+    }
+    let weight = (2.0 - error_deg.abs() / band_deg).clamp(0.0, 1.0);
+    if weight <= 0.0 {
+        return None;
+    }
+    let coarse_error_deg = if law.wings_level {
+        error_deg - weight * error_deg.clamp(-band_deg, band_deg)
+    } else {
+        error_deg
+    };
+    // The turn the bank law asks for, and the one the present bank makes.
+    let (asked, banked) = bank.map_or((0.0, 0.0), |bank| {
+        (
+            coarse_error_deg.to_radians() / bank.lead_s + bank.feed_forward,
+            G * bank.bank_deg.clamp(-80.0, 80.0).to_radians().tan() / speed_fps.max(125.0),
+        )
+    });
+    let wanted = (error_deg.to_radians() / FLAT_TURN_LEAD_SECONDS).clamp(-most, most);
+    let rate = weight * (wanted - (banked - asked)).clamp(-most, most);
+    let slip_wanted = rate * path_cos / (s * authority);
+    let pedal = hold_slip(slip_wanted, slip, tuning);
+    // Never more than the law's share of the pedal, even while the slip
+    // builds or a roll-out is met.
+    let most_pedal = law.pedal.min(1.0);
+    Some(FlatTurn {
+        coarse_error_deg,
+        pedal: pedal.clamp(-most_pedal, most_pedal),
+        weight,
+    })
+}
+
+/// The pedal that drives the slip (the lateral fraction of the airspeed,
+/// positive with the nose right of the path) to `slip_wanted`: the pedal
+/// that holds it there against the weathercock and the side force, plus
+/// [`FLAT_TURN_SLIP_GAIN_PER_S`] of feedback on the slip still to build.
+/// Not bounded.
+pub fn hold_slip(slip_wanted: f64, slip: f64, tuning: &crate::models::Tuning) -> f64 {
+    let (a, r, s) = (
+        tuning.alignment_rate,
+        tuning.rudder_rate,
+        tuning.sideslip_force,
+    );
+    ((a + s) * slip_wanted + FLAT_TURN_SLIP_GAIN_PER_S * (slip_wanted - slip)) / r
+}
+
+/// Turn coordination (opinionated, T.O.R.E, John, 2026-12-21: "make use of
+/// rudder ... in general flight maneuvers"; the law and its numbers are
+/// fitted, agent): the pedal that keeps the ball centred, cancelling the
+/// slip beyond [`COORDINATE_DEADBAND_DEG`] at [`COORDINATE_GAIN_PER_S`] on
+/// top of the airframe's own weathercock and side force, never past the
+/// law's share of full pedal. A roll at an angle of attack swaps some of it
+/// into slip, which the airframe takes out in under a second anyway, so the
+/// pedal stays small. `None` for an aircraft with no rudder.
+pub fn coordinate(slip: f64, tuning: &crate::models::Tuning, law: RudderLaw) -> Option<f64> {
+    if !(tuning.rudder_rate > 0.0 && law.pedal > 0.0) {
+        return None;
+    }
+    let deadband = COORDINATE_DEADBAND_DEG.to_radians().sin();
+    let excess = slip - slip.clamp(-deadband, deadband);
+    let most = law.pedal.min(1.0);
+    Some((-COORDINATE_GAIN_PER_S * excess / tuning.rudder_rate).clamp(-most, most))
+}
+
+/// The landing's decrab (opinionated, T.O.R.E, John, 2026-12-21; fitted,
+/// agent): as [`LandingRudder::decrab`] grows from 0 to 1 the pedal moves
+/// from the line-up's fine turn to holding the nose on the track wanted
+/// (the heading asked for less its crab), whatever slip that takes, so the
+/// wheels touch with the nose down the runway. The whole pedal holds about
+/// 5 degrees of slip, so a bigger crab is only partly taken out. `turn` is
+/// the line-up's fine turn, `error_deg` the heading still wanted.
+pub fn decrab(
+    turn: Option<FlatTurn>,
+    error_deg: f64,
+    slip: f64,
+    tuning: &crate::models::Tuning,
+    landing: LandingRudder,
+) -> Option<FlatTurn> {
+    let w = landing.decrab.clamp(0.0, 1.0);
+    if !(w > 0.0 && tuning.rudder_rate > 0.0) {
+        return turn;
+    }
+    // The nose's error from the track wanted, and the slip that puts it
+    // there with the path where it is.
+    let nose_error = (error_deg - landing.crab_deg).to_radians();
+    let hold = hold_slip(slip + nose_error, slip, tuning).clamp(-1.0, 1.0);
+    let (pedal, weight) = turn.map_or((0.0, 0.0), |t| (t.pedal, t.weight));
+    Some(FlatTurn {
+        coarse_error_deg: turn.map_or(error_deg, |t| t.coarse_error_deg),
+        pedal: (1.0 - w) * pedal + w * hold,
+        weight: weight.max(w),
+    })
+}
+
+/// Air-to-air gun tracking's bank law: the error is turned out over this
+/// many seconds (the input-only control spec's gun tracking lead).
+pub const AIR_GUN_BANK_LEAD_SECONDS: f64 = 0.6;
+
 /// Fitted: the pitch-error response horizon while the flight path is below
 /// the terrain floor, in seconds; see the input-only control spec.
 pub const TERRAIN_PITCH_SECONDS: f64 = 1.0;
@@ -56,6 +474,21 @@ pub struct ControlAdapter {
     strike_handling: Handling,
     /// Per-step defensive handling, cleared before every actor update.
     defense: Option<(Experience, bool)>,
+    /// The wind at the aircraft this step, ft/s, so a flat turn reads its
+    /// slip through the air rather than over the ground.
+    wind: [f64; 3],
+    /// The rudder's use this step outside a striker's attack (air-to-air
+    /// gun tracking, general flight away from a fight, the landing),
+    /// cleared before every actor update; a striker's own use comes with
+    /// its handling.
+    rudder_use: FineRudder,
+    /// The landing's decrab this step, with [`FineRudder::Landing`].
+    landing: LandingRudder,
+    /// The most bank this step may ask for, degrees, under the aircraft's own
+    /// maximum: the airfield's bank protection (2026-12-27,
+    /// docs/spec/ai-airfield.md "Bank protection"), cleared before every actor
+    /// update. `None` everywhere else, so a fight is flown as before.
+    bank_cap_deg: Option<f64>,
 }
 
 impl ControlAdapter {
@@ -65,7 +498,24 @@ impl ControlAdapter {
             gun_aim: None,
             strike_handling: Handling::PLAIN,
             defense: None,
+            wind: [0.0; 3],
+            rudder_use: FineRudder::Off,
+            landing: LandingRudder {
+                crab_deg: 0.0,
+                decrab: 0.0,
+            },
+            bank_cap_deg: None,
         }
+    }
+
+    /// The most bank this step may ask for, degrees (the airfield's bank
+    /// protection); `None` leaves only the aircraft's own limits.
+    pub fn set_bank_cap(&mut self, cap_deg: Option<f64>) {
+        self.bank_cap_deg = cap_deg.map(|c| c.max(0.0));
+    }
+
+    pub fn bank_cap(&self) -> Option<f64> {
+        self.bank_cap_deg
     }
 
     /// Feed forward the changing observed lead while gun tracking is active.
@@ -82,6 +532,27 @@ impl ControlAdapter {
     /// Positive-G defense and optional IR heat reduction for this step only.
     pub fn set_defense(&mut self, defense: Option<(Experience, bool)>) {
         self.defense = defense;
+    }
+
+    /// The wind at the aircraft this step, ft/s (the flight model's own).
+    pub fn set_wind(&mut self, wind: [f64; 3]) {
+        self.wind = wind;
+    }
+
+    /// The rudder's use this step when no striker's attack handling asks for
+    /// one ([`FineRudder::AirGun`], [`FineRudder::Cruise`] or
+    /// [`FineRudder::Landing`]).
+    pub fn set_rudder_use(&mut self, rudder: FineRudder) {
+        self.rudder_use = rudder;
+    }
+
+    /// The landing's decrab this step, read with [`FineRudder::Landing`].
+    pub fn set_landing_rudder(&mut self, landing: LandingRudder) {
+        self.landing = landing;
+    }
+
+    pub fn rudder_use(&self) -> FineRudder {
+        self.rudder_use
     }
 
     pub fn strike_handling(&self) -> Handling {
@@ -153,12 +624,140 @@ impl ControlAdapter {
             current.heading_deg
         };
         let turn = TurnDirection::toward(heading_reference, heading_request_deg);
+        let config = state.model().configuration();
+        let (clean_stall, maximum) = config
+            .aerodynamics
+            .envelopes
+            .iter()
+            .find(|e| e.g == 1)
+            .and_then(|e| e.speeds(state.position[1]))
+            .unwrap_or((900.0, 1000.0));
+        let stall = if state.research.is_some() {
+            clean_stall * (1.0 - 0.25 * state.flaps)
+        } else {
+            clean_stall
+        };
+        let authority = (state.speed / stall.max(1.0)).powi(2).clamp(0.0, 1.0);
+        // A striker's attack runs make their fine corrections on the rudder
+        // (T.O.R.E, John, 2026-12-21); every other motion leaves the rudder
+        // alone.
+        let below_terrain_floor = !on_ground
+            && terrain_pitch_floor_deg.is_some_and(|floor| current.flight_path_pitch_deg < floor);
+        let basis = crate::attitude::Basis::new(state.yaw, state.pitch, state.bank);
+        // The slip through the air: the flight state's velocity is over the
+        // ground, so the wind's crab is taken out first.
+        let air: [f64; 3] = std::array::from_fn(|i| state.velocity[i] - self.wind[i]);
+        let air_speed = (air[0] * air[0] + air[1] * air[1] + air[2] * air[2]).sqrt();
+        let slip = if air_speed > 1.0 {
+            -(0..3).map(|i| basis.right[i] * air[i]).sum::<f64>() / air_speed
+        } else {
+            0.0
+        };
+        // A roll and pull's fine corrections are made across its path, and
+        // only the right way up: its error is the path's, as the roll and
+        // pull's own is.
+        let pulling = self.strike_handling.pull && !on_ground;
+        let fine_reference = if pulling && state.velocity[0].hypot(state.velocity[2]) > 1. {
+            state.velocity[0].atan2(state.velocity[2]).to_degrees()
+        } else {
+            heading_reference
+        };
+        let fine_error_deg = heading_error_deg(fine_reference, heading_request_deg);
+        // A striker's attack handling names its own use; every other motion
+        // takes the one the mission set for this step.
+        let rudder_use = if self.strike_handling.rudder == FineRudder::Off {
+            self.rudder_use
+        } else {
+            self.strike_handling.rudder
+        };
+        let landing = rudder_use == FineRudder::Landing;
+        // The gates every use keeps (not on the ground, below the terrain
+        // floor or defending). The landing keeps its own: it is flown only
+        // on the approach and final with the gear down, wings level below
+        // 50 ft, at the final's speed rather than above 1.2 times stall.
+        let allowed = !on_ground
+            && !below_terrain_floor
+            && self.defense.is_none()
+            && if landing {
+                matches!(intent.bank, Bank::Unconstrained | Bank::Explicit(0))
+            } else {
+                intent.bank == Bank::Unconstrained
+                    && state.speed >= FLAT_TURN_MIN_STALL_RATIO * stall
+                    && (self.gun_aim.is_none() || rudder_use == FineRudder::AirGun)
+            };
+        // Air-to-air gun tracking shares its turn with the bank law as that
+        // law flies it: the error over its shorter lead plus the aim's turn.
+        let bank_turn = match self.gun_aim {
+            Some(aim) if rudder_use == FineRudder::AirGun => BankTurn {
+                bank_deg: current.bank_deg,
+                lead_s: AIR_GUN_BANK_LEAD_SECONDS,
+                feed_forward: aim.heading_rate,
+            },
+            _ => BankTurn::plain(current.bank_deg),
+        };
+        let flat = rudder_use
+            .law()
+            .filter(|_| allowed)
+            .and_then(|law| {
+                let turn = fine_turn(
+                    fine_error_deg,
+                    (!pulling).then_some(bank_turn),
+                    slip,
+                    state.speed,
+                    &config.tuning,
+                    authority,
+                    law,
+                    if pulling {
+                        current.flight_path_pitch_deg.to_radians().cos().max(0.25)
+                    } else {
+                        1.0
+                    },
+                );
+                let turn = if landing {
+                    decrab(turn, fine_error_deg, slip, &config.tuning, self.landing)
+                } else {
+                    turn
+                };
+                // Beyond the reach, the ball kept centred.
+                turn.or_else(|| {
+                    law.coordinate
+                        .then(|| coordinate(slip, &config.tuning, law))
+                        .flatten()
+                        .map(|pedal| FlatTurn {
+                            coarse_error_deg: fine_error_deg,
+                            pedal,
+                            weight: 0.0,
+                        })
+                })
+            })
+            .and_then(|f| {
+                // Under the roll and pull, and in air-to-air gun tracking,
+                // the rudder fades out as the wings bank.
+                let fade_from = if pulling {
+                    FINE_RUDDER_BANK_DEG
+                } else if rudder_use == FineRudder::AirGun {
+                    AIR_GUN_BANK_DEG
+                } else {
+                    return Some(f);
+                };
+                let fade = (2.0 - current.bank_deg.abs() / fade_from).clamp(0.0, 1.0);
+                (fade > 0.0).then_some(FlatTurn {
+                    coarse_error_deg: fine_error_deg - fade * (fine_error_deg - f.coarse_error_deg),
+                    pedal: fade * f.pedal,
+                    weight: fade * f.weight,
+                })
+            });
         let bank_request_deg = match intent.bank {
             Bank::Explicit(deg) => f64::from(deg).clamp(-maximum_bank_deg, maximum_bank_deg),
             Bank::Unconstrained => {
-                let rate = heading_error_deg(heading_reference, heading_request_deg).to_radians()
+                // A flat turn banks only for the error beyond its band.
+                let error = flat.map_or_else(
+                    || heading_error_deg(heading_reference, heading_request_deg),
+                    |f| f.coarse_error_deg,
+                );
+                let rate = error.to_radians()
                     / if self.gun_aim.is_some() {
-                        0.6
+                        AIR_GUN_BANK_LEAD_SECONDS
                     } else {
                         BANK_COMMAND_LEAD_SECONDS
                     }
@@ -190,8 +789,6 @@ impl ControlAdapter {
         // The airfield terrain correction already levels the wings. Without
         // it AI aircraft flew into the ground at full G while still turning
         // toward a target, or eased into a rising hillside at 2 G.
-        let below_terrain_floor = !on_ground
-            && terrain_pitch_floor_deg.is_some_and(|floor| current.flight_path_pitch_deg < floor);
         let bank_request_deg = if below_terrain_floor {
             0.0
         } else {
@@ -200,12 +797,17 @@ impl ControlAdapter {
         // A striker's roll and pull (slice ST-T2): the lift is rolled onto
         // the wanted direction and pulled, so a big nose-down change rolls
         // inverted and pulls as retail's dive bomb does. Plain otherwise.
-        let pull = (self.strike_handling.pull && !on_ground)
+        let pull = pulling
             .then(|| {
                 roll_and_pull(
                     state,
                     current.bank_deg,
-                    intent.heading_deg,
+                    // A fine rudder correction with the wings level leaves
+                    // the roll and pull only the error beyond its band.
+                    match flat {
+                        Some(f) => intent.heading_deg - (fine_error_deg - f.coarse_error_deg),
+                        None => intent.heading_deg,
+                    },
                     intent
                         .flight_path_pitch_deg
                         .max(terrain_pitch_floor_deg.unwrap_or(-90.0)),
@@ -217,10 +819,18 @@ impl ControlAdapter {
             Some(p) if !below_terrain_floor => p.bank_deg,
             _ => bank_request_deg,
         };
+        // The airfield's bank protection (2026-12-27).
+        let bank_request_deg = match self.bank_cap_deg {
+            Some(cap) => {
+                let cap = cap.min(maximum_bank_deg);
+                bank_request_deg.clamp(-cap, cap)
+            }
+            None => bank_request_deg,
+        };
         let request = SteeringRequest {
             heading_deg: heading_request_deg,
             flight_path_pitch_deg: intent.flight_path_pitch_deg,
-            bank_deg: bank_request_deg.clamp(-maximum_bank_deg, maximum_bank_deg),
+            bank_deg: bank_request_deg,
             reference_bank_deg,
             // The ceiling test belongs to the maneuver layer, which owns the
             // aircraft's ceiling; it is not visible from this signature.
@@ -246,20 +856,6 @@ impl ControlAdapter {
 
         // Fitted feedback controller. These are control requests only: the
         // aircraft model owns every achieved attitude, velocity and position.
-        let config = state.model().configuration();
-        let (clean_stall, maximum) = config
-            .aerodynamics
-            .envelopes
-            .iter()
-            .find(|e| e.g == 1)
-            .and_then(|e| e.speeds(state.position[1]))
-            .unwrap_or((900.0, 1000.0));
-        let stall = if state.research.is_some() {
-            clean_stall * (1.0 - 0.25 * state.flaps)
-        } else {
-            clean_stall
-        };
-        let authority = (state.speed / stall.max(1.0)).powi(2).clamp(0.0, 1.0);
         let bank_error = heading_error_deg(current.bank_deg, bank_request_deg).to_radians();
         // A roll and pull rolls at the aircraft's full roll rate: the B44
         // state rates halve it for maneuvering, too slow to roll inverted
@@ -294,6 +890,12 @@ impl ControlAdapter {
             }
         } else {
             bank_error / 0.7 - state.roll_rate * 0.5
+                // A flat turn's slip rolls the aircraft toward the turn
+                // (the lateral flight model's slip roll); the stick holds
+                // it off so the wings stay level.
+                - flat.map_or(0.0, |f| {
+                    f.weight * slip * config.tuning.sideslip_roll * authority
+                })
         }
         .clamp(-roll_authority.to_radians(), roll_authority.to_radians());
         let roll_limit = if let Some(profile) = config.controls {
@@ -418,6 +1020,12 @@ impl ControlAdapter {
         } else {
             (vertical_g / state.bank.cos().max(0.25)).clamp(low, g_limit.max(low))
         };
+        // The load wanted before the limits, for the cap under 1 G below.
+        let wanted_g = match pull {
+            Some(p) if !below_terrain_floor && self.defense.is_none() => p.load_g,
+            _ if self.defense.is_some() => desired_g,
+            _ => vertical_g / state.bank.cos().max(0.25),
+        };
 
         // The roll and pull asks for its own load, applied as the lift comes
         // onto its bank: none while the lift is more than 45 degrees off it,
@@ -449,6 +1057,19 @@ impl ControlAdapter {
                 (1.0 - low).max(0.01)
             }
             / regional.authority[0].max(0.01);
+        // Agent decision (2026-12-23, docs/spec/ai.md, "Staying inside the
+        // envelope"): where the loaded positive limit is under 1 G (a loaded
+        // legacy aircraft on the fast side of its last manoeuvring row) the
+        // flight model gives that limit for any stick from its inverse up to
+        // full aft. A request for at least that much pulls full aft, rather
+        // than pushing to the inverse: before, a B-52 asked to climb at
+        // 0.61 G held the stick at -0.24 and the nose kept falling.
+        let gain = (authority * flap_gain * damaged_lift).max(0.01);
+        let pitch_input = if high < 1.0 && g_limit >= high && wanted_g >= high * gain {
+            1.0
+        } else {
+            pitch_input
+        };
 
         let cool_engine = self.defense.is_some_and(|(_, cool)| cool);
         let throttle = throttle_command(state.throttle, speed, intent.speed, limits)?;
@@ -468,9 +1089,13 @@ impl ControlAdapter {
             } else {
                 0.0
             },
-            // The AI steers on bank and pitch only; B44 gives the rudder no
-            // steering role, so the yaw axis is left alone.
-            yaw: 0.0,
+            // B44 gives the rudder no steering role: the AI steers on bank
+            // and pitch, except an attack run's fine rudder corrections
+            // (T.O.R.E, John, 2026-12-21).
+            yaw: match flat {
+                Some(f) if dt_s > 0.0 => f.pedal,
+                _ => 0.0,
+            },
             throttle_rate: 0.0,
             throttle: Some(throttle),
             commands: vec![PilotCommand::Set(
@@ -1578,5 +2203,859 @@ mod tests {
             )
             .unwrap();
         assert_eq!(fresh, reset);
+    }
+
+    /// A level bomb run's handling: flown on the ground track, fine
+    /// corrections on the rudder.
+    const LEVEL_BOMB_RUN: Handling = Handling {
+        track_heading: true,
+        rudder: FineRudder::LevelBomb,
+        ..Handling::PLAIN
+    };
+
+    fn tuning() -> crate::models::Tuning {
+        state().model().configuration().tuning
+    }
+
+    /// Fly `seconds` of a level bomb run asking for `heading_deg`, in
+    /// `wind`; returns the state and the most bank and pedal used.
+    fn fly_flat(
+        heading_deg: f64,
+        handling: Handling,
+        wind: [f64; 3],
+        seconds: usize,
+    ) -> (State, f64, f64) {
+        let mut s = state();
+        s.enable_research(1).unwrap();
+        // Crabbed into a wind across the track (along X), so the ground
+        // track starts at north.
+        s.yaw = -(wind[0] / s.speed).asin();
+        s.velocity = std::array::from_fn(|i| {
+            crate::attitude::Basis::new(s.yaw, 0.0, 0.0).forward[i] * s.speed + wind[i]
+        });
+        let command = intent(heading_deg, 0.0, s.speed);
+        let mut adapter = ControlAdapter::new();
+        let (mut bank, mut pedal) = (0.0_f64, 0.0_f64);
+        for _ in 0..seconds * 120 {
+            adapter.set_strike_handling(handling);
+            adapter.set_wind(wind);
+            let out = adapter
+                .controls(
+                    &s,
+                    &command,
+                    &limits(),
+                    G_LIMIT,
+                    ROLL_LIMIT,
+                    MAXIMUM_BANK,
+                    None,
+                    crate::flight::DT,
+                )
+                .unwrap();
+            pedal = pedal.max(out.input.yaw.abs());
+            s.step_surface(&out.input, |_, _| crate::research::Surface {
+                wind,
+                ..crate::research::Surface::terrain(0.0)
+            });
+            bank = bank.max(s.bank.to_degrees().abs());
+        }
+        (s, bank, pedal)
+    }
+
+    fn track_deg(s: &State) -> f64 {
+        s.velocity[0].atan2(s.velocity[2]).to_degrees()
+    }
+
+    #[test]
+    fn a_flat_turn_flies_its_band_on_the_rudder_and_banks_only_beyond_it() {
+        let t = tuning();
+        let full = t.rudder_rate * t.sideslip_force / (t.alignment_rate + t.sideslip_force);
+        let band = (FLAT_TURN_PEDAL * full * FLAT_TURN_LEAD_SECONDS).to_degrees();
+        // About 2.2 degrees for the 0.7 alignment the fighters, the B-2 and
+        // the B-1B take, more for the heavies' 0.4.
+        assert!((2.0..2.5).contains(&band), "{band}");
+        let at = |error: f64| flat_turn(error, 0.0, 0.0, 700.0, &t, 1.0).unwrap();
+        for error in [0.1, 0.5, 1.0, band - 0.01] {
+            let (right, left) = (at(error), at(-error));
+            assert_eq!(right.coarse_error_deg, 0.0, "{error}");
+            assert!(right.pedal > 0.0 && right.pedal <= 1.0, "{error}");
+            assert_eq!(left.pedal, -right.pedal);
+        }
+        // Beyond the band the bank law's error grows from nothing to the
+        // whole error at twice the band, and the pedal fades out with no
+        // jump; beyond that the turn is the bank law's alone.
+        let edge = at(band + 0.01);
+        assert!(edge.coarse_error_deg > 0.0 && edge.coarse_error_deg < 0.03);
+        assert!((edge.pedal - at(band - 0.01).pedal).abs() < 0.02);
+        assert!((at(1.5 * band).coarse_error_deg - band).abs() < 1e-9);
+        assert!(at(1.5 * band).pedal < at(band).pedal);
+        assert!(at(2.0 * band - 0.01).pedal < 0.01);
+        assert!((at(2.0 * band - 0.01).coarse_error_deg - 2.0 * band).abs() < 0.03);
+        assert_eq!(flat_turn(2.0 * band + 0.01, 0.0, 0.0, 700.0, &t, 1.0), None);
+        assert_eq!(
+            at(-1.5 * band).coarse_error_deg,
+            -at(1.5 * band).coarse_error_deg
+        );
+        // The pedal grows with the error inside the band.
+        assert!(at(0.5).pedal < at(1.0).pedal);
+        // A heavier weathercock (the transports' 0.4) turns more for the
+        // same pedal, so its band is wider.
+        let heavy = crate::models::Tuning {
+            alignment_rate: 0.4,
+            ..t
+        };
+        let wide = flat_turn(band + 0.2, 0.0, 0.0, 700.0, &heavy, 1.0).unwrap();
+        assert_eq!(wide.coarse_error_deg, 0.0);
+        // A bank still turning the aircraft is met with opposite pedal.
+        assert!(flat_turn(0.0, 10.0, 0.0, 700.0, &t, 1.0).unwrap().pedal < 0.0);
+        // No rudder, no flat turn.
+        let dead = crate::models::Tuning {
+            rudder_rate: 0.0,
+            ..t
+        };
+        assert_eq!(flat_turn(1.0, 0.0, 0.0, 700.0, &dead, 1.0), None);
+    }
+
+    #[test]
+    fn a_level_bomb_runs_small_correction_is_a_flat_rudder_turn() {
+        for direction in [-1.0, 1.0] {
+            let wanted = direction * 1.5;
+            let (s, bank, pedal) = fly_flat(wanted, LEVEL_BOMB_RUN, [0.0; 3], 20);
+            assert!(bank < 0.5, "{wanted}: banked {bank} degrees");
+            assert!(pedal > 0.05, "{wanted}: pedal {pedal}");
+            let track = track_deg(&s);
+            assert!((track - wanted).abs() < 0.05, "{wanted}: track {track}");
+            // The plain law banks for the same correction.
+            let (plain, plain_bank, plain_pedal) = fly_flat(
+                wanted,
+                Handling {
+                    rudder: FineRudder::Off,
+                    ..LEVEL_BOMB_RUN
+                },
+                [0.0; 3],
+                20,
+            );
+            assert!(plain_bank > 5.0, "{plain_bank}");
+            assert_eq!(plain_pedal, 0.0);
+            assert!((track_deg(&plain) - wanted).abs() < 0.05);
+        }
+    }
+
+    #[test]
+    fn a_flat_turn_captures_without_overshoot_and_hands_a_big_turn_to_the_bank() {
+        // Track the capture tick by tick for the overshoot.
+        let mut s = state();
+        s.enable_research(1).unwrap();
+        let command = intent(1.5, 0.0, s.speed);
+        let mut adapter = ControlAdapter::new();
+        let mut overshoot = 0.0_f64;
+        for _ in 0..20 * 120 {
+            adapter.set_strike_handling(LEVEL_BOMB_RUN);
+            let out = adapter
+                .controls(
+                    &s,
+                    &command,
+                    &limits(),
+                    G_LIMIT,
+                    ROLL_LIMIT,
+                    MAXIMUM_BANK,
+                    None,
+                    crate::flight::DT,
+                )
+                .unwrap();
+            s.step(&out.input, |_, _| 0.0);
+            overshoot = overshoot.max(track_deg(&s) - 1.5);
+        }
+        // A bare 1.5 degree step overshoots by about 0.2 degrees (the slip
+        // takes a few tenths of a second to build and to unwind); on a run
+        // the cue law's own damping takes most of that out.
+        assert!(overshoot < 0.25, "overshoot {overshoot} degrees");
+        // A 30 degree turn is the bank law's, and still ends wings level.
+        let (s, bank, _) = fly_flat(30.0, LEVEL_BOMB_RUN, [0.0; 3], 30);
+        assert!(bank > 20.0, "{bank}");
+        let track = track_deg(&s);
+        assert!((track - 30.0).abs() < 0.1, "track {track}");
+        assert!(
+            s.bank.to_degrees().abs() < 0.5,
+            "bank {}",
+            s.bank.to_degrees()
+        );
+    }
+
+    #[test]
+    fn a_crosswind_crab_is_not_taken_for_slip() {
+        // 40 ft/s from the left: the track is held with the nose crabbed
+        // into the wind, wings level and the pedal centred.
+        let wind = [40.0, 0.0, 0.0];
+        let (s, bank, _) = fly_flat(0.0, LEVEL_BOMB_RUN, wind, 20);
+        let track = track_deg(&s);
+        assert!(track.abs() < 0.05, "track {track}");
+        assert!(bank < 0.5, "{bank}");
+        assert!(s.rudder.abs() < 0.01, "pedal {}", s.rudder);
+    }
+
+    #[test]
+    fn every_other_handling_leaves_the_rudder_centred() {
+        let mut s = state();
+        s.enable_research(1).unwrap();
+        for handling in [
+            Handling::PLAIN,
+            Handling::PULL,
+            Handling::STRAFE,
+            Handling {
+                track_heading: true,
+                ..Handling::PLAIN
+            },
+        ] {
+            for heading in [0.5, 2.0, -20.0, 120.0] {
+                let mut adapter = ControlAdapter::new();
+                adapter.set_strike_handling(handling);
+                adapter.set_wind([30.0, 0.0, -10.0]);
+                let out = adapter
+                    .controls(
+                        &s,
+                        &intent(heading, 0.0, s.speed),
+                        &limits(),
+                        G_LIMIT,
+                        ROLL_LIMIT,
+                        MAXIMUM_BANK,
+                        None,
+                        crate::flight::DT,
+                    )
+                    .unwrap();
+                assert_eq!(out.input.yaw, 0.0, "{handling:?} {heading}");
+                // And the wind changes nothing else either.
+                let mut still = ControlAdapter::new();
+                still.set_strike_handling(handling);
+                assert_eq!(
+                    still
+                        .controls(
+                            &s,
+                            &intent(heading, 0.0, s.speed),
+                            &limits(),
+                            G_LIMIT,
+                            ROLL_LIMIT,
+                            MAXIMUM_BANK,
+                            None,
+                            crate::flight::DT,
+                        )
+                        .unwrap(),
+                    out
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_flat_turn_gives_way_to_defence_gun_tracking_and_the_terrain_floor() {
+        let mut s = state();
+        s.enable_research(1).unwrap();
+        let command = intent(1.0, 0.0, s.speed);
+        let run = |adapter: &mut ControlAdapter, floor: Option<f64>| {
+            adapter.set_strike_handling(LEVEL_BOMB_RUN);
+            adapter
+                .controls(
+                    &s,
+                    &command,
+                    &limits(),
+                    G_LIMIT,
+                    ROLL_LIMIT,
+                    MAXIMUM_BANK,
+                    floor,
+                    crate::flight::DT,
+                )
+                .unwrap()
+                .input
+                .yaw
+        };
+        assert!(run(&mut ControlAdapter::new(), None) != 0.0);
+        let mut defending = ControlAdapter::new();
+        defending.set_defense(Some((Experience::Ace, false)));
+        assert_eq!(run(&mut defending, None), 0.0);
+        assert_eq!(run(&mut ControlAdapter::new(), Some(10.0)), 0.0);
+    }
+
+    /// A gun run's tracking: the roll and pull, fine corrections on the
+    /// rudder, lightly.
+    const GUN_RUN: Handling = Handling {
+        rudder: FineRudder::Gun,
+        ..Handling::STRAFE
+    };
+
+    #[test]
+    fn a_light_rudder_law_has_a_narrower_band_and_never_reaches_past_its_reach() {
+        let t = tuning();
+        let full = t.rudder_rate * t.sideslip_force / (t.alignment_rate + t.sideslip_force);
+        let level_band = (full * FLAT_TURN_LEAD_SECONDS).to_degrees();
+        for use_ in [
+            FineRudder::Straight,
+            FineRudder::Dive,
+            FineRudder::Gun,
+            FineRudder::Guided,
+        ] {
+            let law = use_.law().unwrap();
+            assert!(law.pedal < FLAT_TURN_PEDAL, "{use_:?}");
+            let band = (law.pedal * level_band).min(0.5 * law.reach_deg);
+            let at = |error: f64, cos: f64| {
+                fine_turn(
+                    error,
+                    Some(BankTurn::plain(0.0)),
+                    0.0,
+                    700.0,
+                    &t,
+                    1.0,
+                    law,
+                    cos,
+                )
+            };
+            // Never beyond twice its band, nor beyond its reach, nor beyond
+            // the 5 degrees John allowed for the light uses.
+            assert_eq!(at(2.0 * band + 0.01, 1.0), None, "{use_:?}");
+            assert_eq!(at(law.reach_deg + 0.01, 0.25), None, "{use_:?}");
+            assert!(law.reach_deg <= 5.0, "{use_:?}");
+            // Its most pedal, held once the slip has built, is its share of
+            // full pedal.
+            let held = law.pedal * t.rudder_rate / (t.alignment_rate + t.sideslip_force);
+            let steady = |error: f64| {
+                fine_turn(
+                    error,
+                    Some(BankTurn::plain(0.0)),
+                    held,
+                    700.0,
+                    &t,
+                    1.0,
+                    law,
+                    1.0,
+                )
+            };
+            let edge = steady(band).unwrap();
+            assert!((edge.pedal - law.pedal).abs() < 1e-9, "{use_:?} {edge:?}");
+            assert!(steady(0.5 * band).unwrap().pedal < edge.pedal, "{use_:?}");
+            assert_eq!(at(-band, 1.0).unwrap().pedal, -at(band, 1.0).unwrap().pedal);
+            // Never past its share, not while the slip builds nor against a
+            // roll-out still turning.
+            assert!(at(band, 1.0).unwrap().pedal <= law.pedal, "{use_:?}");
+            let rolling_out = fine_turn(
+                0.1,
+                Some(BankTurn::plain(-40.0)),
+                0.0,
+                700.0,
+                &t,
+                1.0,
+                law,
+                1.0,
+            )
+            .unwrap();
+            assert_eq!(rolling_out.pedal, law.pedal, "{use_:?}");
+            // Trim only leaves the bank law the whole error; wings level
+            // gives it none inside the band.
+            let inside = at(0.5 * band, 1.0).unwrap();
+            if law.wings_level {
+                assert_eq!(inside.coarse_error_deg, 0.0, "{use_:?}");
+            } else {
+                assert_eq!(inside.coarse_error_deg, 0.5 * band, "{use_:?}");
+            }
+            // A steep path turns its heading faster for the same pedal, so
+            // the heading band widens (within the reach).
+            let steep = at(0.9 * band, 0.5).unwrap();
+            let flat = at(0.9 * band, 1.0).unwrap();
+            assert!(steep.pedal.abs() <= flat.pedal.abs(), "{use_:?}");
+        }
+        // The level bomb run's law is the flat turn's.
+        assert_eq!(
+            fine_turn(
+                1.0,
+                Some(BankTurn::plain(3.0)),
+                0.01,
+                700.0,
+                &t,
+                1.0,
+                RudderLaw::LEVEL_BOMB,
+                1.0
+            ),
+            flat_turn(1.0, 3.0, 0.01, 700.0, &t, 1.0)
+        );
+        assert_eq!(FineRudder::Off.law(), None);
+        assert_eq!(FineRudder::LevelBomb.law(), Some(RudderLaw::LEVEL_BOMB));
+    }
+
+    #[test]
+    fn a_gun_runs_small_correction_settles_on_the_rudder_with_little_bank() {
+        for direction in [-1.0, 1.0] {
+            let wanted = direction * 1.0;
+            let (s, bank, pedal) = fly_flat(wanted, GUN_RUN, [0.0; 3], 20);
+            let (plain, plain_bank, plain_pedal) = fly_flat(wanted, Handling::STRAFE, [0.0; 3], 20);
+            assert_eq!(plain_pedal, 0.0);
+            assert!(pedal > 0.02, "{wanted}: pedal {pedal}");
+            assert!(
+                bank < 0.75 * plain_bank,
+                "{wanted}: banked {bank} degrees, {plain_bank} without the rudder"
+            );
+            assert!((track_deg(&s) - wanted).abs() < 0.05, "{}", track_deg(&s));
+            assert!((track_deg(&plain) - wanted).abs() < 0.05);
+        }
+    }
+
+    #[test]
+    fn the_light_rudder_fades_out_with_the_bank_of_a_roll_and_pull() {
+        let mut s = state();
+        s.enable_research(1).unwrap();
+        let pedal = |bank_deg: f64| {
+            let mut s = s.clone();
+            s.bank = bank_deg.to_radians();
+            let mut adapter = ControlAdapter::new();
+            adapter.set_strike_handling(GUN_RUN);
+            adapter
+                .controls(
+                    &s,
+                    &intent(0.5, 0.0, s.speed),
+                    &limits(),
+                    G_LIMIT,
+                    ROLL_LIMIT,
+                    MAXIMUM_BANK,
+                    None,
+                    crate::flight::DT,
+                )
+                .unwrap()
+                .input
+                .yaw
+        };
+        let level = pedal(0.0);
+        assert!(level > 0.0);
+        assert_eq!(pedal(FINE_RUDDER_BANK_DEG), level);
+        let half = pedal(1.5 * FINE_RUDDER_BANK_DEG);
+        assert!(half > 0.0 && half < level, "{half} {level}");
+        assert_eq!(pedal(2.0 * FINE_RUDDER_BANK_DEG), 0.0);
+        assert_eq!(pedal(-170.0), 0.0);
+    }
+
+    #[test]
+    fn a_strikers_handling_keeps_the_pedal_centred_in_air_to_air_gun_tracking() {
+        let mut s = state();
+        s.enable_research(1).unwrap();
+        for use_ in [
+            FineRudder::LevelBomb,
+            FineRudder::Straight,
+            FineRudder::Dive,
+            FineRudder::Gun,
+            FineRudder::Guided,
+        ] {
+            for pull in [false, true] {
+                let mut adapter = ControlAdapter::new();
+                adapter.set_strike_handling(Handling {
+                    rudder: use_,
+                    pull,
+                    ..Handling::PLAIN
+                });
+                adapter.set_gun_aim(Some(super::super::gunnery::Aim {
+                    direction: [0.0, 0.0, 1.0],
+                    heading_rate: 0.01,
+                    pitch_rate: 0.0,
+                }));
+                let out = adapter
+                    .controls(
+                        &s,
+                        &intent(0.5, 0.0, s.speed),
+                        &limits(),
+                        G_LIMIT,
+                        ROLL_LIMIT,
+                        MAXIMUM_BANK,
+                        None,
+                        crate::flight::DT,
+                    )
+                    .unwrap();
+                assert_eq!(out.input.yaw, 0.0, "{use_:?} {pull}");
+            }
+        }
+    }
+
+    /// Fly `seconds` asking for `heading_deg` with the rudder's `use_` (no
+    /// striker's handling), the bank `bank` and `wind`; returns the state
+    /// and the most bank and pedal used.
+    fn fly_use(
+        heading_deg: f64,
+        use_: FineRudder,
+        bank: Bank,
+        wind: [f64; 3],
+        seconds: f64,
+        setup: impl Fn(&mut ControlAdapter),
+    ) -> (State, f64, f64) {
+        let mut s = state();
+        s.enable_research(1).unwrap();
+        s.yaw = -(wind[0] / s.speed).asin();
+        s.velocity = std::array::from_fn(|i| {
+            crate::attitude::Basis::new(s.yaw, 0.0, 0.0).forward[i] * s.speed + wind[i]
+        });
+        let command = MotionIntent {
+            bank,
+            ..intent(heading_deg, 0.0, s.speed)
+        };
+        let mut adapter = ControlAdapter::new();
+        let (mut most_bank, mut pedal) = (0.0_f64, 0.0_f64);
+        for _ in 0..(seconds * 120.0) as usize {
+            adapter.set_rudder_use(use_);
+            adapter.set_wind(wind);
+            setup(&mut adapter);
+            let out = adapter
+                .controls(
+                    &s,
+                    &command,
+                    &limits(),
+                    G_LIMIT,
+                    ROLL_LIMIT,
+                    MAXIMUM_BANK,
+                    None,
+                    crate::flight::DT,
+                )
+                .unwrap();
+            pedal = pedal.max(out.input.yaw.abs());
+            s.step_surface(&out.input, |_, _| crate::research::Surface {
+                wind,
+                ..crate::research::Surface::terrain(0.0)
+            });
+            most_bank = most_bank.max(s.bank.to_degrees().abs());
+        }
+        (s, most_bank, pedal)
+    }
+
+    #[test]
+    fn coordination_cancels_slip_beyond_its_deadband_within_its_share() {
+        let t = tuning();
+        let law = RudderLaw::CRUISE;
+        let inside = COORDINATE_DEADBAND_DEG.to_radians().sin() * 0.9;
+        assert_eq!(coordinate(inside, &t, law), Some(0.0));
+        assert_eq!(coordinate(-inside, &t, law), Some(0.0));
+        // Nose right of the path: left pedal, growing with the slip.
+        let two = coordinate(2_f64.to_radians().sin(), &t, law).unwrap();
+        let three = coordinate(3_f64.to_radians().sin(), &t, law).unwrap();
+        assert!(two < 0.0 && three < two, "{two} {three}");
+        assert_eq!(coordinate(-3_f64.to_radians().sin(), &t, law), Some(-three));
+        // Never past its share of full pedal.
+        assert_eq!(coordinate(0.2, &t, law), Some(-law.pedal));
+        // No coordination with no pedal.
+        assert_eq!(coordinate(0.05, &t, RudderLaw { pedal: 0.0, ..law }), None);
+        // An aircraft with no rudder keeps it centred.
+        let none = crate::models::Tuning {
+            rudder_rate: 0.0,
+            ..t
+        };
+        assert_eq!(coordinate(0.05, &none, law), None);
+    }
+
+    #[test]
+    fn general_flight_makes_a_small_heading_correction_flat_on_the_rudder() {
+        for wanted in [-1.0, 1.0] {
+            let (s, bank, pedal) = fly_use(
+                wanted,
+                FineRudder::Cruise,
+                Bank::Unconstrained,
+                [0.0; 3],
+                20.0,
+                |_| {},
+            );
+            let (plain, plain_bank, plain_pedal) = fly_use(
+                wanted,
+                FineRudder::Off,
+                Bank::Unconstrained,
+                [0.0; 3],
+                20.0,
+                |_| {},
+            );
+            assert_eq!(plain_pedal, 0.0);
+            assert!(pedal > 0.02, "{wanted}: pedal {pedal}");
+            assert!(
+                bank < 0.5 * plain_bank,
+                "{wanted}: banked {bank} degrees, {plain_bank} without the rudder"
+            );
+            assert!((track_deg(&s) - wanted).abs() < 0.1, "{}", track_deg(&s));
+            assert!((track_deg(&plain) - wanted).abs() < 0.1);
+        }
+        // A big turn is the bank law's, the pedal only keeping the ball
+        // centred (well within its share).
+        let (s, bank, pedal) = fly_use(
+            30.0,
+            FineRudder::Cruise,
+            Bank::Unconstrained,
+            [0.0; 3],
+            20.0,
+            |_| {},
+        );
+        let (_, plain_bank, _) = fly_use(
+            30.0,
+            FineRudder::Off,
+            Bank::Unconstrained,
+            [0.0; 3],
+            20.0,
+            |_| {},
+        );
+        assert!((track_deg(&s) - 30.0).abs() < 0.5, "{}", track_deg(&s));
+        assert!((bank - plain_bank).abs() < 2.0, "{bank} {plain_bank}");
+        assert!(pedal <= RudderLaw::CRUISE.pedal, "{pedal}");
+    }
+
+    /// A slip of 3 degrees, nose right of the path, flown for a quarter
+    /// second in a 40 degree turn with `use_`, defending or not: the slip at
+    /// the end and the pedal used most.
+    fn slipped(use_: FineRudder, defend: bool) -> (f64, f64) {
+        let mut s = state();
+        s.enable_research(1).unwrap();
+        s.yaw += 3_f64.to_radians();
+        let command = intent(40.0, 0.0, s.speed);
+        let mut adapter = ControlAdapter::new();
+        let mut pedal = 0.0_f64;
+        for _ in 0..30 {
+            adapter.set_rudder_use(use_);
+            adapter.set_defense(defend.then_some((Experience::Ace, false)));
+            let out = adapter
+                .controls(
+                    &s,
+                    &command,
+                    &limits(),
+                    G_LIMIT,
+                    ROLL_LIMIT,
+                    MAXIMUM_BANK,
+                    None,
+                    crate::flight::DT,
+                )
+                .unwrap();
+            if out.input.yaw.abs() > pedal.abs() {
+                pedal = out.input.yaw;
+            }
+            s.step_surface(&out.input, |_, _| crate::research::Surface::terrain(0.0));
+        }
+        let basis = crate::attitude::Basis::new(s.yaw, s.pitch, s.bank);
+        let speed = s.velocity.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let slip = -(0..3).map(|i| basis.right[i] * s.velocity[i]).sum::<f64>() / speed;
+        (slip.asin().to_degrees(), pedal)
+    }
+
+    #[test]
+    fn a_fight_keeps_the_pedal_centred() {
+        use crate::ai::controller::Activity;
+        use crate::ai::mission::rudder_use;
+        // Pilots do not fly to the ball in a manoeuvring fight (opinionated,
+        // T.O.R.E, John, 2026-12-22): away from gun tracking a fight, the
+        // missile defence included, leaves the slip to the airframe.
+        for fighting in [Activity::Attacking, Activity::Defending] {
+            let use_ = rudder_use(false, false, fighting);
+            for defend in [false, true] {
+                assert_eq!(slipped(use_, defend).1, 0.0, "{fighting:?} {defend}");
+            }
+        }
+        // General flight's coordination takes the same slip out, but stays
+        // centred in the defence.
+        let (cruise, cruise_pedal) = slipped(FineRudder::Cruise, false);
+        let (plain, _) = slipped(FineRudder::Off, false);
+        assert!(cruise_pedal < 0.0, "{cruise_pedal}");
+        assert!(cruise.abs() < plain.abs(), "{cruise} {plain}");
+        assert_eq!(slipped(FineRudder::Cruise, true).1, 0.0);
+    }
+
+    #[test]
+    fn each_motion_takes_its_own_rudder_use() {
+        use crate::ai::controller::Activity;
+        use crate::ai::mission::rudder_use;
+        // A striker's attack steer keeps its handling's use.
+        assert_eq!(rudder_use(true, true, Activity::Attacking), FineRudder::Off);
+        assert_eq!(
+            rudder_use(false, true, Activity::Attacking),
+            FineRudder::AirGun
+        );
+        for fighting in [
+            Activity::Acquiring,
+            Activity::Pursuing,
+            Activity::Attacking,
+            Activity::Defending,
+            Activity::Evading,
+            Activity::Breaking,
+        ] {
+            assert_eq!(
+                rudder_use(false, false, fighting),
+                FineRudder::Off,
+                "{fighting:?}"
+            );
+        }
+        for flying in [
+            Activity::Formation,
+            Activity::Searching,
+            Activity::Rejoining,
+            Activity::ReturningToBase,
+        ] {
+            assert_eq!(
+                rudder_use(false, false, flying),
+                FineRudder::Cruise,
+                "{flying:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn general_flights_rudder_keeps_its_gates() {
+        let mut s = state();
+        s.enable_research(1).unwrap();
+        let yaw = |s: &State, bank: Bank, setup: &dyn Fn(&mut ControlAdapter)| {
+            let mut adapter = ControlAdapter::new();
+            adapter.set_rudder_use(FineRudder::Cruise);
+            setup(&mut adapter);
+            adapter
+                .controls(
+                    s,
+                    &MotionIntent {
+                        bank,
+                        ..intent(0.5, 0.0, s.speed)
+                    },
+                    &limits(),
+                    G_LIMIT,
+                    ROLL_LIMIT,
+                    MAXIMUM_BANK,
+                    None,
+                    crate::flight::DT,
+                )
+                .unwrap()
+                .input
+                .yaw
+        };
+        assert!(yaw(&s, Bank::Unconstrained, &|_| {}) > 0.0);
+        assert_eq!(yaw(&s, Bank::Explicit(0), &|_| {}), 0.0);
+        assert_eq!(
+            yaw(&s, Bank::Unconstrained, &|a| a
+                .set_defense(Some((Experience::Ace, false)))),
+            0.0
+        );
+        // Gun tracking takes the air-to-air gun's use, not general flight's.
+        let aim = super::super::gunnery::Aim {
+            direction: [0.0, 0.0, 1.0],
+            heading_rate: 0.0,
+            pitch_rate: 0.0,
+        };
+        assert_eq!(
+            yaw(&s, Bank::Unconstrained, &|a| a.set_gun_aim(Some(aim))),
+            0.0
+        );
+        // Slow, within 1.2 times stall.
+        let mut slow = s.clone();
+        slow.speed = 200.0;
+        slow.velocity = [0.0, 0.0, slow.speed];
+        assert_eq!(yaw(&slow, Bank::Unconstrained, &|_| {}), 0.0);
+    }
+
+    #[test]
+    fn air_to_air_gun_tracking_trims_the_pipper_lightly_and_only_with_low_bank() {
+        let mut s = state();
+        s.enable_research(1).unwrap();
+        let aim = super::super::gunnery::Aim {
+            direction: [0.0, 0.0, 1.0],
+            heading_rate: 0.0,
+            pitch_rate: 0.0,
+        };
+        let pedal = |bank_deg: f64, error_deg: f64| {
+            let mut s = s.clone();
+            s.bank = bank_deg.to_radians();
+            let mut adapter = ControlAdapter::new();
+            adapter.set_rudder_use(FineRudder::AirGun);
+            adapter.set_gun_aim(Some(aim));
+            adapter
+                .controls(
+                    &s,
+                    &intent(error_deg, 0.0, s.speed),
+                    &limits(),
+                    G_LIMIT,
+                    ROLL_LIMIT,
+                    MAXIMUM_BANK,
+                    None,
+                    crate::flight::DT,
+                )
+                .unwrap()
+                .input
+                .yaw
+        };
+        let level = pedal(0.0, 0.5);
+        assert!(level > 0.0 && level <= AIR_GUN_PEDAL, "{level}");
+        assert_eq!(pedal(0.0, -0.5), -level);
+        // The bank law's own frame: its shorter lead and the aim's turn.
+        let unfaded = |bank_deg: f64| {
+            fine_turn(
+                0.5,
+                Some(BankTurn {
+                    bank_deg,
+                    lead_s: AIR_GUN_BANK_LEAD_SECONDS,
+                    feed_forward: 0.0,
+                }),
+                0.0,
+                s.speed,
+                &tuning(),
+                1.0,
+                RudderLaw::AIR_GUN,
+                1.0,
+            )
+            .unwrap()
+            .pedal
+        };
+        assert_eq!(pedal(AIR_GUN_BANK_DEG, 0.5), unfaded(AIR_GUN_BANK_DEG));
+        let half = pedal(1.5 * AIR_GUN_BANK_DEG, 0.5);
+        assert!(
+            (half - 0.5 * unfaded(1.5 * AIR_GUN_BANK_DEG)).abs() < 1e-9,
+            "{half}"
+        );
+        assert_eq!(pedal(2.0 * AIR_GUN_BANK_DEG, 0.5), 0.0);
+        // Never beyond its reach.
+        assert_eq!(pedal(0.0, AIR_GUN_REACH_DEG + 0.1), 0.0);
+    }
+
+    #[test]
+    fn the_landing_decrab_puts_the_nose_on_the_track_before_the_touchdown() {
+        // Crabbed 4 degrees into a crosswind, wings held level
+        // as below 50 ft, asking for the crab heading.
+        let speed = state().speed;
+        let wind = [-4_f64.to_radians().sin() * speed, 0.0, 0.0];
+        let crab = (-wind[0] / speed).asin().to_degrees();
+        let decrab = |share: f64| {
+            let (s, bank, pedal) = fly_use(
+                crab,
+                FineRudder::Landing,
+                Bank::Explicit(0),
+                wind,
+                1.5,
+                |a| {
+                    a.set_landing_rudder(LandingRudder {
+                        crab_deg: crab,
+                        decrab: share,
+                    })
+                },
+            );
+            (
+                (s.yaw.to_degrees() + 180.0).rem_euclid(360.0) - 180.0,
+                bank,
+                pedal,
+            )
+        };
+        let (held, _, _) = decrab(0.0);
+        assert!((held - crab).abs() < 0.2, "{held} {crab}");
+        let (nose, bank, pedal) = decrab(1.0);
+        assert!(nose.abs() < 0.3 * crab, "nose {nose}, crab {crab}");
+        assert!(pedal > 0.3 && pedal <= 1.0, "{pedal}");
+        assert!(bank < 2.0, "{bank}");
+        // On the ground the rudder is the airfield's.
+        let mut s = state();
+        s.enable_research(1).unwrap();
+        s.research.as_mut().unwrap().on_ground = true;
+        let mut adapter = ControlAdapter::new();
+        adapter.set_rudder_use(FineRudder::Landing);
+        adapter.set_landing_rudder(LandingRudder {
+            crab_deg: 4.0,
+            decrab: 1.0,
+        });
+        let out = adapter
+            .controls(
+                &s,
+                &intent(4.0, 0.0, s.speed),
+                &limits(),
+                G_LIMIT,
+                ROLL_LIMIT,
+                MAXIMUM_BANK,
+                None,
+                crate::flight::DT,
+            )
+            .unwrap();
+        assert_eq!(out.input.yaw, 0.0);
     }
 }

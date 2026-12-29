@@ -138,7 +138,9 @@ The bays stay shut until a weapon is released (**opinionated, requested by John
 on 2026-09-28**). Pressing the trigger for a bay weapon whose shot is otherwise
 ready opens the doors; the weapon leaves as soon as they are open, about one
 second later, and the doors close 1 second after the release. One press
-commits the shot, so the trigger need not be held. While the doors open the
+commits the shot, so the trigger need not be held, and every further press made
+while the doors are still opening is held too and fires when they are open (BMB-AI2,
+below). While the doors open the
 HUD shows `OPENING BAY`. The press lapses, and the doors close, if the shot
 stops being ready (disarm, a new selection, a lost target) or the doors are not
 open within 3 seconds. Doors the pilot opened with O stay open, and a release
@@ -163,6 +165,11 @@ presentation, not recovered original door sequencing. The [naval stores
 contract](stores-on-pylons.md#f-22-naval-stores) adds drawn main-bay magazines
 and fitted side bays on both own models. Wing missiles bypass the doors.
 `--flight-bay 0..1` provides an explicit inspection pose, rejected on other planes.
+
+Update (F117-5, 2026-11-15): the same bay travel, release timing and `O` key now serve every
+aircraft with a row in `combat::bays::STATIONS` (the F-117 has two fitted bays with two doors
+each, [F-117 weapon bays](stores-on-pylons.md#f-117-weapon-bays-f117-5-2026-11-15)); the
+F-22 rig and its numbers are unchanged, and `--flight-bay` is accepted on them.
 
 ## F-22 canopy
 
@@ -231,6 +238,20 @@ exact deployed geometry and hide all sixteen cards at zero. The established
 upper/lower brake roots and angles remain unchanged: [0,-7,7], atan(9/7),
 and [0,-8,-1], -atan(8/6), respectively. Flame scaling retains root Y=-41.
 
+Whole-panel stabilators with differential roll, 2026-11-09 (slice TR-3, John's
+request). The 2026-10-05 tail fit above is superseded. The aft-only split at
+Y=-41 folded the left leading-edge faces `4cf6`/`4dbc`, which straddle that
+line, so the whole flat stabilator plate per side, the outboard quads plus the
+inboard leading-edge triangles, now turns rigidly about the lateral spindle
+through its root chord midpoint `[±16.5,-35,0]` and takes a fitted
+`0.10*aileron` differential roll (agent decision under John's 2026-11-08
+request). A positive aileron raises the right trailing edge and lowers the left,
+the outboard-aileron sense; the pitch term `-0.30*elevator` and the roll term are
+summed and clamped to 0.40 rad. The plate lies at a constant Z=0, so it has no
+anhedral and the spindle stays lateral. No root corner is pinned, so the small
+root gap to the tail boom is the reviewed moving/fixed boundary. See the
+[control-surface source notes](../formats/aircraft-control-surfaces.md).
+
 ## Su-27 attachment corrections
 
 Agent fits, 2026-10-05. Keep both tail inboard roots fixed; only distal points
@@ -248,6 +269,21 @@ edge follows the nose rigidly. No wheel card deforms. All eight gear faces
 hide at zero and reproduce source deployment at one. Brake retains [0,40,11]
 and atan(14/22); flame root remains Y=-60. The exact profile disables hooks.
 
+Whole-panel stabilators with differential roll, 2026-11-09 (slice TR-4, John's
+request). The 2026-10-05 tail fit above is superseded. That rig turned only the
+vertices past `|x|=21` and held the root chord line `X=±21`, so part of each
+flat tail quad stayed while the outboard end turned; the fold check turns the
+whole panel instead. The one flat quad per side, both windings (`16d5`/`170f`
+left, `1928`/`19be` right), now turns rigidly about the lateral spindle through
+its root chord midpoint `[±21,-41,-6]` and takes a fitted `0.10*aileron`
+differential roll (agent decision under John's 2026-11-08 request). A positive
+aileron raises the right trailing edge and lowers the left, the flaperon sense;
+the pitch term `-0.30*elevator` and the roll term are summed and clamped to
+0.40 rad. The plate lies at a constant Z=-6, so it has no anhedral and the
+spindle stays lateral. No root corner is pinned, so the small root gap to the
+tail boom is the reviewed moving/fixed boundary. See the
+[control-surface source notes](../formats/aircraft-control-surfaces.md).
+
 ## Su-35 attachment corrections
 
 Agent fits, 2026-10-05. Retain the safe inward 90-degree main fold at
@@ -262,6 +298,36 @@ to exact own endpoints; split only the right upper source panel at X=49 to
 isolate its flap. Preserve left X=-50 and other source asymmetries. Only outer
 control skins carry -0.20-radian differential roll, retaining both thick
 slanted forward edges. Broad forward wing skins stay fixed.
+
+Whole-panel stabilators with differential roll, 2026-11-09 (slice TR-5, John's
+request). The 2026-10-05 tail fit above is superseded. That rig turned only the
+vertices past `|x|=24` and held the root edge, so part of each tail face stayed
+while the outboard end turned; the fold check turns the whole panel instead. The
+whole flat pentagon per side, both windings (`5312`/`535e` left, `25f2`/`2639`
+right), now turns rigidly about the lateral spindle through its root chord
+midpoint and takes a fitted `0.10*aileron` differential roll (agent decision
+under John's 2026-11-08 request). The right root chord runs
+`[20,-25,-5]..[17,-46,-5]` (midpoint `[18.5,-35.5,-5]`), the left
+`[-20,-25,-5]..[-20,-46,-5]` (midpoint `[-20,-35.5,-5]`). A positive aileron
+raises the right trailing edge and lowers the left, the outboard-aileron sense;
+the pitch term `-0.30*elevator` and the roll term are summed and clamped to
+0.40 rad. The plate lies at a constant Z=-5, so it has no anhedral and the
+spindle stays lateral. No root corner is pinned, so the small root gap to the
+tail boom is the reviewed moving/fixed boundary. The canards are unchanged. See
+the [control-surface source notes](../formats/aircraft-control-surfaces.md).
+
+Whole-panel canards, 2026-11-09 (slice TR-5b). The TR-5 line "The canards are
+unchanged" is superseded. The Su-35 canard rig turned only the vertices past
+`|x|=20`, so the right pair's root vertex at `x=19` and the left pair's root
+vertices at `x=-20` stayed put while the outboard ends turned (rule 10's fold
+check; the right pair straddles, and the left pair's held seam vertices make it
+non-rigid too). The whole canard quad per side, both windings (`52b0`/`52d7`
+left, `256d`/`2580` right), now turns rigidly about its own lateral spindle
+through its root chord midpoint (`[19.5,45.5,0]` right, `[-20,45.5,0]` left),
+keeping the existing `0.25*elevator` pitch law and sign and adding no roll. The
+plate lies at a constant Z=0, so the spindle stays lateral. No root corner is
+pinned, so the small root gap is accepted. See the
+[control-surface source notes](../formats/aircraft-control-surfaces.md).
 
 ## MiG-21 attachment corrections
 
@@ -340,6 +406,22 @@ canopy treatment and all control/weapon timing. F-22 gains no hook. Full source
 gear deployment still sets the existing 7 2/3-foot ground plane. GPU appearance
 and recovered original mechanical timing require separate evidence.
 
+Whole-panel stabilators, 2026-11-09 (slice TR-8). The 2026-10-05 F-22 family tail
+fit above is superseded. That rig turned only the vertices past `|x| = 19` and
+held every source root point, so every stabilator face straddled the threshold
+and folded (rule 10's fold check; the same diagonal fault as the F-16). Each
+side's whole flat panel now turns rigidly about the lateral spindle through its
+root chord midpoint: right `32ba`/`32cc`/`35ad`/`35c1` and left `3987`/`3ba9` on
+F22.SH, right `31eb`/`31fd`/`36d3`/`36e7` and left `3ada`/`3cff` on F22N.SH
+(F/A-XX shares the F22N donor). The existing `-0.30*elevator` pitch and opposed
+`0.10*aileron` roll are kept, so a positive aileron raises the right trailing
+edge and lowers the left. The right root chord runs `[17,-33,1]..[19,-72,1]`
+(midpoint `[18,-52.5,1]`), the left `[-18,-33,1]..[-19,-72,1]` (midpoint
+`[-18.5,-52.5,1]`). The panels lie at a constant Z=1, so they have no anhedral
+and the spindle stays lateral. No root corner is pinned, so the root chord
+midpoint is the invariant and the small root gap is accepted. See the
+[control-surface source notes](../formats/aircraft-control-surfaces.md).
+
 ## X-31 attachment corrections
 
 Agent fits, 2026-10-05, exact F31.PT. Inner trailing panels and their closures
@@ -404,6 +486,20 @@ pinning every actual beveled forecut. Distal motion uses left midpoint
 [3.681818,-16,0.227273] along [-0.454545,0,2.272727], opening outward with
 opposed signs. Source surrounding skins remain fixed. Flame demand retains
 root Y=-29 and the aircraft's existing afterburner capability.
+
+Whole-panel stabilator, 2026-11-09 (slice TR-9). The 2026-10-05 MiG-23 tail fit
+above is superseded. That rig held every inboard vertex (abs(X)<=4) fixed about
+lateral pivots [±3.5,-26,1], so every tail face (right `3543`/`356b`, left
+`3730`/`3758`) carried both pinned and moved vertices and folded (rule 10's fold
+check; the same diagonal fault as the F-16). Each side's whole flat five-corner
+panel now turns rigidly about the lateral spindle through its root chord midpoint
+(`[3.5,-23,1]` right, `[-3.5,-23,1]` left; the right root chord runs
+`[3,-30,1]..[4,-16,1]`). The existing `-0.30*elevator` pitch and opposed
+`0.10*aileron` roll are kept, so a positive aileron raises the right trailing
+edge and lowers the left. The panel lies at a constant Z=1, so it has no
+anhedral and the spindle stays lateral. No root corner is pinned, so the root
+chord midpoint is the invariant and the small root gap is accepted. See the
+[control-surface source notes](../formats/aircraft-control-surfaces.md).
 
 ## F-14D attachment corrections
 
@@ -495,3 +591,23 @@ the marker, retaining a straight edge; marker UV follows its current edge
 coordinate. Both endpoint surfaces/art remain original. Intermediate blade
 shape changes are fitted because the source poses differ in width and length.
 No afterburner geometry or capability is added.
+
+## Presses held while the bay doors open (BMB-AI2, 2026-11-16)
+
+**Fitted**, agent decision, for the human's trigger; recorded as such. A press that waits for the doors showed the
+bay closed, and a press is refused while the bay shows closed, so every press behind the first was dropped: eight
+one-tick taps 0.2 s apart gave 4 releases on the B-52 and 0.1 s apart gave 1 (the B-1B's 8 taps gave 5, B1B-9; the
+Tu-26 needed 10 for 8, T26-9). A real stores computer waits for the doors, so the waiting station now counts the
+presses behind the first (up to 32, `BAY_PRESS_QUEUE`) and fires one store a tick, from whichever bay is selected (a
+gridded bay hands over to its sister, so the B-2 still alternates), once the doors are open. The 3-second lapse, the
+1-second hold after the release and every other rule above are unchanged, and a lapse drops every held press. Only a
+station inside a bay waits, so no other aircraft changes. The AI's bay hold (BMB-AI, the doors open 1.5 s before its
+release) lives in the mission and is untouched. The press count is carried in the combat checkpoint; no wire or
+recording byte moves, since a press is still the trigger bit. Pinned by `presses_made_while_the_bay_doors_open_are_held_and_fire_one_a_tick`
+and `a_station_outside_a_bay_holds_no_presses`; battery `a2g-ripple-taps` (the B-52, 8 taps at 0.2, 0.1 and 0.05 s: 8 releases each).
+
+
+Update (VAR-3b, 2026-12-18): the three X-31 skins and the Rafale C (Desert) and Rafale M run
+their base's rig with their own per-shape layouts, see
+[X-31 and Rafale skins](variety-animation.md#x-31-and-rafale-skins-var-3b). The Rafale M
+(`RAFALEF`) alone of the Rafale family has the carrier hook (device `Hook`, flags bit 0x02).

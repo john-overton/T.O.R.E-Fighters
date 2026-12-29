@@ -11,7 +11,8 @@
 //! profile set, which the aircraft's `Sensors` carries a second copy of.
 
 use crate::combat::hardpoints::Rack;
-use crate::combat::live::{Configuration, GunPod, Station, TankStation, TankStore};
+use crate::combat::live::{Configuration, FixedPod, GunPod, Station, TankStation, TankStore};
+use crate::combat::slew::Slew;
 use tore_formats::weapons::{
     Burst, Countermeasures, Damage as WeaponDamage, Effects, Guidance as WeaponGuidance, Movement,
     Seeker, Tank, Weapon, Zone,
@@ -134,7 +135,10 @@ crate::checkpoint_struct!(Countermeasures {
     infrared_lose_lock_time,
 });
 
-crate::checkpoint_struct!(Station { mount, count, internal, rack } shared { weapon });
+crate::checkpoint_struct!(Station { mount, count, internal, rack, slew } shared { weapon });
+
+// A gun station's rest direction and arcs (B52-6).
+crate::checkpoint_struct!(Slew { rest, limit });
 
 // A station's source location and pairing (B3).
 crate::checkpoint_struct!(Rack {
@@ -142,7 +146,7 @@ crate::checkpoint_struct!(Rack {
     paired,
     over,
     tip
-});
+} skip { turn = 0., swing = None });
 
 crate::checkpoint_struct!(Tank {
     empty_weight,
@@ -174,6 +178,19 @@ crate::checkpoint_struct!(GunPod {
 // handoff can copy it into state the fresh world does not hold, so callers
 // code it as a shared record. Its sensor profile set is shared inside it, so
 // the `Sensors` copy of the same profiles costs only an index.
+crate::checkpoint_struct!(FixedPod {
+    hardpoint,
+    record,
+    mount,
+    rack
+});
+
+// `wing_sweep` (F111-8, 2026-11-16) is coded: a swing wing with a sweep rate
+// moves its racks, and so every swivelling store's release point, by it, so a
+// checkpoint taken mid-sweep must restore it to step on identically. SIMULATION_VERSION
+// 12 is unreleased, so the field was added with no bump. So was
+// `behavior_family` (B21, 2026-12-19): the AI pilot a handed-over aircraft
+// gets is read from it.
 crate::checkpoint_struct!(Configuration {
     ecm,
     system_damage,
@@ -188,6 +205,7 @@ crate::checkpoint_struct!(Configuration {
     ecm_hardpoint,
     aircraft,
     strike_class,
+    behavior_family,
     stations,
     hit_points,
     target_category,
@@ -200,6 +218,8 @@ crate::checkpoint_struct!(Configuration {
     wreck_power,
     sight,
     designator_pods,
+    fixed_pods,
+    wing_sweep,
 } shared { sensors });
 
 #[cfg(test)]
@@ -344,6 +364,8 @@ mod tests {
                 band: 0,
                 radio_frequency: true,
             }),
+            unreviewed_radar: None,
+            unreviewed_jammer: None,
             signature: SignatureProfile::default(),
         }
     }
@@ -377,8 +399,10 @@ mod tests {
             ecm_hardpoint: Some(count + 2),
             aircraft: AircraftId::F18,
             strike_class: crate::models::strike_class::StrikeClass::Heavy,
+            behavior_family: crate::ai::controller::BehaviorFamily::FighterStrike,
             stations: (0..count)
                 .map(|i| Station {
+                    slew: Default::default(),
                     weapon: weapon((i as u8) % distinct),
                     mount: [i as f64, -1.5, 0.25],
                     count: 1 + i as u16,
@@ -398,6 +422,8 @@ mod tests {
                         paired: true,
                         over: [Some(-0.25), None, Some(1.5), None, Some(-3.)],
                         tip: Some([19.25, 0.5]),
+                        turn: 0.,
+                        swing: None,
                     },
                     store: Some(TankStore {
                         source: "F18_330.GAS".into(),
@@ -431,6 +457,20 @@ mod tests {
             sensors: profiles(),
             sight: None,
             designator_pods: vec![],
+            wing_sweep: None,
+            fixed_pods: vec![FixedPod {
+                hardpoint: 3,
+                record: "PAVESPK.SEE".into(),
+                mount: [0., -2.5, 50.],
+                rack: Rack {
+                    location: 1,
+                    paired: false,
+                    over: [Some(0.5), None, Some(-1.5), None, Some(2.)],
+                    tip: None,
+                    turn: 0.,
+                    swing: None,
+                },
+            }],
         }
     }
 

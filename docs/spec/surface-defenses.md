@@ -312,6 +312,17 @@ Further rules, all retail data unless noted:
    turns every `<aaa>` into a ZSU-23 with skill 0. No F-117 or B-2 is flyable
    yet, so the rule is dormant; it keys on those aircraft names and wakes when
    they are imported.
+   Update (F117-6, 2026-11-15; John, decision 3 of the bomber batch, "switch it on
+   with the import", retail behaviour): the F-117 and the B-2 are flyable, so the
+   rule is live. It reads `F117.PT` and `B2.PT` against the pilots' wings
+   (`resolve::night_stealth`: condition night, any of friendly wings 1 to 3 with
+   planes in it, never an enemy wing) and applies in both places a creator defense
+   level reaches: a ground target's `<aaa>` slots and the enemy area defenses' gun
+   sites ([Which](#area-defenses)), in each case at skill 0 (novice). Nothing else
+   changed; a mission with neither aircraft, or by day, resolves as before and its
+   surface digest is the same. A wing the lobby fills per plane
+   (`plane_aircraft`) is not read: the rule is keyed on the wing's aircraft, as
+   retail's is on the wings.
 2. `<tank>`, `<afv>`, `<vehicle>`, `<small>`, `<hovercraft>`, `<destroyer>`,
    `<cruiser>`, `<carrier>` and `<cargo>` are always placed.
 3. A placeholder carrying the destroy-target flag (0x80) that fails its roll is
@@ -927,7 +938,7 @@ stateDiagram-v2
 
 | Step | Rule | Basis |
 | --- | --- | --- |
-| Detection range | The weapon's seeker `zone0` range and altitude band (SA-2 150,000 ft with an altitude floor of 3,000 ft; SA-6 80,000 ft, floor 500 ft); a sensor's range for GCI and BUTLER (303,800 ft, 50 nm). A battery detects from its radar's position with the battery missile's `zone0`; a GCI element also gives its 50 nm sensor for search, never for launch | retail; battery use defined (John) |
+| Detection range | The weapon's seeker `zone0` range and altitude band (SA-2 150,000 ft with an altitude floor of 3,000 ft; SA-6 80,000 ft, floor 500 ft); a sensor's range for GCI and BUTLER (303,800 ft, 50 nm). A battery detects from its radar's position with the battery missile's `zone0`; a GCI element also gives its 50 nm sensor for search, never for launch. For a radar-guided weapon the range is against a signature-100 aircraft and shrinks with the aircraft's signature, aspect, configuration, clutter and jamming ([update SAM-1](#update-sam-1-2026-11-15-surface-radar-detection)) | retail; battery use defined (John); the echo scaling agent, 2026-11-15 |
 | Search period | Quarter seconds in the NPC block: 5 s for small SAMs, ZSU-23 and vehicles, 10 s for big SAMs, guns and ships, 48 s for the SCUD | retail, B42 |
 | Eligibility | Hostile side, airborne, class matches the object's `react` attack mask (templates use `$c000`: fighters and bombers), inside detection range and band, terrain line of sight clear, inside `searchDist` when non-zero (unit unknown: 25 is read as 25 x 256 ft). Ground units and ships of the other side too, for a weapon whose record may aim at them ([surface against surface](#surface-against-surface)) | retail; the `searchDist` reading fitted |
 | Choice | Nearest eligible; keep the current target while valid; KS-12 and KS-19 re-evaluate every 10 s (`retargetT` 40), choosing as a team ([flak teams](#flak-teams)) | fitted (the retail ranking terms for surface actors are untraced); flak teams opinionated (John, 2026-10-14) |
@@ -1000,10 +1011,21 @@ TORE rules (defined and fitted):
   line to the lead point clamped between 10 degrees and the mount's pitch limit
   (SA-2 15 degrees). Fitted.
 - **SA-19 and SA-N-11** are treated as supported radar, because HAWK, Roland and
-  the 2S6 carry SA-19 and would otherwise be unarmed; ASROC stays held
-  (Ticonderoga keeps its Phalanx). Default, pending John. The Tunguska and
-  Kashtan carry their own radars; only the battery systems need component
-  radars (answered for John's question).
+  the 2S6 carry SA-19 and would otherwise be unarmed. Default, pending John. The
+  Tunguska and Kashtan carry their own radars; only the battery systems need
+  component radars (answered for John's question).
+- **ASROC stays held** (John, 2026-11-06). Its guidance word `0x12341` is
+  exactly the SA-6's (the air-target flag with the support flag `0x200`), but it
+  is an anti-submarine weapon, there is no submarine target, and the SA-6 copy
+  looks like a placeholder, so it is never fired. The Ticonderoga's two ASROC
+  rails carry the fitted derived **SM-2** instead (opinionated: John,
+  2026-11-06, "take an AMRAAM model and give it SA-6 stats as an SM-2"; the
+  agent chose the numbers and the model). The SM-2 is a virtual `SM2.JT` record
+  with every flight, seeker, guidance, damage and motor number the SA-6's,
+  unchanged, drawing a private alias of the AMRAAM shape (`AMRAM.SH`) sized to
+  the real RIM-66 (fitted). It fires as supported radar at aircraft like the
+  SA-6, through the same surface firing path. Provenance: the SM-2 is
+  **fitted**; every other surface record is retail or already specified.
 - **SS-N-9** fires at ships of the other side (since 2026-10-11): it is the
   only missile record a surface unit carries with the surface target flag
   0x20000 and not the air one, supported radar by its support flag 0x200
@@ -1502,7 +1524,9 @@ Ships use the same controllers per mount, with arcs `slewLimitH` (60 to 150
 degrees each side) and `slewLimitP` relative to the hull heading, and mount
 positions from the hardpoints (retail). Carriers (Eisenhower, Kitty Hawk,
 Clemenceau, Wasp, Kiev) fight with their Phalanx and Sea Sparrow, or SA-N-3,
-SA-N-9 and AAA30 for the Kiev, and are otherwise static targets. Ships are
+SA-N-9 and AAA30 for the Kiev, the Ticonderoga with its Phalanx and the fitted
+SM-2 on its two ASROC rails (John, 2026-11-06; ASROC held), and are otherwise
+static targets. Ships are
 never resupplied; their SAM rails are finite as in retail and their guns have an
 unlimited reserve. The one template with sailing ships is `~QTCARGO`, see
 [Movement](#movement).
@@ -1654,7 +1678,7 @@ radars to the rules above. Where the rules leave a choice, it chose as follows
 | Altitude bands | Zone altitudes are the target's height above the unit, as the AI's envelopes take them | spec-derived (B45) |
 | Gun reach and range | A gun's launch range is its fire zone capped by its shells' reach; a round ends 15 percent (at least 500 ft) past the target; a flak shell's time fuze is its time of flight to its own burst point in the egg around the lead point ([flak](#flak)) | fitted |
 | Lead | A radar gun observes its target every tick; a visual gun every 0.5 s and leads from that stale track; both through the shared gunsight time-of-flight solution | spec-derived, fitted refresh |
-| Detection | Range, the weapon's `zone0` altitude band, the react class mask (0 attacks any class), `searchDist` read as 256 ft units, and a terrain line of sight sampled every 500 ft | retail plus fitted |
+| Detection | Range, the weapon's `zone0` altitude band, the react class mask (0 attacks any class), `searchDist` read as 256 ft units, and a terrain line of sight sampled every 500 ft; for a radar weapon also the aircraft's echo at that distance ([update SAM-1](#update-sam-1-2026-11-15-surface-radar-detection)) | retail plus fitted |
 | Radar guns | A gun is radar-directed when its record carries flag 0x4000 and a radar seeker; the barrage zone's record carries the flag without the seeker and is not | inference |
 | Battery blind | A battery is Blind while its radar is destroyed or shut down by a HARM; a radar that is merely off (no hostile near) leaves it Idle | defined (agent) |
 | Battery launcher | Each salvo leaves from the nearest launcher with a loaded rail, line of sight and the target in its launch zone; the missile is the launcher's, its support the radar's | defined (John) |
@@ -1666,6 +1690,115 @@ radars to the rules above. Where the rules leave a choice, it chose as follows
 controller's phases, shots and bursts, radar and HARM events and the RWR
 (see [development](../DEVELOPMENT.md#surface-unit-inspection)).
 
+### Update (SAM-1, 2026-11-15): radar detection
+
+John asked that surface air-defence radars "work like air to air radars that
+have stealth, line of sights, etc affect it". The model and its numbers are in
+the [radar guide](../radar.md#update-sam-1-2026-11-15-surface-air-defence-radars);
+this is what changes for the surface units. All agent decisions, fitted, unless
+marked.
+
+- **Who sees by echo.** A weapon whose record is a radar seeker (signature 3):
+  a battery's radar, a self-contained radar missile unit, a radar-directed gun
+  and a flak team's shared picture (at the team's doubled range). IR SAMs
+  (SA-7, SA-9, SA-13, SA-14, SA-16, FIM-92), visual and tank guns, small arms,
+  the barrage zone and the blind battery's optical backup see as before.
+- **The rule.** The record's `zone0` range is the range against a
+  signature-100 aircraft; the range an aircraft is detected at is that range
+  times the square root of its effective signature over 100 (never above it),
+  where the signature is the aircraft's row's, seen from the antenna (aspect,
+  stores, gear, flaps, open bay), less the look-down clutter and the jammer's
+  interference. The terrain line of sight, the altitude band and the mount arcs
+  are the ones the table above already lists. A radar below its target meets no
+  look-down clutter.
+- **The chain is unchanged.** The echo test is part of eligibility, so a site
+  never chooses, prepares against, locks or fires at an aircraft it cannot
+  see, and an aircraft it loses while tracking drops the lock that tick
+  (Track to Search, as a lost line of sight does). Preparation, lock, launch
+  gates, salvos and reloads are untouched. A battery's missile in flight keeps
+  the radar's support only while the radar sees the aircraft; the missile's own
+  seeker reads the same signature as it did.
+- **Emission is not detection.** The radar still comes on for a hostile inside
+  its nominal range (the rule above is unchanged), so the RWR shows a Ground
+  square for a site that cannot see you, with no lock tone and no painting. A
+  HARM still homes on it.
+- **Receiver class.** Every surface radar is a `Basic` receiver (no Doppler
+  notch, burn-through 5 nm), one knob (`SURFACE_PRESET`), because no surface
+  radar record has a reviewed preset.
+- **Left out on purpose.** A radar horizon (the aircraft radars have none), chaff
+  against detection (the aircraft radars have none), weather attenuation,
+  per-record receiver presets, and the echo for ground units and ships as
+  targets (their objects' radar signature is not read by any surface weapon).
+  Surface-to-surface targeting is unchanged.
+- **Gameplay.** Every signature-100 aircraft is seen exactly as before. Against
+  an SA-6 (13.2 nm) a B-2 or F-117 is seen at 1.3 nm nose-on, 1.9 abeam and 2.6
+  from above, an F-22A at 4.2, 5.9 and 8.3, a Rafale C at 9.3 nose-on. Nose-on a
+  stealth aircraft is inside an SA-6's 9,000 ft minimum launch range before it
+  is seen (8,000 ft), so an SA-6 can only engage it abeam or from above; an SA-3
+  sees it at 1.7 nm (10,000 ft, launch minimum 7,500 ft) and an SA-2 at 2.5 nm.
+- **Determinism and versions.** No new state, no new draw, the same tick order,
+  every input a function of this tick's rows; the checkpoint format and the
+  wire are unchanged. The host's engagement outcomes change, so the simulation
+  version needs raising (and the protocol with it) when this merges: not
+  raised here.
+- **Jammers on rows.** The radar reads the same combat row every aircraft's
+  radar reads. Today no human or AI jammer is on a row (only the debug toggle
+  sets it), so jamming matters to surface radars exactly as much as to the air
+  ones; the surface radars follow when that is wired.
+  Update (SAM-2, 2026-11-16): wired; see "Update SAM-2" below.
+
+### Update SAM-3 (2026-11-16): the AI's rings follow what the radar sees
+
+John asked on 2026-11-16 for "AI stealth aircraft taking advantage of stealth". SAM-1 made a radar-guided site detect an
+aircraft at the record's range scaled by its signature; the AI's threat rings, which keep an AI aircraft out of a site's
+reach, were still the full reach for every aircraft. They now follow the same detection. The rule, the numbers and the
+places it applies are in [AI strike, update SAM-3](ai-strike.md#update-sam-3-2026-11-16-stealth-against-threat-rings);
+this is what changes on the surface side. All agent decisions, fitted.
+
+- **What the site tells the AI.** `fire::Arms::radar_band_ft` gives a unit's radar band, the `zone0` range of the
+  radar that guides its missiles (or its guns): the same `search.maximum_ft` the SAM-1 receiver scales. It is zero unless every
+  missile (or every gun) the unit fires is radar-directed, so an SA-9, an SA-14, a MANPADS team, a gun aimed by eye and a unit
+  that mixes them keep their whole reach in the ring. `ai_wings::ground::defense` copies it into `DefenseFacts`.
+- **The ring.** For an aircraft that shows `PlannedEcho` (its worst-aspect signature, clean or with a bay open) the AI's
+  ring round a radar site is `min(launch reach, the range the radar detects that aircraft at)` plus the margin. The site's
+  behaviour does not change: it fires at what it detects, as SAM-1 made it, whatever the AI thinks.
+- **Signature 100 is untouched.** An aircraft whose signature at the worst aspect is 100 or more is seen at the whole band
+  and every ring keeps its whole reach, even where the record's band is shorter than the reach.
+- **Not modelled:** the terrain line of sight, the record's altitude band and the look-down clutter (they only shrink a real
+  detection, so the ring errs large) and jamming (SAM-2's; `PlannedEcho::jamming_factor` is the one place it will go).
+  Update (RADAR-MERGE, 2026-11-17): jamming is wired; a jamming aircraft's ring is the range the site burns through its
+  jammer ([radar guide](../radar.md#update-radar-merge-2026-11-17-jammed-threat-rings)).
+- **The retail night and stealth rule** (`resolve::night_stealth`, rule 1 of the creator placement notes above) is a mission
+  resolution rule: it reads the pilots' wings and sets the gun sites' skill. Nothing here reads or changes it; its tests and
+  the `surface-*` lane pass as before.
+
+### Update SAM-2 (2026-11-16): live jammers and the open bay
+
+John asked on 2026-11-16 for "a pass at jammers, open doors, gear, and flaps". What changes for the
+surface units; the model and its numbers are in the
+[radar guide](../radar.md#update-sam-2-2026-11-16-live-jammers-and-aircraft-configuration-on-the-radar-rows).
+Agent decisions, fitted, unless marked.
+
+- **The rows carry gear, flaps and bay.** A surface radar reads the same combat row as before; the row now
+  carries the aircraft's actual gear, flap and bay travel (a human seat's from its flight state, an AI
+  aircraft's from its own), so an SA-6 sees a B-2 with its bay open about 1.22 times as far (1.64 nmi
+  instead of 1.35 at 1,000 ft) and with its gear down 1.11 times (1.50 nmi). No surface code changed: the
+  echo already read the row's configuration.
+- **Jammers are live.** A human's J switch (retail's key) and the AI's jammer rule put the jammer on the
+  row, and the surface radars' existing received-interference and burn-through rules act on it: an SA-6
+  sees a loaded B-52 at 13.17 nmi clean and at 10.16 nmi jamming (burn-through 5.92 nmi). A site therefore
+  prepares, locks and fires later at a jamming aircraft, and its lock tone and painting follow.
+- **The AI's rule** (agent-authored): an AI aircraft with a working radio-frequency jammer jams while a
+  hostile radar locks it (a surface radar in Track or Fire on it counts), a radar missile guides on it, or
+  it is inside the clean detection ring of a hostile radar that is on and in its line of sight within
+  50 nmi; off otherwise, since jamming shows it to every warning receiver. Reviewed every quarter second.
+  An AI B-52 at the defended column switches on at the SA-6's ring (13.15 nmi against 13.17).
+- **Emission.** A site's radar still comes on for a hostile inside its nominal range; a jamming aircraft
+  shows on the RWR and the RCS page as an unknown-range emitter. HARM and home-on-jam are unchanged (no
+  seeker homes on a jammer).
+- **Versions.** No new surface state or draw. Engagement outcomes change, covered by SIMULATION_VERSION 12
+  and PROTOCOL_VERSION 84 (unreleased).
+
 ### Countermeasures
 
 No new countermeasure code is needed beyond wiring:
@@ -1673,7 +1806,7 @@ No new countermeasure code is needed beyond wiring:
 | Defense | Mechanism | Basis |
 | --- | --- | --- |
 | Chaff against radar SAMs, flares against infrared SAMs | Decoy rolls by seeker class and the record's chaff and flare chance, unchanged | spec-derived ([countermeasures](countermeasures.md)) |
-| Jammers | The seeker's deception chance against the aircraft's jammer, unchanged | spec-derived |
+| Jammers | The seeker's deception chance against the aircraft's jammer, unchanged; and the radar's own view of the aircraft shortens with the jammer until burn-through ([update SAM-1](#update-sam-1-2026-11-15-surface-radar-detection)) | spec-derived; the burn-through agent, 2026-11-15 |
 | Terrain masking | Launch needs line of sight; support ends when it breaks | retail (terrain blocking is shared with aircraft) |
 | Flying low | Seeker altitude floors (SA-2 3,000 ft, SA-3 2,000 ft, SA-6 500 ft) and launch zone floors gate detection and launch | retail |
 | Notching, out-turning | Existing seeker and missile turn-rate fields | spec-derived |
@@ -1712,7 +1845,7 @@ surface flag, and the aircraft guns and the ground units' own guns both.
 | ZSU-23, ZSU-57, 2S6 gun, AAA30, AAA30BAD on land | air only (`0x140c0`, `0x100c0`, `0x5140c0`) | aircraft first, then, by John's ruling, ground units and ships in reach |
 | Phalanx and every other ship gun | air only | aircraft only |
 | M1939 barrage zone, KS-12 and KS-19 flak | air only (`0x2940c0` for the flak) | aircraft only |
-| Every SAM, ship SAM, Sea Sparrow and ASROC | air only (`0x12041` to `0x12345`) | aircraft only; ASROC stays held |
+| Every SAM, ship SAM, Sea Sparrow and ASROC | air only (`0x12041` to `0x12345`) | aircraft only; ASROC stays held, the fitted SM-2 included as the Ticonderoga's |
 
 **Gun AAA fires at the ground.** The records of the land anti-aircraft guns
 carry only the air flag, so a first reading kept them at aircraft. John,
@@ -2183,6 +2316,34 @@ not static scenery), engines off, and they never take off. The templates'
 - **Network.** Built from the spec on every client like other static units;
   destruction travels as the ground-destroyed event plus the usual effect and
   mark events; a surface record is sent while damaged so damage smoke shows.
+
+- **The parked Mirage 2000 at its real size (M2K-9, 2026-11-10).** `M2000.PT`
+  is a parked type (`gear 0x589c`) and is now also a flown identity with a
+  per-axis shape scale (M2K-2, opinionated, John, 2026-11-09). The parked path
+  is unchanged: it reads the same record and gear word, and the aircraft stands
+  on the lowest point of the scaled gear-down shape (`origin-up 6.02` ft, a
+  12 unit gear low point at the Mirage scale, against 4.00 ft unscaled). On the
+  Mirage 2000 pair of the French air base `~QFLAIR` (`FRA`, template ordinals
+  15 and 16) and of `~QFSAIR`, `--surface-parked` prints the Mirage at
+  `scale 0.3333` with the scaled `origin-up`, and `--surface-scene` draws both
+  gear down on the apron, wheels on the pavement, at the same size as the
+  flown aircraft (frames in `.local/m3-aircraft/frames/M2K-9/`). `M2000E.PT`
+  (the desert record at `~QELAIR` and `~QESAIR`) is a different identity and
+  keeps its own unscaled gear word `0x592c`.
+
+- **The parked Mirage F1 at its real size (MF1-9, 2026-11-11).** `MF1.PT` is a
+  parked type (`gear 0x5adc`, hit points 95) and is also a flown identity with a
+  per-axis shape scale (MF1-2, opinionated, John, 2026-11-10). The parked path
+  is unchanged (the `("MF1.PT", Some(0x5adc))` entry in `parked_aircraft.rs`
+  was not touched): it reads the same record and gear word, and the aircraft
+  stands on the lowest point of the scaled gear-down shape (`origin-up 5.98` ft,
+  the 17 unit gear low point at the Mirage F1 factors, against 5.67 ft
+  unscaled). `--surface-parked FRA QFLAIR` lists two `MF1.PT` (`0x50000011` and
+  `0x50000012`, `scale 0.3333`, heading 89) and `FRA QFSAIR` one (`0x5000000d`),
+  and `--surface-scene FRA QFLAIR --focus 17,18` draws them gear down on the
+  apron, wheels on the pavement, at the same size as the flown aircraft, beside
+  the Mirage 2000 and Rafale pairs of the same field, which keep their own
+  records and gear words (frames in `.local/m3-aircraft/frames/MF1-9/`).
 
 ## Destroyed looks and drawing
 
@@ -2783,7 +2944,7 @@ so). Each row has a fitted stand-in above.
 | Formation geometry for surface groups | Routes carry `w_wng 1 0 2048 0` (the aircraft wing format) | Each unit follows its own route | Trace the wing format's surface use |
 | Route flag bit 0x04 | Routed objects have it set (inference) | Not used | Trace the mission flag reader |
 | `damage[0..4]` = 255 on every NT | Mapping unresolved | Hit points only | Trace the damage-class table |
-| SA-19, SA-N-11 and ASROC roles | No support flag, or an unclear role | SA-19 and SA-N-11 supported radar, ASROC held | Trace the seeker role |
+| SA-19 and SA-N-11 roles | No support flag, or an unclear role | SA-19 and SA-N-11 supported radar | Trace the seeker role |
 | Whether retail surface units fight each other | The `react` DEFEND mask on tanks and armoured cars (`$3fff`) says they answer fire from surface classes; no shipped template stands opposing units in reach | John's rule: units in range shoot; target flags decide the weapons | Trace `Reaction` (0x464040) for the DEFEND word and the surface actors' ranking terms |
 | Flak time fuze | Not in the data; the 250 ft proximity radius is | Time fuze at the flight time to the burst point; the proximity radius is unused for flak since 2026-10-13 ([flak](#flak)) | None planned |
 | Hardpoint `flags`, NPC `flags` | NT flags seen: 0x4000000 (SA2A), 0x2000000 (M1939, KS-12, KS-19), 0x801 (Mule), carrier values 0xc8331, 0x108331, 0x1c8131 | Not used | Trace the flag consumers |
@@ -2797,7 +2958,7 @@ ones follow in their own table.
 | Decision | Default | Why |
 | --- | --- | --- |
 | Relocation and start numbers | John found the target variance fine (2026-10-10); the numbers stay fitted: unanchored templates move 3 to 30 nm from their retail spot, keep within 15 nm of their retail depth along the front and may rotate freely; Blue starts plus or minus 30 degrees off the line from Red toward its own side (the distances are John's: Red within 5 nm of the target, Blue the enemy distance setting from Red) | Far enough that a template is not where you remember it, near enough to stay on the side of the map retail's designers put it |
-| SA-19 and SA-N-11 as supported radar; ASROC held | As in [SAM missiles](#sam-missiles) | HAWK, Roland and the 2S6 carry SA-19 and would otherwise be unarmed |
+| SA-19 and SA-N-11 as supported radar | As in [SAM missiles](#sam-missiles) | HAWK, Roland and the 2S6 carry SA-19 and would otherwise be unarmed |
 | Ground-start runway with a target | With no runway picked, the nearest friendly airfield at least 15 nm from the target, for Blue and for Enemy Wing 1's ground start (slice CL-R) | A ground start across the map from a relocated target would mean a long flight |
 | Battery size and clustering | Up to 1 SA-2 site, 4 SA-3, 4 SA-6 and 6 HAWK launchers, clustered within 1 nm; existing radars adopted within 3.5 nm (confirmed by John, 2026-10-10; the lead's change from 2 nm, 2026-10-10, so North Vietnam's GCIs pair with their SA-2 sites); Crotale self-contained; base layouts get added radars where none can be adopted | Matches real battery sizes and retail's spacing |
 | Radar kills in the debrief | Keep the radars' retail class: GCI is a Structure, Straight Flush and the HAWK radar Vehicles | That is how retail's kill table sorts those objects |
@@ -2816,6 +2977,7 @@ Settled during the round:
 | Surface units fighting each other | Built (John, 2026-10-11: "If units are in range of opposing sides they should shoot at each other"): by the weapon records' target flags; the agent's choices (preference, sides struck, the SS-N-9 at ships only, the column's halt, the surface aim error) are listed in [surface against surface](#surface-against-surface) | |
 | M163 ranges | Settled, option (b) (John, 2026-10-13): fires to 7,500 ft and sees 18,000 ft (about 3 nm), no longer painting from 8 nm; the retail record (sees 50,000 ft, fires to 20,000 ft) is replaced in the AAA tuning row, opinionated | The real M168 Vulcan reaches about 1.2 nm; retail mounted the ship record |
 | Redfor ground start | Built (John, 2026-10-11: "add redfor ground starts, match the quick mission creator styles"; "have that override the distance"): Enemy Wing 1 may start at a Redfor field in single player and online, chosen as Blue's start is | See [start placement](#start-placement) |
+| Ticonderoga armament | Settled, John 2026-11-06: the two ASROC rails carry a fitted SM-2 (the SA-6's numbers, the AMRAAM model under a private alias, a real-size refit), because the data has no SM-2 record; ASROC stays held as an anti-submarine weapon. John rejected a Sea Sparrow fit and asked for "an SM-2" | The agent authored the stand-in; a derived store is the project's existing way to add a store the data lacks (the R-27 variants, the smaller guided bombs) |
 
 ## Provenance summary
 

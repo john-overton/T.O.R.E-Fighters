@@ -45,6 +45,21 @@ pub fn solve(
 
 /// The shared trajectory using explicitly permitted observations. Visual AI
 /// measurements need no radar emission; this does not alter the player's scope.
+///
+/// A round carries the launcher's velocity (opinionated, T.O.R.E, John,
+/// 2026-12-22, [`super::gun_launch`]). The 1,000-foot visual pipper is
+/// solved in the world: the round flies the launch law's line and speed
+/// (the muzzle velocity along the barrel plus the launcher's velocity) to a
+/// point 1,000 feet out, which is where a round meets something at rest
+/// there, slip and all. A target's lead is solved in the launcher's moving
+/// frame, which is the same flight: there the round leaves along the barrel
+/// at its muzzle speed and the target moves at its velocity less the
+/// launcher's. The only difference is that the round's slow speed decay is
+/// taken along the barrel rather than its flight line, a fraction of a foot
+/// at gun ranges for a forward gun. In that frame `travel_ft` and
+/// `flight_speed_fps` are the round's distance and speed from the muzzle as
+/// the launcher sees them, and `point` (where the pipper is drawn) is
+/// unchanged by the frame. Every gun's lead ([`moving_frame`]) uses it.
 pub fn solve_observed(
     weapon: &Weapon,
     launcher: &Launcher,
@@ -72,10 +87,24 @@ pub fn solve_observed(
             + launcher.basis.up[i] * mount[1]
             + launcher.basis.forward[i] * mount[2]
     });
-    let radar_target = target;
-    let radar = radar_target.is_some();
     let movement = &weapon.movement;
-    let mut speed_f8 = launch_speed(movement, (launcher.speed_fps * 256.) as i32)? * 256;
+    // A lead in the launcher's moving frame; the visual point in the world.
+    let (radar_target, line, mut speed_f8) = match target {
+        Some(target) => {
+            let (_, target) = moving_frame(launcher, target);
+            (
+                Some(target),
+                launcher.basis.forward,
+                launch_speed(movement, 0)? * 256,
+            )
+        }
+        None => {
+            let (line, speed_f8) =
+                super::gun_launch(movement, launcher.velocity, launcher.basis.forward)?;
+            (None, line, speed_f8)
+        }
+    };
+    let radar = radar_target.is_some();
     let mut fall = FallState::default();
     let initial_height_f8 = (muzzle[1] * 256.) as i32;
     let mut height_f8 = initial_height_f8;
@@ -93,7 +122,7 @@ pub fn solve_observed(
             path.reach(target, muzzle).map(|pair| {
                 finish(
                     launcher,
-                    muzzle,
+                    (muzzle, line),
                     radar_target,
                     maximum,
                     pair.samples,
@@ -167,7 +196,7 @@ pub fn solve_observed(
         if reached {
             return Ok(Some(finish(
                 launcher,
-                muzzle,
+                (muzzle, line),
                 radar_target,
                 maximum,
                 (previous, current),
@@ -182,10 +211,11 @@ pub fn solve_observed(
 
 /// The solution where the round's path is reached between `previous` and
 /// `current` (the crossing, or the 1,000-foot visual range), with the
-/// round's speed and fall speed after the reaching tick.
+/// round's speed and fall speed after the reaching tick. The round starts at
+/// `muzzle` and flies along `line`.
 fn finish(
     launcher: &Launcher,
-    muzzle: Vector,
+    (muzzle, line): (Vector, Vector),
     radar_target: Option<TargetObservation>,
     maximum: f64,
     (previous, current): (Sample, Sample),
@@ -205,9 +235,7 @@ fn finish(
     let drop = lerp(previous.drop, current.drop, fraction);
     let target_velocity = radar_target.map_or([0.; 3], |t| t.velocity);
     let point = std::array::from_fn(|i| {
-        muzzle[i] + launcher.basis.forward[i] * range
-            - if i == 1 { drop } else { 0. }
-            - target_velocity[i] * seconds
+        muzzle[i] + line[i] * range - if i == 1 { drop } else { 0. } - target_velocity[i] * seconds
     });
     let indicated_range = radar_target.map_or(range, |target| {
         (0..3)
@@ -322,6 +350,48 @@ fn lerp(a: f64, b: f64, fraction: f64) -> f64 {
     a + (b - a) * fraction
 }
 
+/// The launcher and the target as a gun's lead is solved: in the launcher's
+/// moving frame, where the launcher is at rest and the target moves at its
+/// velocity less the launcher's. A round carries the launcher's velocity
+/// (opinionated, T.O.R.E, John, 2026-12-22, [`super::gun_launch`]), so in
+/// this frame it leaves along its barrel at its muzzle speed, as every round
+/// did before; a lead worked out here is the barrel's direction, slip and
+/// all.
+pub fn moving_frame(
+    launcher: &Launcher,
+    target: TargetObservation,
+) -> (Launcher, TargetObservation) {
+    (
+        Launcher {
+            velocity: [0.; 3],
+            ..*launcher
+        },
+        TargetObservation {
+            position: target.position,
+            velocity: std::array::from_fn(|i| target.velocity[i] - launcher.velocity[i]),
+        },
+    )
+}
+
+/// The line a trained barrel at `from` lays on to meet `target` with
+/// `solution` (its time of flight and drop): toward the target's position
+/// after the time of flight, raised by the drop, less how far the launcher
+/// carries the round in that time (the lead in the launcher's moving frame,
+/// [`moving_frame`]). Not a unit vector.
+pub fn lead_line(
+    launcher: &Launcher,
+    target: TargetObservation,
+    solution: &Solution,
+    from: Vector,
+) -> Vector {
+    std::array::from_fn(|i| {
+        target.position[i]
+            + (target.velocity[i] - launcher.velocity[i]) * solution.seconds
+            + if i == 1 { solution.drop_ft } else { 0. }
+            - from[i]
+    })
+}
+
 /// Manual anchor interpolation: absent at maximum range, half at half range,
 /// and complete at 100 feet or closer.
 pub fn range_arc_fraction(range_ft: f64, maximum_range_ft: f64) -> f64 {
@@ -342,9 +412,9 @@ pub fn range_arc_fraction(range_ft: f64, maximum_range_ft: f64) -> f64 {
 }
 
 /// Where the gun's rounds meet the ground: the strafing cue (AI strike
-/// round, slice ST-T2). The same round path as [`solve_observed`] (the
-/// record's speed, the bomb fall for a gravity round, along the barrel from
-/// the mount), followed until it reaches the ground under it or its range
+/// round, slice ST-T2). The same round path as [`solve_observed`]'s visual
+/// point (the launch law's line and speed, the bomb fall for a gravity
+/// round, from the mount), followed until it reaches the ground under it or its range
 /// runs out. Returns the point, the seconds of flight and the slant range.
 pub fn ground_cue(
     weapon: &Weapon,
@@ -373,7 +443,10 @@ pub fn ground_cue(
             + launcher.basis.forward[i] * mount[2]
     });
     let movement = &weapon.movement;
-    let mut speed_f8 = launch_speed(movement, (launcher.speed_fps * 256.) as i32)? * 256;
+    // The ground is at rest: the round's world flight, the launch law's line
+    // and speed (2026-12-22, [`super::gun_launch`]).
+    let (line, mut speed_f8) =
+        super::gun_launch(movement, launcher.velocity, launcher.basis.forward)?;
     let mut fall = FallState::default();
     let initial_height_f8 = (muzzle[1] * 256.) as i32;
     let mut height_f8 = initial_height_f8;
@@ -381,9 +454,7 @@ pub fn ground_cue(
     let mut service_remainder = 0u16;
     let mut distance = 0.;
     let at = |distance: f64, drop: f64| -> Vector {
-        std::array::from_fn(|i| {
-            muzzle[i] + launcher.basis.forward[i] * distance - if i == 1 { drop } else { 0. }
-        })
+        std::array::from_fn(|i| muzzle[i] + line[i] * distance - if i == 1 { drop } else { 0. })
     };
     let mut previous = (0., muzzle[1] - ground(muzzle[0], muzzle[2]), muzzle);
     for tick in 0..ticks {
@@ -531,13 +602,17 @@ pub(crate) mod tests {
             alive: true,
             body_present: true,
             controls: sensors::Controls::default(),
+            deployed: Default::default(),
         }
     }
 
     #[test]
     fn visual_solution_is_stationary_bore_at_one_thousand_feet_with_drop() {
         let weapon = weapon();
-        let launcher = launcher();
+        let launcher = Launcher {
+            velocity: [0.; 3],
+            ..launcher()
+        };
         let solution = solve(&weapon, &launcher, [2., 3., 4.], None)
             .unwrap()
             .unwrap();
@@ -548,19 +623,29 @@ pub(crate) mod tests {
         assert_eq!(solution.point[0], muzzle[0]);
         assert!((solution.point[2] - muzzle[2] - 1000.).abs() < 1e-9);
         assert!(solution.point[1] < muzzle[1]);
-        // Lateral launcher velocity is deliberately absent from the trajectory.
+        // The launcher's velocity carries the round (2026-12-22): sideways
+        // velocity moves the point sideways, by the velocity's share of the
+        // round's, and the speed number alone changes nothing.
         let mut other = launcher;
-        other.velocity = [-5000., 2000., 7000.];
+        other.speed_fps = 900.;
         assert_eq!(
             solve(&weapon, &other, [2., 3., 4.], None).unwrap(),
             Some(solution)
         );
+        other.velocity = [100., 0., 0.];
+        let carried = solve(&weapon, &other, [2., 3., 4.], None).unwrap().unwrap();
+        let share = 100. / 1000_f64.hypot(100.);
+        assert!((carried.point[0] - muzzle[0] - 1000. * share).abs() < 1e-6);
+        assert!(carried.seconds < solution.seconds);
     }
 
     #[test]
-    fn radar_solution_uses_target_motion_gravity_and_scalar_launch_speed() {
+    fn radar_solution_uses_target_motion_gravity_and_the_launchers_velocity() {
         let mut weapon = weapon();
-        let mut launcher = launcher();
+        let mut launcher = Launcher {
+            velocity: [0.; 3],
+            ..launcher()
+        };
         launcher.radar = true;
         let target = TargetObservation {
             position: [
@@ -589,16 +674,20 @@ pub(crate) mod tests {
         assert!(moving.seconds > stationary.seconds);
         assert!(moving.point[1] < launcher.position[1]);
 
+        // The launcher's speed number and the record's share of it change
+        // nothing (2026-12-22); its velocity toward the target shortens the
+        // flight.
         weapon.movement.launch_retard = 100;
         launcher.speed_fps = 1500.;
         let fast = solve(&weapon, &launcher, [0.; 3], Some(target))
             .unwrap()
             .unwrap();
-        launcher.speed_fps = 0.;
-        let slow = solve(&weapon, &launcher, [0.; 3], Some(target))
+        assert_eq!(fast, moving);
+        launcher.velocity = [0., 0., 1500.];
+        let carried = solve(&weapon, &launcher, [0.; 3], Some(target))
             .unwrap()
             .unwrap();
-        assert!(fast.seconds < slow.seconds);
+        assert!(carried.seconds < moving.seconds);
     }
 
     /// [`solve_observed`] as it was before the out-of-reach shortcut.
@@ -629,10 +718,21 @@ pub(crate) mod tests {
                 + launcher.basis.up[i] * mount[1]
                 + launcher.basis.forward[i] * mount[2]
         });
-        let radar_target = target;
-        let radar = radar_target.is_some();
         let movement = &weapon.movement;
-        let mut speed_f8 = launch_speed(movement, (launcher.speed_fps * 256.) as i32)? * 256;
+        // The frames of `solve_observed` (2026-12-22).
+        let (radar_target, line, mut speed_f8) = match target {
+            Some(target) => (
+                Some(moving_frame(launcher, target).1),
+                launcher.basis.forward,
+                launch_speed(movement, 0)? * 256,
+            ),
+            None => {
+                let (line, speed) =
+                    super::super::gun_launch(movement, launcher.velocity, launcher.basis.forward)?;
+                (None, line, speed)
+            }
+        };
+        let radar = radar_target.is_some();
         let mut fall = FallState::default();
         let initial_height_f8 = (muzzle[1] * 256.) as i32;
         let mut height_f8 = initial_height_f8;
@@ -685,7 +785,7 @@ pub(crate) mod tests {
                 let drop = lerp(previous.drop, current.drop, fraction);
                 let target_velocity = radar_target.map_or([0.; 3], |t| t.velocity);
                 let point = std::array::from_fn(|i| {
-                    muzzle[i] + launcher.basis.forward[i] * range
+                    muzzle[i] + line[i] * range
                         - if i == 1 { drop } else { 0. }
                         - target_velocity[i] * seconds
                 });
@@ -875,5 +975,254 @@ pub(crate) mod tests {
                 baseline = Some(solution);
             }
         }
+    }
+
+    /// An M61-like round (synthetic numbers): 2,933 ft/s at the muzzle,
+    /// slowing toward 1,466 at 7 ft/s a second, falling, ten seconds of
+    /// life, 7,500 ft of reach.
+    pub(crate) fn momentum_gun() -> Weapon {
+        let mut weapon = weapon();
+        weapon.flags = 0xc4;
+        weapon.movement.minimum_speed = 1466;
+        weapon.movement.corner_speed = 2933;
+        weapon.movement.maximum_speed = 2933;
+        weapon.movement.initial_speed = 2933;
+        weapon.movement.final_speed = 1466;
+        weapon.movement.acceleration = 0;
+        weapon.movement.deceleration = 7;
+        weapon.movement.launch_retard = 100;
+        weapon.movement.remove_t = 40;
+        for zone in &mut weapon.seeker.zones {
+            zone.maximum_range = 7500;
+        }
+        weapon
+    }
+
+    /// A round from `muzzle` with its barrel along `barrel` and the launcher
+    /// at `velocity`, flown as combat flies it; the closest it comes to the
+    /// point `at(seconds)`, and when.
+    pub(crate) fn closest(
+        weapon: &Weapon,
+        muzzle: Vector,
+        barrel: Vector,
+        velocity: Vector,
+        at: impl Fn(f64) -> Vector,
+    ) -> (f64, f64) {
+        let mut round =
+            crate::combat::gun_round::Round::aimed(weapon, muzzle, barrel, velocity, 0).unwrap();
+        let mut best = (f64::INFINITY, 0.);
+        for tick in 0..1200 {
+            let start = round.position;
+            if !round.step(tick, &|_, _| -1.0e9) {
+                break;
+            }
+            // Within the tick, the round and the point both move straight:
+            // the gap between them is linear, its least length exact.
+            let (t0, t1) = (tick as f64 / 120., (tick + 1) as f64 / 120.);
+            let (a0, a1) = (at(t0), at(t1));
+            let g0: Vector = std::array::from_fn(|i| start[i] - a0[i]);
+            let g1: Vector = std::array::from_fn(|i| round.position[i] - a1[i]);
+            let dg: Vector = std::array::from_fn(|i| g1[i] - g0[i]);
+            let along = crate::attitude::dot(dg, dg);
+            let f = if along > 0. {
+                (-crate::attitude::dot(g0, dg) / along).clamp(0., 1.)
+            } else {
+                0.
+            };
+            let gap: Vector = std::array::from_fn(|i| g0[i] + dg[i] * f);
+            let d = crate::attitude::dot(gap, gap).sqrt();
+            if d < best.0 {
+                best = (d, t0 + f / 120.);
+            }
+        }
+        best
+    }
+
+    fn slipping() -> Launcher {
+        Launcher {
+            radar: true,
+            position: [0., 10_000., 0.],
+            basis: Basis::new(0.3, 0.05, 0.4),
+            ..launcher()
+        }
+    }
+
+    /// The velocity of [`slipping`]: 700 ft/s along the nose, 90 ft/s of
+    /// slip to the right and 40 ft/s of angle of attack.
+    fn slip_velocity(launcher: &Launcher) -> Vector {
+        let b = launcher.basis;
+        std::array::from_fn(|i| b.forward[i] * 700. + b.right[i] * 90. - b.up[i] * 40.)
+    }
+
+    #[test]
+    fn a_slipping_aircrafts_round_meets_a_target_where_the_radar_pipper_says() {
+        let weapon = momentum_gun();
+        let mut launcher = slipping();
+        launcher.velocity = slip_velocity(&launcher);
+        launcher.speed_fps = crate::attitude::dot(launcher.velocity, launcher.velocity).sqrt();
+        let mount = [1.5, -2., 12.];
+        let muzzle: Vector = std::array::from_fn(|i| {
+            launcher.position[i]
+                + launcher.basis.right[i] * mount[0]
+                + launcher.basis.up[i] * mount[1]
+                + launcher.basis.forward[i] * mount[2]
+        });
+        let velocity = [250., 30., 420.];
+        // Put the target under the pipper: the point the pipper is drawn at
+        // is where a target must stand now for the round to meet it.
+        let mut target = TargetObservation {
+            position: std::array::from_fn(|i| muzzle[i] + launcher.basis.forward[i] * 2_200.),
+            velocity,
+        };
+        let mut solution = None;
+        for _ in 0..12 {
+            let found = solve(&weapon, &launcher, mount, Some(target))
+                .unwrap()
+                .unwrap();
+            target.position = found.point;
+            solution = Some(found);
+        }
+        let solution = solution.unwrap();
+        assert!(solution.radar);
+        let position = target.position;
+        let at = |t: f64| -> Vector { std::array::from_fn(|i| position[i] + velocity[i] * t) };
+        let (miss, seconds) = closest(
+            &weapon,
+            muzzle,
+            launcher.basis.forward,
+            launcher.velocity,
+            at,
+        );
+        assert!(miss < 1.5, "the round passes {miss:.2} ft from the target");
+        assert!(
+            (seconds - solution.seconds).abs() < 0.02,
+            "{seconds} against {}",
+            solution.seconds
+        );
+        // Without the aircraft's velocity the same barrel's round passes far
+        // off: the slip and the speed are what the pipper allowed for.
+        let (old, _) = closest(&weapon, muzzle, launcher.basis.forward, [0.; 3], at);
+        assert!(
+            old > 20.,
+            "a round without the aircraft's velocity passes {old:.0} ft off"
+        );
+    }
+
+    #[test]
+    fn a_slipping_aircrafts_round_passes_through_the_visual_pipper() {
+        let weapon = momentum_gun();
+        let mut launcher = slipping();
+        launcher.radar = false;
+        launcher.velocity = slip_velocity(&launcher);
+        let mount = [0., -2., 12.];
+        let solution = solve(&weapon, &launcher, mount, None).unwrap().unwrap();
+        assert!(!solution.radar && (solution.range_ft - 1000.).abs() < 1e-9);
+        let muzzle: Vector = std::array::from_fn(|i| {
+            launcher.position[i] + launcher.basis.up[i] * -2. + launcher.basis.forward[i] * 12.
+        });
+        let point = solution.point;
+        let (miss, _) = closest(
+            &weapon,
+            muzzle,
+            launcher.basis.forward,
+            launcher.velocity,
+            |_| point,
+        );
+        // Within a tenth of a foot: the crossing is found between ticks.
+        assert!(miss < 0.1, "the round passes {miss:.3} ft from the pipper");
+        // The slip moves the pipper off the nose line, to the right.
+        let off: Vector = std::array::from_fn(|i| point[i] - muzzle[i]);
+        let right = crate::attitude::dot(off, launcher.basis.right);
+        let expected = 1000. * 90. / (2933. + 700.);
+        assert!(
+            (right - expected).abs() < 2.,
+            "{right:.1} ft right, about {expected:.1}"
+        );
+    }
+
+    #[test]
+    fn the_strafing_cue_is_where_a_slipping_aircrafts_rounds_meet_the_ground() {
+        let weapon = momentum_gun();
+        let mut launcher = Launcher {
+            position: [0., 1_500., 0.],
+            basis: Basis::new(0.2, -0.35, 0.1),
+            ..launcher()
+        };
+        launcher.velocity = slip_velocity(&launcher);
+        let ground = |_: f64, _: f64| 0.;
+        let (cue, seconds, _) = ground_cue(&weapon, &launcher, [0.; 3], ground)
+            .unwrap()
+            .unwrap();
+        let mut round = crate::combat::gun_round::Round::aimed(
+            &weapon,
+            launcher.position,
+            launcher.basis.forward,
+            launcher.velocity,
+            0,
+        )
+        .unwrap();
+        let mut tick = 0;
+        while round.step(tick, &ground) {
+            tick += 1;
+        }
+        let gap: Vector = std::array::from_fn(|i| round.position[i] - cue[i]);
+        let horizontal = gap[0].hypot(gap[2]);
+        let travel = f64::from(round.speed_f8) / 256. / 120.;
+        assert!(horizontal < travel, "{horizontal:.1} ft from the cue");
+        assert!(((tick + 1) as f64 / 120. - seconds).abs() < 1.5 / 120.);
+    }
+
+    #[test]
+    fn the_lead_is_solved_in_the_launchers_moving_frame() {
+        // A target flying the launcher's own velocity, 2,000 ft ahead: the
+        // lead is the barrel's line on it, with no allowance for the motion
+        // they share, and the round's flight time is the muzzle speed's.
+        let weapon = momentum_gun();
+        let mut launcher = launcher();
+        launcher.radar = true;
+        launcher.velocity = [0., 0., 800.];
+        let ahead = TargetObservation {
+            position: [100., 5000., 2200.],
+            velocity: launcher.velocity,
+        };
+        let shared = solve(&weapon, &launcher, [0.; 3], Some(ahead))
+            .unwrap()
+            .unwrap();
+        let at_rest = solve(
+            &weapon,
+            &Launcher {
+                velocity: [0.; 3],
+                ..launcher
+            },
+            [0.; 3],
+            Some(TargetObservation {
+                velocity: [0.; 3],
+                ..ahead
+            }),
+        )
+        .unwrap()
+        .unwrap();
+        assert!((shared.seconds - at_rest.seconds).abs() < 1e-12);
+        assert_eq!(shared.point, at_rest.point);
+        // Head-on and tail-chase closures: the round closes on the target at
+        // the muzzle speed plus the launcher's own speed along the line of
+        // fire, whichever way the target flies.
+        let chase = TargetObservation {
+            velocity: [0., 0., 500.],
+            ..ahead
+        };
+        let head_on = TargetObservation {
+            velocity: [0., 0., -500.],
+            ..ahead
+        };
+        let flight = |target| {
+            solve(&weapon, &launcher, [0.; 3], Some(target))
+                .unwrap()
+                .unwrap()
+                .seconds
+        };
+        let range = 2000.;
+        assert!((flight(chase) - range / (2933. + 800. - 500.)).abs() < 0.01);
+        assert!((flight(head_on) - range / (2933. + 800. + 500.)).abs() < 0.01);
     }
 }

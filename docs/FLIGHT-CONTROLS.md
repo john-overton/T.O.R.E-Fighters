@@ -112,7 +112,7 @@ gear is fixed. The Hind retains retractable gear. This is an explicit
 | O | F-22 main weapon bays | FA bomb-bay key; fitted 1-second presentation; other aircraft ignore it |
 | G / F / B / H | Gear / flaps / airbrake and wheel brakes / hook | FA keys |
 | Insert / Delete | Release one chaff / one flare; keypad 0 and period too | FA keys; [countermeasures](spec/countermeasures.md) |
-| R / J | Radar / jammer | R returns to the radar channel when infrared is selected, and otherwise toggles radar power. Radar power gates radar contacts and locks; powered ECM applies recovered contact-probability terms |
+| R / J | Radar / jammer | R returns to the radar channel when infrared is selected, and otherwise toggles radar power. Radar power gates radar contacts and locks; powered ECM applies recovered contact-probability terms. Update (SAM-2, 2026-11-16): a working radio-frequency jammer also jams every radar that looks at you (and shows you to their receivers); J says `Jammer on`, `Jammer off`, `Jammer failed` or `No radar jammer`, and the RWR's `JAM` lights only while it radiates ([radar guide](radar.md#update-sam-2-2026-11-16-live-jammers-and-aircraft-configuration-on-the-radar-rows)) |
 | M | Cycle the available sensor channels | FA's HARM key; radar and the installed infrared sensor; with no infrared installed it reports it unavailable and leaves radar selected |
 | I | Select the infrared channel | Passive: it stops radar transmission without moving the radar power switch |
 | Y | Toggle scope contact history | Draws past observations as dimming dots; see the [sensor component](radar.md) |
@@ -348,7 +348,7 @@ Attitude rotates as an orthonormal basis and is interpolated in that basis. The 
 
 ## Exterior animations
 
-All 37 playable profiles have bounded headless checks for their applicable
+All 72 playable profiles (47 until the later batches, the last 16 variants joining 2026-12-18; the Mirage F1 joined at its acceptance and the Tornado IDS last, both 2026-11-11; Update (TOR-13, 2026-11-12): the Tornado IDS is now two identities, Combat and Clean, on one record and one rig, so the count is 47) have bounded headless checks for their applicable
 control surfaces and devices. Gear wheels, braces and doors use separate
 reviewed attachments; retractable hooks, vector nozzles, nacelles and rotor
 cyclic motion have aircraft-specific fits. Remaining source gaps include the

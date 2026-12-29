@@ -4,7 +4,7 @@
 use super::weapon_service::{Phase, StationId};
 use crate::{
     attitude::{Basis, Vector, dot, unit},
-    combat::{gunsight, live},
+    combat::{gunsight, live, slew::Slew},
 };
 use tore_formats::weapons::Weapon;
 
@@ -41,6 +41,29 @@ pub fn solve(
     mount: Vector,
     target: Target,
 ) -> Option<Solution> {
+    solve_mounted(weapon, own, mount, Slew::default(), target)
+}
+
+/// [`solve`] for a gun on a mount with a rest direction and arcs
+/// ([`Slew`]). A forward mount is [`solve`] exactly. A slewed gun (the
+/// B-52's tail gun) is not laid by turning the aircraft: its barrel swings
+/// to the lead point when that point is inside the arcs, so the solution is
+/// the lead direction itself, `aligned` while the lead is inside the arcs
+/// and never off the lead (fitted, agent, 2026-11-15; a human fires along
+/// the rest direction). A round carries the aircraft's velocity
+/// (opinionated, T.O.R.E, John, 2026-12-22, [`crate::combat::gun_launch`]),
+/// so the lead is solved in the aircraft's moving frame
+/// ([`gunsight::moving_frame`]): there the round leaves along the barrel at
+/// its muzzle speed and the target moves at its velocity less the
+/// aircraft's. The aim direction is the barrel's (the nose's, for a forward
+/// gun), slip and all, and the rates are that direction's.
+pub fn solve_mounted(
+    weapon: &Weapon,
+    own: &live::Launcher,
+    mount: Vector,
+    slew: Slew,
+    target: Target,
+) -> Option<Solution> {
     let pipper = gunsight::solve_observed(
         weapon,
         own,
@@ -51,6 +74,8 @@ pub fn solve(
         }),
     )
     .ok()??;
+    // The target's velocity in the aircraft's moving frame.
+    let relative_velocity: Vector = std::array::from_fn(|i| target.velocity[i] - own.velocity[i]);
     let muzzle: Vector = std::array::from_fn(|i| {
         own.position[i]
             + own.basis.right[i] * mount[0]
@@ -59,7 +84,7 @@ pub fn solve(
     });
     let delta: Vector = std::array::from_fn(|i| {
         target.position[i]
-            + target.velocity[i] * pipper.seconds
+            + relative_velocity[i] * pipper.seconds
             + if i == 1 { pipper.drop_ft } else { 0. }
             - muzzle[i]
     });
@@ -68,8 +93,9 @@ pub fn solve(
         return None;
     }
     let error: Vector = std::array::from_fn(|i| pipper.point[i] - target.position[i]);
+    let swing = slew.is_slewed().then(|| slew.contains(own.basis, delta));
     let relative: Vector = std::array::from_fn(|i| {
-        own.basis.forward[i] * pipper.travel_ft / pipper.seconds.max(1e-6) - target.velocity[i]
+        own.basis.forward[i] * pipper.travel_ft / pipper.seconds.max(1e-6) - relative_velocity[i]
     });
     let length = dot(relative, relative).sqrt();
     let along = relative.map(|v| v / length.max(1.));
@@ -82,11 +108,10 @@ pub fn solve(
         live::AIRCRAFT_RADIUS_FT,
     )
     .is_some();
-    let relative_velocity: Vector = std::array::from_fn(|i| target.velocity[i] - own.velocity[i]);
     // Differentiate the same interception equation, including the change in
     // lead time and gravity compensation as range opens or closes.
     let arrival_velocity: Vector = std::array::from_fn(|i| {
-        target.velocity[i] + if i == 1 { pipper.fall_speed_fps } else { 0. }
+        relative_velocity[i] + if i == 1 { pipper.fall_speed_fps } else { 0. }
     });
     let denominator = pipper.travel_ft * pipper.flight_speed_fps - dot(delta, arrival_velocity);
     let time_rate = if denominator.abs() > 1e-6 {
@@ -98,17 +123,26 @@ pub fn solve(
         std::array::from_fn(|i| relative_velocity[i] + arrival_velocity[i] * time_rate);
     let horizontal = delta[0].hypot(delta[2]).max(1.);
     let distance_sq = dot(delta, delta).max(1.);
+    let aim = Aim {
+        direction,
+        heading_rate: (delta[2] * velocity[0] - delta[0] * velocity[2]) / (horizontal * horizontal),
+        pitch_rate: (horizontal * velocity[1]
+            - delta[1] * (delta[0] * velocity[0] + delta[2] * velocity[2]) / horizontal)
+            / distance_sq,
+    };
+    // A slewed barrel also has to keep up with the lead point (fitted, BMB-AI,
+    // 2026-11-16: [`Slew::can_follow`]).
+    let swing = swing.map(|inside| {
+        inside && Slew::can_follow(aim.heading_rate, aim.pitch_rate, direction[1].asin())
+    });
     Some(Solution {
-        aim: Aim {
-            direction,
-            heading_rate: (delta[2] * velocity[0] - delta[0] * velocity[2])
-                / (horizontal * horizontal),
-            pitch_rate: (horizontal * velocity[1]
-                - delta[1] * (delta[0] * velocity[0] + delta[2] * velocity[2]) / horizontal)
-                / distance_sq,
+        aim,
+        aligned: swing.unwrap_or(aligned),
+        miss_ft: if swing.is_some() {
+            0.
+        } else {
+            dot(error, error).sqrt()
         },
-        aligned,
-        miss_ft: dot(error, error).sqrt(),
         seconds: pipper.seconds,
         range_ft: pipper.range_ft,
     })
@@ -211,6 +245,7 @@ mod tests {
             bay_ready: true,
             jammer: false,
             controls: crate::sensors::Controls::default(),
+            deployed: Default::default(),
         };
         for velocity in [[0., 0., -200.], [0., 0., 200.], [250., 0., 0.]] {
             let target = Target {

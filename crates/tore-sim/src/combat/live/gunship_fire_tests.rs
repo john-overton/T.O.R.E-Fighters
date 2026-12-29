@@ -2,7 +2,7 @@
 //! "AC-130"): the mount arcs, the range, and a round fired along the train
 //! landing on its aim. Synthetic records only.
 use super::*;
-use crate::attitude::Basis;
+use crate::attitude::{Basis, Vector};
 use std::f64::consts::FRAC_PI_2;
 
 /// A synthetic gun record in gun slot `slot`, through the TORE AC-130
@@ -38,6 +38,7 @@ fn launcher(height: f64, heading_deg: f64, speed: f64) -> Launcher {
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     }
 }
 
@@ -62,11 +63,17 @@ fn every_gun_bears_on_a_target_abeam_left_from_the_orbit() {
     for slot in 0..3 {
         let train = ai_gun_train(slot, &gun(slot), &l, still(ABEAM_LEFT), 0, &flat)
             .unwrap_or_else(|why| panic!("slot {slot}: {why:?}"));
-        // Abeam left, a little aft for the aircraft's own motion.
+        // Abeam left, laid off aft by the aircraft's own motion, which the
+        // rounds carry (2026-12-22): the barrel's level share of the muzzle
+        // speed cancels the 330 ft/s, about 7, 8 and 14 degrees for the 25,
+        // 40 and 105 mm (it was within 8 degrees of abeam before).
+        let muzzle = f64::from(crate::combat::launch_speed(&gun(slot).movement, 0).unwrap());
+        let lay_off = (330. / (muzzle * 35_f64.to_radians().cos())).asin();
         assert!(
-            (train.heading + FRAC_PI_2).abs() < 8_f64.to_radians(),
-            "slot {slot} heading {}",
-            train.heading.to_degrees()
+            (train.heading + FRAC_PI_2 + lay_off).abs() < 1.5_f64.to_radians(),
+            "slot {slot} heading {} against {}",
+            train.heading.to_degrees(),
+            -90. - lay_off.to_degrees()
         );
         // 35 degrees down, raised by the round's drop (the ballistics).
         let elevation = train.elevation.to_degrees();

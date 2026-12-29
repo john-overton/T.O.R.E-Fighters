@@ -11,7 +11,11 @@ pub struct RafaleCFlightModel {
 }
 impl RafaleCFlightModel {
     pub fn from_aircraft(a: &tore_formats::aircraft::Aircraft) -> tore_formats::Result<Self> {
-        let supported = a.name == "RAFALE" && a.shape == "RAF.SH";
+        // The desert Rafale C and the Rafale M fly this model on their own
+        // shapes (VAR-1, 2026-12-18; John's decision 5).
+        let supported = a.name == "RAFALE"
+            && a.id.base() == tore_formats::aircraft::AircraftId::Rafale
+            && a.shape == format!("{}.SH", a.id.stem());
         #[cfg(test)]
         let supported = supported || (a.name == "Synthetic" && a.shape == "TEST.SH");
         if !supported {

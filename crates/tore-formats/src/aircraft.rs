@@ -3,6 +3,8 @@ use crate::{Archive, Result, invalid};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "aircraft_corrections.rs"]
 pub mod corrections;
+#[path = "aircraft_scale.rs"]
+pub mod scale;
 #[path = "aircraft_schema.rs"]
 pub(crate) mod schema;
 #[path = "aircraft_stations.rs"]
@@ -185,6 +187,12 @@ pub struct Hardpoint {
     pub store: Option<String>,
     pub count: i32,
     pub weight_class: i32,
+    /// `slewH`, `slewP`, `slewLimitH`, `slewLimitP` of the record: where the
+    /// mount points at rest and the half-arc either side, 182 units a degree
+    /// ([`crate::surface_unit::ANGLE_UNITS_PER_DEGREE`]). A forward gun reads
+    /// zero heading; the B-52's tail gun 32,760 (180 degrees), 5,460 (30).
+    /// Rows the game adds read zero.
+    pub slew: [i32; 4],
 }
 /// Reviewed retail identities and explicit opinionated runtime variants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,20 +234,135 @@ pub enum AircraftId {
     A10,
     B747,
     A310,
+    Mig25,
+    F16A,
+    Mig31,
+    M2000,
+    F15E,
+    Gripen,
+    F5E,
+    Tornado,
+    /// The Tornado IDS (Clean): the same record, shape and flight model as
+    /// [`Self::Tornado`] (the Combat version), with no jammer, chaff or flares
+    /// and no outer wing pods (John, 2026-11-12, TOR-13). A runtime variant of
+    /// its own identity, never an alias.
+    TornadoClean,
+    Mf1,
+    /// Bomber batch A (BMB-A1, 2026-11-15): appended after the Mirage F1 in
+    /// batch order, each its own retail record and never an alias.
+    B52,
+    B2,
+    F117,
+    /// Bomber batch B (BMB-B1, 2026-11-15): appended after the F-117 in batch
+    /// order, each its own retail record and never an alias.
+    B1b,
+    Tu160,
+    F111,
+    /// Bomber batch C (BMB-C1, 2026-11-15): appended after the F-111F in batch
+    /// order, each its own retail record and never an alias.
+    Tu26,
+    Tu95,
+    Su34,
+    /// Variants batch (VAR-1, 2026-12-18): appended after the Su-34 in the
+    /// order of the variants plan (rule V1), each its own retail record and
+    /// never an alias. The F-15J, A-7A and F/A-18C share their base's shape
+    /// (the F-15C's, A-7E's and F/A-18D's); the other thirteen are the desert,
+    /// forest and snow skins and the Rafale M, each with its own shape and
+    /// the PT numbers of its base ([`AircraftId::base`]).
+    F15j,
+    A7v,
+    F18c,
+    F16e,
+    F16f,
+    F31e,
+    F31f,
+    F31v,
+    F5ee,
+    F5ev,
+    M2000e,
+    RafaleE,
+    RafaleF,
+    Su35b,
+    Su27v,
+    Mig29v,
 }
+/// How the headless AI probes group the aircraft they fly against
+/// ([`AircraftId::probe_group`]): a test grouping, not a retail class
+/// (agent decision, 2026-12-19). `--probe-matrix` takes its opponents by
+/// group, so a fighter matrix is not swamped by bombers and transports and
+/// each group gets probes that suit it (docs/testing/lane-ai.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ProbeGroup {
+    /// Fighters, fighter-bombers and attack jets (the A-10, Su-25, A-7,
+    /// F-111F, Tornado and Su-34 among them).
+    Fighter,
+    /// The B-52, B-2, F-117, B-1B, Tu-160, Tu-26 and Tu-95.
+    Bomber,
+    /// Airliners, transports, AWACS and the AC-130.
+    Support,
+    /// Helicopters, the V-22, the AV-8 and the Yak-141
+    /// ([`AircraftId::is_powered_lift`]), probed by their own scenarios.
+    PoweredLift,
+}
+
+/// An aircraft's own names for its targeting sight (the target camera's
+/// title, the Load Ordnance sensor line, the replay's Sensor View) and for
+/// its infrared channel (the radar page's IR label) and, for an aircraft whose
+/// designator can be a loadable pod, that pod's name on the Load Ordnance
+/// page. See [`AircraftId::sensor_names`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SensorNames {
+    pub sight: &'static str,
+    pub infrared: &'static str,
+    /// The name of the designator pod on the Load Ordnance page (the F-111F's
+    /// Pave Tack on its bay row). The F-117 has no such pod: its turret is a
+    /// fixed row, and the field only repeats the sight name.
+    pub pod: &'static str,
+}
+
 impl AircraftId {
     /// Retail donor for an opinionated runtime variant.
     pub fn source(self) -> Self {
-        if self == Self::Faxx { Self::F22n } else { self }
-    }
-    pub fn selection_key(self) -> &'static str {
-        if self == Self::Faxx {
-            "faxx"
-        } else {
-            self.pt()
+        match self {
+            Self::Faxx => Self::F22n,
+            Self::TornadoClean => Self::Tornado,
+            other => other,
         }
     }
-    pub const SELECTABLE: [Self; 37] = [
+    /// The imported aircraft whose record, corrections and flying `self`
+    /// repeats (VAR-1, 2026-12-18; John, decision 5): the F-15J is the F-15C's
+    /// record, the A-7A the A-7E's and the F/A-18C the F/A-18D's, and each
+    /// desert, forest, snow and Rafale M skin is its base's airframe in its
+    /// own shape. A reader that must treat the variant like its base (the
+    /// record corrections, the flight model, the station rows the base's
+    /// signature guards, the rig it shares) asks this; the variant keeps its
+    /// own identity, record and checkpoint code and is never an alias
+    /// ([`Self::source`] is a different question: the retail record a runtime
+    /// variant reads). Every other identity is its own base.
+    pub fn base(self) -> Self {
+        match self {
+            Self::F15j => Self::F15,
+            Self::A7v => Self::A7,
+            Self::F18c => Self::F18,
+            Self::F16e | Self::F16f => Self::F16A,
+            Self::F31e | Self::F31f | Self::F31v => Self::X31,
+            Self::F5ee | Self::F5ev => Self::F5E,
+            Self::M2000e => Self::M2000,
+            Self::RafaleE | Self::RafaleF => Self::Rafale,
+            Self::Su35b => Self::Su35,
+            Self::Su27v => Self::Su27,
+            Self::Mig29v => Self::Mig29,
+            other => other,
+        }
+    }
+    pub fn selection_key(self) -> &'static str {
+        match self {
+            Self::Faxx => "faxx",
+            Self::TornadoClean => "tornadoc",
+            other => other.pt(),
+        }
+    }
+    pub const SELECTABLE: [Self; 72] = [
         Self::F18,
         Self::Rafale,
         Self::F14,
@@ -277,6 +400,41 @@ impl AircraftId {
         Self::A10,
         Self::B747,
         Self::A310,
+        Self::Mig25,
+        Self::F16A,
+        Self::Mig31,
+        Self::M2000,
+        Self::F15E,
+        Self::Gripen,
+        Self::F5E,
+        Self::Tornado,
+        Self::TornadoClean,
+        Self::Mf1,
+        Self::B52,
+        Self::B2,
+        Self::F117,
+        Self::B1b,
+        Self::Tu160,
+        Self::F111,
+        Self::Tu26,
+        Self::Tu95,
+        Self::Su34,
+        Self::F15j,
+        Self::A7v,
+        Self::F18c,
+        Self::F16e,
+        Self::F16f,
+        Self::F31e,
+        Self::F31f,
+        Self::F31v,
+        Self::F5ee,
+        Self::F5ev,
+        Self::M2000e,
+        Self::RafaleE,
+        Self::RafaleF,
+        Self::Su35b,
+        Self::Su27v,
+        Self::Mig29v,
     ];
     /// Whether the AI can fly this aircraft in a mission (`opinionated`, agent
     /// decision 2026-10-08, revised 2026-10-12). Every selectable aircraft is
@@ -304,8 +462,87 @@ impl AircraftId {
     pub fn is_helicopter(self) -> bool {
         matches!(self, Self::Ah64 | Self::Mi24 | Self::Ch47)
     }
+    /// The group the headless AI probes test this aircraft in
+    /// ([`ProbeGroup`]). A test grouping only (agent decision, 2026-12-19):
+    /// no game rule reads it. The retail class word cannot give it, since it
+    /// sets the non-fighter bit (`0x4000`) on the A-4E, the Tornado, the Su-34
+    /// and the helicopters as well as on the bombers and transports, so this
+    /// is a reviewed list. A variant is grouped with its base.
+    pub fn probe_group(self) -> ProbeGroup {
+        match self {
+            Self::B52
+            | Self::B2
+            | Self::F117
+            | Self::B1b
+            | Self::Tu160
+            | Self::Tu26
+            | Self::Tu95 => ProbeGroup::Bomber,
+            Self::C130
+            | Self::Ac130
+            | Self::E3
+            | Self::Il76
+            | Self::E2
+            | Self::B747
+            | Self::A310 => ProbeGroup::Support,
+            Self::Av8 | Self::Yak141 | Self::V22 | Self::Ah64 | Self::Mi24 | Self::Ch47 => {
+                ProbeGroup::PoweredLift
+            }
+            Self::F18
+            | Self::Rafale
+            | Self::F14
+            | Self::A4E
+            | Self::X31
+            | Self::Mig29
+            | Self::Su27
+            | Self::Mig21
+            | Self::Su25
+            | Self::Mig23
+            | Self::Su35
+            | Self::F22
+            | Self::F22n
+            | Self::Faxx
+            | Self::Mig17
+            | Self::F4B
+            | Self::F4J
+            | Self::F4E
+            | Self::F4G
+            | Self::A7
+            | Self::F15
+            | Self::F16C
+            | Self::F104
+            | Self::A10
+            | Self::Mig25
+            | Self::F16A
+            | Self::Mig31
+            | Self::M2000
+            | Self::F15E
+            | Self::Gripen
+            | Self::F5E
+            | Self::Tornado
+            | Self::TornadoClean
+            | Self::Mf1
+            | Self::F111
+            | Self::Su34 => ProbeGroup::Fighter,
+            Self::F15j
+            | Self::A7v
+            | Self::F18c
+            | Self::F16e
+            | Self::F16f
+            | Self::F31e
+            | Self::F31f
+            | Self::F31v
+            | Self::F5ee
+            | Self::F5ev
+            | Self::M2000e
+            | Self::RafaleE
+            | Self::RafaleF
+            | Self::Su35b
+            | Self::Su27v
+            | Self::Mig29v => self.base().probe_group(),
+        }
+    }
     /// Retail import identities. Runtime variants reuse these dependencies.
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 70] = [
         Self::F18,
         Self::Rafale,
         Self::F14,
@@ -342,6 +579,40 @@ impl AircraftId {
         Self::A10,
         Self::B747,
         Self::A310,
+        Self::Mig25,
+        Self::F16A,
+        Self::Mig31,
+        Self::M2000,
+        Self::F15E,
+        Self::Gripen,
+        Self::F5E,
+        Self::Tornado,
+        Self::Mf1,
+        Self::B52,
+        Self::B2,
+        Self::F117,
+        Self::B1b,
+        Self::Tu160,
+        Self::F111,
+        Self::Tu26,
+        Self::Tu95,
+        Self::Su34,
+        Self::F15j,
+        Self::A7v,
+        Self::F18c,
+        Self::F16e,
+        Self::F16f,
+        Self::F31e,
+        Self::F31f,
+        Self::F31v,
+        Self::F5ee,
+        Self::F5ev,
+        Self::M2000e,
+        Self::RafaleE,
+        Self::RafaleF,
+        Self::Su35b,
+        Self::Su27v,
+        Self::Mig29v,
     ];
     pub fn parse(name: &str) -> Result<Self> {
         match name.to_ascii_lowercase().as_str() {
@@ -382,8 +653,46 @@ impl AircraftId {
             "a10" | "a10.pt" => Ok(Self::A10),
             "b747" | "b747.pt" => Ok(Self::B747),
             "a310" | "a310.pt" => Ok(Self::A310),
+            "mig25" | "m25.pt" => Ok(Self::Mig25),
+            "f16a" | "f16.pt" => Ok(Self::F16A),
+            "mig31" | "mig31.pt" => Ok(Self::Mig31),
+            "m2000" | "m2000.pt" => Ok(Self::M2000),
+            "f15e" | "f15e.pt" => Ok(Self::F15E),
+            "gripen" | "gripen.pt" => Ok(Self::Gripen),
+            "f5e" | "f5e.pt" => Ok(Self::F5E),
+            "tornado" | "tor" | "tor.pt" | "tornado-combat" => Ok(Self::Tornado),
+            "tornadoc" | "tornado-clean" | "tornado_clean" => Ok(Self::TornadoClean),
+            "mf1" | "mf1.pt" => Ok(Self::Mf1),
+            "b52" | "b52.pt" => Ok(Self::B52),
+            "b2" | "b2.pt" => Ok(Self::B2),
+            "f117" | "f117.pt" => Ok(Self::F117),
+            "b1b" | "b1.pt" => Ok(Self::B1b),
+            "tu160" | "tu160.pt" => Ok(Self::Tu160),
+            "f111" | "f111.pt" => Ok(Self::F111),
+            "tu26" | "tu26.pt" => Ok(Self::Tu26),
+            "tu95" | "tu95.pt" => Ok(Self::Tu95),
+            "su34" | "su34.pt" => Ok(Self::Su34),
+            // The variants batch (VAR-1): each key is its own record's name.
+            // `f18c` is a key for the F/A-18C only; `f18` and `f18.pt` stay
+            // the F/A-18D's, and `rafale` the Rafale C's (never aliased).
+            "f15j" | "f15j.pt" => Ok(Self::F15j),
+            "a7v" | "a7v.pt" => Ok(Self::A7v),
+            "f18c" | "f18c.pt" => Ok(Self::F18c),
+            "f16e" | "f16e.pt" => Ok(Self::F16e),
+            "f16f" | "f16f.pt" => Ok(Self::F16f),
+            "f31e" | "f31e.pt" => Ok(Self::F31e),
+            "f31f" | "f31f.pt" => Ok(Self::F31f),
+            "f31v" | "f31v.pt" => Ok(Self::F31v),
+            "f5ee" | "f5ee.pt" => Ok(Self::F5ee),
+            "f5ev" | "f5ev.pt" => Ok(Self::F5ev),
+            "m2000e" | "m2000e.pt" => Ok(Self::M2000e),
+            "rafalee" | "rafalee.pt" => Ok(Self::RafaleE),
+            "rafalef" | "rafalef.pt" => Ok(Self::RafaleF),
+            "su35b" | "su35b.pt" => Ok(Self::Su35b),
+            "su27v" | "su27v.pt" => Ok(Self::Su27v),
+            "mig29v" | "mig29v.pt" => Ok(Self::Mig29v),
             _ => Err(invalid(
-                "supported aircraft: f18, rafale, f14, a4e, x31, mig29, su27, mig21, su25, mig23, su35, f22, f22n, faxx, c130, ac130, e3, il76, e2, av8, yak141, v22, ah64, mi24, ch47, mig17, f4b, f4j, f4e, f4g, a7, f15, f16c, f104, a10, b747, a310",
+                "supported aircraft: f18, rafale, f14, a4e, x31, mig29, su27, mig21, su25, mig23, su35, f22, f22n, faxx, c130, ac130, e3, il76, e2, av8, yak141, v22, ah64, mi24, ch47, mig17, f4b, f4j, f4e, f4g, a7, f15, f16c, f16a, f104, a10, b747, a310, mig25, mig31, m2000, f15e, gripen, f5e, tornado, tornadoc (the Tornado IDS Clean), mf1, b52, b2, f117, b1b, tu160, f111, tu26, tu95, su34, f15j, a7v, f18c, f16e, f16f, f31e, f31f, f31v, f5ee, f5ev, m2000e, rafalee, rafalef, su35b, su27v, mig29v",
             )),
         }
     }
@@ -425,6 +734,40 @@ impl AircraftId {
             Self::A10 => "A10.PT",
             Self::B747 => "B747.PT",
             Self::A310 => "A310.PT",
+            Self::Mig25 => "M25.PT",
+            Self::F16A => "F16.PT",
+            Self::Mig31 => "MIG31.PT",
+            Self::M2000 => "M2000.PT",
+            Self::F15E => "F15E.PT",
+            Self::Gripen => "GRIPEN.PT",
+            Self::F5E => "F5E.PT",
+            Self::Tornado | Self::TornadoClean => "TOR.PT",
+            Self::Mf1 => "MF1.PT",
+            Self::B52 => "B52.PT",
+            Self::B2 => "B2.PT",
+            Self::F117 => "F117.PT",
+            Self::B1b => "B1.PT",
+            Self::Tu160 => "TU160.PT",
+            Self::F111 => "F111.PT",
+            Self::Tu26 => "TU26.PT",
+            Self::Tu95 => "TU95.PT",
+            Self::Su34 => "SU34.PT",
+            Self::F15j => "F15J.PT",
+            Self::A7v => "A7V.PT",
+            Self::F18c => "F18C.PT",
+            Self::F16e => "F16E.PT",
+            Self::F16f => "F16F.PT",
+            Self::F31e => "F31E.PT",
+            Self::F31f => "F31F.PT",
+            Self::F31v => "F31V.PT",
+            Self::F5ee => "F5EE.PT",
+            Self::F5ev => "F5EV.PT",
+            Self::M2000e => "M2000E.PT",
+            Self::RafaleE => "RAFALEE.PT",
+            Self::RafaleF => "RAFALEF.PT",
+            Self::Su35b => "SU35B.PT",
+            Self::Su27v => "SU27V.PT",
+            Self::Mig29v => "MIG29V.PT",
         }
     }
     pub fn hud(self) -> &'static str {
@@ -465,6 +808,71 @@ impl AircraftId {
             Self::A10 => "F104_C.HUD",
             Self::B747 => "AC130.HUD",
             Self::A310 => "AC130.HUD",
+            Self::Mig25 => "SU33_C.HUD",
+            Self::F16A => "F16C.HUD",
+            Self::Mig31 => "YAK141.HUD",
+            // M2000.PT names rafale.HUD; the game follows the record, so it
+            // flies the Rafale HUD and cockpit by name (John, 2026-11-09).
+            Self::M2000 => "RAFALE.HUD",
+            // The batch-5 aircraft follow their records by name (B5-1). The
+            // F-15E record names av8.HUD (the F-15C's too); the Gripen has its
+            // own gripen.HUD; F5E.PT names f29.HUD, TOR.PT e2000.HUD and
+            // MF1.PT rafale.HUD.
+            // F-15E: decided, not interim (opinionated, John, 2026-11-10, F15E-7).
+            // The F-5E's f29.HUD binding is decided: it follows the record and
+            // flies the X-29's panel (John, 2026-11-10, opinionated; F5E-7).
+            Self::F15E => "AV8.HUD",
+            // Gripen: decided, not interim (opinionated, John, 2026-11-10,
+            // GRI-7): its own HUD and ~GRI*.PIC cockpit family.
+            Self::Gripen => "GRIPEN.HUD",
+            Self::F5E => "F29.HUD",
+            // Tornado: decided, follows the record and flies the Eurofighter
+            // 2000's panel (opinionated, John, 2026-11-10; TOR-7).
+            Self::Tornado | Self::TornadoClean => "E2000.HUD",
+            // Mirage F1: decided, not interim (opinionated, John, 2026-11-10,
+            // decision 25, MF1-7); the same binding as the Mirage 2000.
+            Self::Mf1 => "RAFALE.HUD",
+            // Bomber batch A (BMB-A1, 2026-11-15; John accepted, decisions 14,
+            // 17, 28). The B-52 follows its record (the AC-130 module with a
+            // BAY annunciator). B2.PT's hudName is a null pointer, so the
+            // B-2 takes the retail B2.HUD by file name (the Su-35 and X-31
+            // precedent), and so does the F-117 with F117.HUD.
+            Self::B52 => "BMBROH.HUD",
+            Self::B2 => "B2.HUD",
+            Self::F117 => "F117.HUD",
+            // Bomber batch B (BMB-B1, 2026-11-15; coordinator first pass,
+            // BOMBERS-DECISIONS-B): each follows its record. B1.PT names
+            // bmbrcc.HUD (the B-2's module, three bytes changed), TU160.PT
+            // b2.HUD and F111.PT ac130.HUD.
+            Self::B1b => "BMBRCC.HUD",
+            Self::Tu160 => "B2.HUD",
+            Self::F111 => "AC130.HUD",
+            // Bomber batch C (BMB-C1, 2026-11-15; coordinator first pass,
+            // BOMBERS-DECISIONS-C): each follows its record. TU26.PT and
+            // TU95.PT name bmbroh.HUD (the B-52's, the AC-130 module with
+            // seven bytes changed) and SU34.PT su33cc.HUD (the MiG-29's,
+            // Su-25's and MiG-23's).
+            Self::Tu26 | Self::Tu95 => "BMBROH.HUD",
+            Self::Su34 => "SU33CC.HUD",
+            // The variants batch (VAR-1, 2026-12-18): each follows its own record, which names
+            // its base's HUD file where it names one (the F31 and Rafale skins name none and
+            // take the base's, the same file bytes).
+            Self::F15j => "AV8.HUD",
+            Self::A7v => "A7.HUD",
+            Self::F18c => "F18.HUD",
+            Self::F16e => "F16C.HUD",
+            Self::F16f => "F16C.HUD",
+            Self::F31e => "F31.HUD",
+            Self::F31f => "F31.HUD",
+            Self::F31v => "F31.HUD",
+            Self::F5ee => "F29.HUD",
+            Self::F5ev => "F29.HUD",
+            Self::M2000e => "RAFALE.HUD",
+            Self::RafaleE => "RAFALE.HUD",
+            Self::RafaleF => "RAFALE.HUD",
+            Self::Su35b => "SU35.HUD",
+            Self::Su27v => "AV8.HUD",
+            Self::Mig29v => "SU33CC.HUD",
         }
     }
     pub fn stem(self) -> &'static str {
@@ -505,6 +913,51 @@ impl AircraftId {
             Self::A10 => "A10",
             Self::B747 => "B747",
             Self::A310 => "A310",
+            Self::Mig25 => "MIG25",
+            Self::F16A => "F16",
+            Self::Mig31 => "MIG31",
+            // M2000.PT names m20.SH, _M20.PIC and M20_A..D.SH.
+            Self::M2000 => "M20",
+            // F15E.PT names f15e.SH, gripen: gri.SH, F5E.PT f5e.SH, TOR.PT
+            // tor.SH and MF1.PT mf1.SH, each with its own _A..D damage looks.
+            Self::F15E => "F15E",
+            Self::Gripen => "GRI",
+            Self::F5E => "F5E",
+            Self::Tornado | Self::TornadoClean => "TOR",
+            Self::Mf1 => "MF1",
+            // B52.PT names b52.SH, B2.PT b2.SH and F117.PT f117.SH, each with
+            // its own _A..D damage looks (BMB-A1).
+            Self::B52 => "B52",
+            Self::B2 => "B2",
+            Self::F117 => "F117",
+            // B1.PT names b1.SH, TU160.PT tu160.SH and F111.PT f111.SH, each
+            // with its own _A..D damage looks (BMB-B1).
+            Self::B1b => "B1",
+            Self::Tu160 => "TU160",
+            Self::F111 => "F111",
+            // TU26.PT names tu26.SH, TU95.PT tu95.SH and SU34.PT su34.SH, each
+            // with its own _A..D damage looks (BMB-C1).
+            Self::Tu26 => "TU26",
+            Self::Tu95 => "TU95",
+            Self::Su34 => "SU34",
+            // The variants batch (VAR-1): each record names its own shape (the F-15J, A-7A and
+            // F/A-18C name their bases': f15.SH, a7.SH and f18.SH).
+            Self::F15j => "F15",
+            Self::A7v => "A7",
+            Self::F18c => "F18",
+            Self::F16e => "F16E",
+            Self::F16f => "F16F",
+            Self::F31e => "F31E",
+            Self::F31f => "F31F",
+            Self::F31v => "F31V",
+            Self::F5ee => "F5EE",
+            Self::F5ev => "F5EV",
+            Self::M2000e => "M20E",
+            Self::RafaleE => "RAFE",
+            Self::RafaleF => "RAFF",
+            Self::Su35b => "SU35B",
+            Self::Su27v => "SU27V",
+            Self::Mig29v => "MIG2V",
         }
     }
     pub fn cockpit_stem(self) -> &'static str {
@@ -541,6 +994,60 @@ impl AircraftId {
             Self::A10 => "F104",
             Self::B747 => "AC130",
             Self::A310 => "AC130",
+            Self::Mig25 => "SU33",
+            Self::F16A => "F16",
+            Self::Mig31 => "Y141",
+            Self::M2000 => "RAF",
+            // Cockpit families follow each record's HUD name (interim, agent
+            // decision 2026-11-10, pending John, batch decision round): the
+            // F-15E flies the AV8 family as the F-15C does, the Gripen its own
+            // ~GRI*.PIC, the F-5E the X-29's ~F29*.PIC, the Tornado the
+            // Eurofighter 2000's ~EF2*.PIC and the Mirage F1 the Rafale's.
+            // F-15E: decided as above (John, 2026-11-10); the same family as the F-15C.
+            Self::F15E => "AV8",
+            // Gripen: decided as above (John, 2026-11-10, GRI-7).
+            Self::Gripen => "GRI",
+            // F-5E: decided, follows the record (John, 2026-11-10,
+            // opinionated; F5E-7), so no longer interim.
+            Self::F5E => "F29",
+            // Tornado: decided as above (John, 2026-11-10, TOR-7), no longer
+            // interim; the first aircraft on the ~EF2*.PIC family.
+            Self::Tornado | Self::TornadoClean => "EF2",
+            // Mirage F1: decided as above (John, 2026-11-10); the Rafale family.
+            Self::Mf1 => "RAF",
+            // The B-52 has no cockpit art of its own and flies the AC-130
+            // panel family its BMBROH.HUD names (decision 14); the B-2 and the
+            // F-117 have their own ~B2*.PIC and ~F117*.PIC (BMB-A1).
+            Self::B52 => "AC130",
+            Self::B2 => "B2",
+            Self::F117 => "F117",
+            // No B-1B, Tu-160 or F-111 cockpit art exists: the first two fly
+            // the B-2's, the F-111F the AC-130's (the families their HUD
+            // records name; BMB-B1).
+            Self::B1b | Self::Tu160 => "B2",
+            Self::F111 => "AC130",
+            // No Tu-26, Tu-95 or Su-34 cockpit art exists: the two Tupolevs
+            // fly the AC-130's (the family their bmbroh.HUD names, as the
+            // B-52), the Su-34 the Su-33's (su33cc.HUD; BMB-C1).
+            Self::Tu26 | Self::Tu95 => "AC130",
+            Self::Su34 => "SU33",
+            // The variants batch (VAR-1): each skin flies its base's cockpit family (the
+            // art is named by the HUD record); the F-15J, A-7A and F/A-18C share their
+            // bases' shape stems, so the family follows the stem where it matches.
+            Self::F15j => "AV8",
+            Self::F16e => "F16",
+            Self::F16f => "F16",
+            Self::F31e => "F31",
+            Self::F31f => "F31",
+            Self::F31v => "F31",
+            Self::F5ee => "F29",
+            Self::F5ev => "F29",
+            Self::M2000e => "RAF",
+            Self::RafaleE => "RAF",
+            Self::RafaleF => "RAF",
+            Self::Su35b => "SU35",
+            Self::Su27v => "AV8",
+            Self::Mig29v => "SU33",
             _ => self.stem(),
         }
     }
@@ -586,12 +1093,51 @@ impl AircraftId {
             Self::A10 => "~F104H.PIC",
             Self::B747 => "~AC130H.PIC",
             Self::A310 => "~AC130H.PIC",
+            Self::Mig25 => "~SU33H.PIC",
+            Self::F16A => "~F16H.PIC",
+            Self::Mig31 => "~Y141H.PIC",
+            Self::M2000 => "~RAFH.PIC",
+            Self::F15E => "~AV8H.PIC",
+            Self::Gripen => "~GRIH.PIC",
+            Self::F5E => "~F29H.PIC",
+            Self::Tornado | Self::TornadoClean => "~EF2H.PIC",
+            Self::Mf1 => "~RAFH.PIC",
+            Self::B52 => "~AC130H.PIC",
+            Self::B2 => "~B2H.PIC",
+            Self::F117 => "~F117H.PIC",
+            Self::B1b | Self::Tu160 => "~B2H.PIC",
+            Self::F111 => "~AC130H.PIC",
+            Self::Tu26 | Self::Tu95 => "~AC130H.PIC",
+            Self::Su34 => "~SU33H.PIC",
+            Self::F15j => "~AV8H.PIC",
+            Self::A7v => "~A7H.PIC",
+            Self::F18c => "~F18H.PIC",
+            Self::F16e => "~F16H.PIC",
+            Self::F16f => "~F16H.PIC",
+            Self::F31e => "~F31H.PIC",
+            Self::F31f => "~F31H.PIC",
+            Self::F31v => "~F31H.PIC",
+            Self::F5ee => "~F29H.PIC",
+            Self::F5ev => "~F29H.PIC",
+            Self::M2000e => "~RAFH.PIC",
+            Self::RafaleE => "~RAFH.PIC",
+            Self::RafaleF => "~RAFH.PIC",
+            Self::Su35b => "~SU35H.PIC",
+            Self::Su27v => "~AV8H.PIC",
+            Self::Mig29v => "~SU33H.PIC",
         }
     }
     /// Compact identity for lobby columns and server seat logs.
     pub fn short_label(self) -> &'static str {
         if self == Self::Rafale {
             return "Rafale C";
+        }
+        // The two Tornado versions share the PT's short name, so each says
+        // which it is (TOR-13).
+        match self {
+            Self::Tornado => return "Tornado Combat",
+            Self::TornadoClean => return "Tornado Clean",
+            _ => {}
         }
         self.reviewed_names()
             .map(|(short, _)| short)
@@ -642,6 +1188,44 @@ impl AircraftId {
             Self::A10 => "A-10 Thunderbolt",
             Self::B747 => "Boeing 747",
             Self::A310 => "Airbus 310",
+            Self::Mig25 => "MiG-25 Foxbat",
+            Self::F16A => "F- 16A Falcon",
+            Self::Mig31 => "MiG-31 Foxhound",
+            Self::M2000 => "Mirage 2000",
+            Self::F15E => "F- 15E Strike Eagle",
+            Self::Gripen => "Saab Gripen",
+            Self::F5E => "F-  5E Tiger",
+            Self::Tornado => "Tornado IDS (Combat)",
+            Self::TornadoClean => "Tornado IDS (Clean)",
+            Self::Mf1 => "Mirage F1",
+            Self::B52 => "B-52 Stratofortress",
+            // Retail's own spelling, stray space and all (decision 15).
+            Self::B2 => "B- 2 Spirit",
+            Self::F117 => "F-117A Nighthawk",
+            // Retail's own spellings (stray space in the B-1B's).
+            Self::B1b => "B- 1B Lancer",
+            Self::Tu160 => "Tu-160 Blackjack-A",
+            Self::F111 => "F-111F Aardvark",
+            // Retail's own spellings (stray space in the Tu-26's and Tu-95's).
+            Self::Tu26 => "Tu- 26 Backfire-C",
+            Self::Tu95 => "Tu- 95 Bear-H",
+            Self::Su34 => "Su-34 Platypus",
+            Self::F15j => "F- 15J Eagle",
+            Self::A7v => "A- 7A Corsair II",
+            Self::F18c => "F/A- 18C Hornet",
+            Self::F16e => "F- 16A (Desert) Falcon",
+            Self::F16f => "F- 16A (Forest) Falcon",
+            Self::F31e => "X-31 (Desert) EFM",
+            Self::F31f => "X-31 (Forest) EFM",
+            Self::F31v => "X-31 (Snow) EFM",
+            Self::F5ee => "F-  5E (Desert) Tiger",
+            Self::F5ev => "F-  5E (Snow) Tiger",
+            Self::M2000e => "Mirage (Desert) 2000",
+            Self::RafaleE => "Rafale (Desert) C",
+            Self::RafaleF => "Rafale M",
+            Self::Su35b => "Su-35 (Forest)",
+            Self::Su27v => "Su-27 (Snow) Flanker-B",
+            Self::Mig29v => "MiG-29 (Snow) Fulcrum-C",
         }
     }
     /// Exact reviewed short/long retail names, absent for the original loose fixtures.
@@ -682,6 +1266,40 @@ impl AircraftId {
             Self::A10 => Some(("A-10", "A-10 Thunderbolt")),
             Self::B747 => Some(("B747", "Boeing 747")),
             Self::A310 => Some(("A310", "Airbus 310")),
+            Self::Mig25 => Some(("MiG-25", "MiG-25 Foxbat")),
+            Self::F16A => Some(("F-16", "F- 16A Falcon")),
+            Self::Mig31 => Some(("MiG-31", "MiG-31 Foxhound")),
+            Self::M2000 => Some(("M2000", "Mirage 2000")),
+            Self::F15E => Some(("F-15E", "F- 15E Strike Eagle")),
+            Self::Gripen => Some(("Gripen", "Saab Gripen")),
+            Self::F5E => Some(("F-5", "F-  5E Tiger")),
+            Self::Tornado => Some(("Tornado", "Tornado IDS")),
+            Self::Mf1 => Some(("MF1", "Mirage F1")),
+            Self::B52 => Some(("B-52", "B-52 Stratofortress")),
+            Self::B2 => Some(("B-2", "B- 2 Spirit")),
+            Self::F117 => Some(("F-117", "F-117A Nighthawk")),
+            Self::B1b => Some(("B-1B", "B- 1B Lancer")),
+            Self::Tu160 => Some(("Tu-160", "Tu-160 Blackjack-A")),
+            Self::F111 => Some(("F-111F", "F-111F Aardvark")),
+            Self::Tu26 => Some(("Tu-26", "Tu- 26 Backfire-C")),
+            Self::Tu95 => Some(("Tu-95", "Tu- 95 Bear-H")),
+            Self::Su34 => Some(("Su-34", "Su-34 Platypus")),
+            Self::F15j => Some(("F-15J", "F- 15J Eagle")),
+            Self::A7v => Some(("A-7A", "A- 7A Corsair II")),
+            Self::F18c => Some(("F/A-18C", "F/A- 18C Hornet")),
+            Self::F16e => Some(("F-16", "F- 16A (Desert) Falcon")),
+            Self::F16f => Some(("F-16", "F- 16A (Forest) Falcon")),
+            Self::F31e => Some(("X-31", "X-31 (Desert) EFM")),
+            Self::F31f => Some(("X-31", "X-31 (Forest) EFM")),
+            Self::F31v => Some(("X-31", "X-31 (Snow) EFM")),
+            Self::F5ee => Some(("F-5", "F-  5E (Desert) Tiger")),
+            Self::F5ev => Some(("F-5", "F-  5E (Snow) Tiger")),
+            Self::M2000e => Some(("M2000", "Mirage (Desert) 2000")),
+            Self::RafaleE => Some(("RAFALE", "Rafale (Desert) C")),
+            Self::RafaleF => Some(("RAFALE", "Rafale M")),
+            Self::Su35b => Some(("Su-35", "Su-35 (Forest)")),
+            Self::Su27v => Some(("Su-27", "Su-27 (Snow) Flanker-B")),
+            Self::Mig29v => Some(("MiG-29", "MiG-29 (Snow) Fulcrum-C")),
             _ => None,
         }
     }
@@ -725,6 +1343,71 @@ impl AircraftId {
             Self::A10 => Some("A10R.SEE"),
             Self::B747 => None,
             Self::A310 => None,
+            Self::Mig25 => Some("MIG27R.SEE"),
+            Self::F16A => Some("F18R.SEE"),
+            Self::Mig31 => Some("MIG31R.SEE"),
+            Self::M2000 => Some("F18R.SEE"),
+            Self::F15E => Some("F15R.SEE"),
+            Self::Gripen => Some("F18R.SEE"),
+            Self::F5E => Some("F104R.SEE"),
+            Self::Tornado | Self::TornadoClean => Some("F18R.SEE"),
+            Self::Mf1 => Some("F18R.SEE"),
+            Self::B52 => Some("B52R.SEE"),
+            Self::B2 => Some("F18R.SEE"),
+            // F117.PT has no radar row (VIS340, Pave Spike, F18.ECM, AV8IR).
+            Self::F117 => None,
+            Self::B1b => Some("F18R.SEE"),
+            Self::Tu160 => Some("TU160R.SEE"),
+            Self::F111 => Some("A6R.SEE"),
+            Self::Tu26 => Some("TU26R.SEE"),
+            Self::Tu95 => Some("TU95R.SEE"),
+            Self::Su34 => Some("SU27R.SEE"),
+            // The variants batch (VAR-1): the radar each record names, except the F-5E skins,
+            // which follow their base's John-approved binding (F104R.SEE, the F-5E's decision of
+            // 2026-11-10; the records name F18R.SEE).
+            Self::F15j => Some("F15R.SEE"),
+            Self::A7v => Some("A7R.SEE"),
+            Self::F18c => Some("F18R.SEE"),
+            Self::F16e => Some("F18R.SEE"),
+            Self::F16f => Some("F18R.SEE"),
+            Self::F31e => Some("F18R.SEE"),
+            Self::F31f => Some("F18R.SEE"),
+            Self::F31v => Some("F18R.SEE"),
+            Self::F5ee => Some("F104R.SEE"),
+            Self::F5ev => Some("F104R.SEE"),
+            Self::M2000e => Some("F18R.SEE"),
+            Self::RafaleE => Some("F18R.SEE"),
+            Self::RafaleF => Some("F18R.SEE"),
+            Self::Su35b => Some("SU27R.SEE"),
+            Self::Su27v => Some("SU27R.SEE"),
+            Self::Mig29v => Some("MIG29R.SEE"),
+        }
+    }
+    /// The F-117's own names for the two sensors its record shares with every
+    /// other aircraft (F117-7, 2026-11-15; John, decision 26, opinionated):
+    /// the `PAVESPK.SEE` row is its IRADS turret (the laser designator the
+    /// laser bombs need) and the `AV8IR.SEE` row is its FLIR. Text only: the
+    /// records, the sight and the channel behave as the shared ones. `None`
+    /// for every other aircraft, which keep the generic labels.
+    ///
+    /// The F-111F (F111-7, 2026-11-16; coordinator first pass, F111 item 6)
+    /// shows its laser and FLIR pair as the PAVE TACK pod, the way the F-117
+    /// shows IRADS: the `PAVESPK.SEE` laser (its fixed row and the pod on its
+    /// bay row, a second record of the same laser) is the Pave Tack's laser
+    /// and `AV8IR.SEE` is its FLIR. Text only again.
+    pub fn sensor_names(self) -> Option<SensorNames> {
+        match self {
+            Self::F117 => Some(SensorNames {
+                sight: "IRADS",
+                infrared: "FLIR",
+                pod: "IRADS",
+            }),
+            Self::F111 => Some(SensorNames {
+                sight: "PAVE TACK",
+                infrared: "FLIR",
+                pod: "Pave Tack",
+            }),
+            _ => None,
         }
     }
     /// Primary installed gun. Multi-gun identities expose every type in `guns`.
@@ -787,12 +1470,56 @@ impl AircraftId {
             Self::A10 => &["GAU8.JT"],
             Self::B747 => &[],
             Self::A310 => &[],
+            Self::Mig25 => &[],
+            Self::F16A => &["M61.JT"],
+            Self::Mig31 => &["GSH6_30.JT"],
+            Self::M2000 => &["DEFA.JT"],
+            Self::F15E => &["M61.JT"],
+            // BK27.JT is not a live weapon yet (the ordnance slices own it).
+            // Update (GRI-6, 2026-11-10): listing it here is what makes it the
+            // Gripen's working internal gun (`is_gun`, Tab, tracers, sound, the
+            // live-fire probe); it still stays out of SUPPORTED_WEAPONS.
+            Self::Gripen => &["BK27.JT"],
+            Self::F5E => &["M61.JT"],
+            Self::Tornado | Self::TornadoClean => &["BK27.JT"],
+            Self::Mf1 => &["DEFA.JT"],
+            // The B-52H's M61 tail gun (decision 13); the B-2 and F-117 carry
+            // no gun.
+            Self::B52 => &["M61.JT"],
+            Self::B2 | Self::F117 => &[],
+            // The B-1B, Tu-160 and F-111F records carry no gun row.
+            Self::B1b | Self::Tu160 | Self::F111 => &[],
+            // Bomber batch C (BMB-C1): the Tu-26 and Tu-95 tail turrets fire
+            // the 23 mm `T23_1.JT` (row 3, and the upper and lower turrets,
+            // rows 5 and 6, on the Tu-95: BMB-C2 cleared them, John restored
+            // them on 2026-12-19); the Su-34 keeps the Su-27's GSh-30-1.
+            Self::Tu26 | Self::Tu95 => &["T23_1.JT"],
+            Self::Su34 => &["GSH301.JT"],
+            Self::F15j => &["M61.JT"],
+            Self::A7v => &["M61.JT"],
+            Self::F18c => &["M61.JT"],
+            Self::F16e => &["M61.JT"],
+            Self::F16f => &["M61.JT"],
+            Self::F31e => &["M61.JT"],
+            Self::F31f => &["M61.JT"],
+            Self::F31v => &["M61.JT"],
+            Self::F5ee => &["M61.JT"],
+            Self::F5ev => &["M61.JT"],
+            Self::M2000e => &["DEFA.JT"],
+            Self::RafaleE => &["DEFA.JT"],
+            Self::RafaleF => &["DEFA.JT"],
+            Self::Su35b => &["GSH301.JT"],
+            Self::Su27v => &["GSH301.JT"],
+            Self::Mig29v => &["GSH301.JT"],
         }
     }
     /// Reviewed optional left, centre and right cockpit overlays.
     pub fn cockpit_overlays(self) -> [Option<String>; 3] {
         let available = match self.cockpit_stem() {
-            "AC130" | "M17" | "F16" | "F31" | "M21" | "F22" => [false; 3],
+            // The B-2 and F-117 cockpit art has no side or centre overlay
+            // pictures (`~B2_LH.PIC` and `~F117_LH.PIC` do not exist; the
+            // review sweeps found only the four panel pictures; BMB-A1).
+            "AC130" | "M17" | "F16" | "F31" | "M21" | "F22" | "B2" | "F117" => [false; 3],
             "SU33" | "Y141" | "F104" => [true, false, true],
             _ => [true; 3],
         };
@@ -822,6 +1549,34 @@ impl AircraftId {
                 | Self::A10
                 | Self::B747
                 | Self::A310
+                | Self::Mig25
+                | Self::F16A
+                | Self::Mig31
+                | Self::M2000
+                | Self::F15E
+                | Self::F5E
+                | Self::Tornado
+                | Self::Mf1
+                | Self::B52
+                | Self::B1b
+                | Self::Tu160
+                | Self::F111
+                | Self::Tu26
+                | Self::Tu95
+                | Self::Su34
+                // No PTS in the library: F15J, F18C, F16E/F, F5EE/V, M2000E, RAFALEF, SU35B,
+                // SU27V and MIG29V (A7V, F31E/F/V and RAFALEE have one).
+                | Self::F15j
+                | Self::F18c
+                | Self::F16e
+                | Self::F16f
+                | Self::F5ee
+                | Self::F5ev
+                | Self::M2000e
+                | Self::RafaleF
+                | Self::Su35b
+                | Self::Su27v
+                | Self::Mig29v
         )
     }
 }
@@ -835,8 +1590,32 @@ pub struct Aircraft {
     pub hardpoints: Vec<Hardpoint>,
     pub envelopes: Vec<Envelope>,
     pub sounds: BTreeMap<String, String>,
+    /// The NPC block's `ctName`: the AI behaviour script the record binds,
+    /// upper case as every resource name here (`F.BI` for the fighter
+    /// script, `B.BI` for the bombers' compiled `B.AI`); `None` when the
+    /// record names none.
+    pub ai_script: Option<String>,
 }
 impl Aircraft {
+    /// This record as runtime identity `id`, which must be the identity it was
+    /// parsed for or one of its variants ([`AircraftId::source`]). The F/A-XX
+    /// is its donor's record unchanged; the Tornado IDS (Clean) loses its
+    /// jammer row ([`stations::variant`], TOR-13). Parsing a record never
+    /// yields a variant, so every reader that flies or loads an identity takes
+    /// it through here (or [`Aircraft::parse_as`]).
+    pub fn into_identity(mut self, id: AircraftId) -> Result<Self> {
+        if self.id != id && self.id != id.source() {
+            return Err(invalid("aircraft record is not this identity's"));
+        }
+        self.id = id;
+        stations::variant(id, &mut self.hardpoints);
+        Ok(self)
+    }
+    /// [`Aircraft::parse`] of the record `data` for identity `id`
+    /// ([`Aircraft::into_identity`]).
+    pub fn parse_as(data: &[u8], id: AircraftId) -> Result<Self> {
+        Self::parse(data)?.into_identity(id)
+    }
     pub fn parse(data: &[u8]) -> Result<Self> {
         let b = Brf::parse(data)?;
         let root = b.block("")?;
@@ -856,7 +1635,11 @@ impl Aircraft {
         // Plainly copied records get published figures (slice HF3).
         corrections::apply(id, &mut object, &mut plane);
         let size = match id {
-            AircraftId::F14 | AircraftId::F22 | AircraftId::F22n | AircraftId::Mig29 => 636,
+            AircraftId::F14
+            | AircraftId::F22
+            | AircraftId::F22n
+            | AircraftId::Mig29
+            | AircraftId::Mig29v => 636,
             AircraftId::A4E | AircraftId::Mig21 => 612,
             AircraftId::C130 => 468,
             AircraftId::Ac130 => 612,
@@ -874,13 +1657,34 @@ impl Aircraft {
             AircraftId::F4J => 636,
             AircraftId::F4E => 636,
             AircraftId::F4G => 636,
-            AircraftId::A7 => 612,
-            AircraftId::F15 => 588,
+            AircraftId::A7 | AircraftId::A7v => 612,
+            AircraftId::F15 | AircraftId::F15j => 588,
             AircraftId::F16C => 660,
             AircraftId::F104 => 660,
             AircraftId::A10 => 660,
             AircraftId::B747 => 468,
             AircraftId::A310 => 468,
+            AircraftId::Mig25 => 588,
+            AircraftId::F16A => 660,
+            AircraftId::Mig31 => 588,
+            AircraftId::M2000 => 660,
+            // Record sizes read in the batch-5 source reviews (2026-11-10).
+            AircraftId::F15E | AircraftId::Gripen | AircraftId::Tornado => 660,
+            AircraftId::F5E | AircraftId::F5ee | AircraftId::F5ev => 612,
+            AircraftId::Mf1 => 636,
+            // Bomber batch A source reviews (2026-11-15): B52.PT 612 (the
+            // AC-130's), B2.PT 660, F117.PT 588 (the MiG-31's).
+            AircraftId::B52 => 612,
+            AircraftId::B2 => 660,
+            AircraftId::F117 => 588,
+            // Bomber batch B source reviews (2026-11-15): B1.PT 636,
+            // TU160.PT 588, F111.PT 660.
+            AircraftId::B1b => 636,
+            AircraftId::Tu160 => 588,
+            AircraftId::F111 => 660,
+            // Bomber batch C source reviews (2026-11-15): TU26.PT, TU95.PT and
+            // SU34.PT are all 660.
+            AircraftId::Tu26 | AircraftId::Tu95 | AircraftId::Su34 => 660,
             _ => 660,
         };
         if object["structType"].number()? != 5 || object["typeSize"].number()? != size {
@@ -926,9 +1730,18 @@ impl Aircraft {
                 store: resolve(&f["defaultTypeName"])?,
                 count: f["maxItems"].number()?,
                 weight_class: f["maxWeight"].number()?,
+                slew: [
+                    f["slewH"].number()?,
+                    f["slewP"].number()?,
+                    f["slewLimitH"].number()?,
+                    f["slewLimitP"].number()?,
+                ],
             });
         }
         stations::append(id, &mut hardpoints);
+        stations::retire(id, &mut hardpoints);
+        stations::side_rail(id, &mut hardpoints);
+        stations::adjust_defaults(id, &mut hardpoints);
         let (min, max) = (plane["envMin"].number()?, plane["envMax"].number()?);
         let env = b.block("env")?;
         if min > 0 || max < 1 || min < -20 || max > 30 || env.len() != (max - min + 1) as usize * 44
@@ -954,6 +1767,10 @@ impl Aircraft {
             }
             envelopes.push(Envelope { g, points });
         }
+        // The Mirage 2000's +9 G limit (M2K-11): one range for every reader.
+        corrections::raise_g_limit(id, &mut plane, &mut envelopes);
+        // The batch aircraft's G limits and the F-5E's ceiling (B5-2).
+        corrections::fit_envelopes(id, &object, &mut plane, &mut envelopes);
         let mut sounds = BTreeMap::new();
         for name in [
             "loopSound",
@@ -975,10 +1792,12 @@ impl Aircraft {
                 return Err(invalid("nonpositive aircraft mass/thrust"));
             }
         }
-        if object["weight"].number()? as i64 + plane["internalFuel"].number()? as i64
-            > plane["maxTakeoffWeight"].number()? as i64
-        {
-            return Err(invalid("aircraft empty plus fuel exceeds MTOW"));
+        // The empty aircraft must leave room under the maximum takeoff weight.
+        // A full tank may pass it (the B-52H's real 312,197 lb of fuel does,
+        // BMB-A2): the loadout caps the fuel it starts with
+        // (`Loadout::new`) and refuses a takeoff over the maximum.
+        if object["weight"].number()? as i64 >= plane["maxTakeoffWeight"].number()? as i64 {
+            return Err(invalid("aircraft empty weight reaches MTOW"));
         }
         Ok(Self {
             id,
@@ -989,6 +1808,7 @@ impl Aircraft {
             hardpoints,
             envelopes,
             sounds,
+            ai_script: resolve(&npc["ctName"])?,
         })
     }
     pub fn number(&self, key: &str) -> f64 {
@@ -1386,6 +2206,42 @@ mod tests {
         (low <= high).then_some((low, high))
     }
     #[test]
+    fn probe_groups_split_the_selectable_aircraft_as_reviewed() {
+        use super::{AircraftId, ProbeGroup};
+        let count = |group| {
+            AircraftId::SELECTABLE
+                .into_iter()
+                .filter(|id| id.probe_group() == group)
+                .count()
+        };
+        assert_eq!(count(ProbeGroup::Fighter), 52);
+        assert_eq!(count(ProbeGroup::Bomber), 7);
+        assert_eq!(count(ProbeGroup::Support), 7);
+        assert_eq!(count(ProbeGroup::PoweredLift), 6);
+        for id in AircraftId::SELECTABLE {
+            assert_eq!(
+                id.probe_group() == ProbeGroup::PoweredLift,
+                id.is_powered_lift(),
+                "{id:?}"
+            );
+            assert_eq!(id.probe_group(), id.base().probe_group(), "{id:?}");
+        }
+        // Fighter-bombers and attack jets fly in the fighter matrix.
+        for id in [
+            AircraftId::A10,
+            AircraftId::Su25,
+            AircraftId::A7,
+            AircraftId::F111,
+            AircraftId::Tornado,
+            AircraftId::Su34,
+            AircraftId::F15E,
+        ] {
+            assert_eq!(id.probe_group(), ProbeGroup::Fighter, "{id:?}");
+        }
+        assert_eq!(AircraftId::F117.probe_group(), ProbeGroup::Bomber);
+        assert_eq!(AircraftId::Ac130.probe_group(), ProbeGroup::Support);
+    }
+    #[test]
     fn envelope_speeds_are_what_the_modulo_walk_gave() {
         let mut seed = 0x2545_f491_4f6c_dd1d_u64;
         let mut next = move || {
@@ -1458,6 +2314,39 @@ mod tests {
         }
     }
 
+    /// John, 2026-11-12 (TOR-13): two Tornado IDS versions, each its own
+    /// identity on the one TOR.PT record, never aliases of each other.
+    #[test]
+    fn the_two_tornado_versions_are_distinct_identities_on_one_record() {
+        use super::AircraftId::{Tornado, TornadoClean};
+        assert_eq!(TornadoClean.source(), Tornado);
+        assert_eq!(Tornado.source(), Tornado);
+        assert_eq!(TornadoClean.pt(), Tornado.pt());
+        assert_ne!(TornadoClean.selection_key(), Tornado.selection_key());
+        assert_eq!(TornadoClean.selection_key(), "tornadoc");
+        assert_eq!(Tornado.label(), "Tornado IDS (Combat)");
+        assert_eq!(TornadoClean.label(), "Tornado IDS (Clean)");
+        assert_ne!(TornadoClean.short_label(), Tornado.short_label());
+        assert_eq!(AircraftId::parse("tornadoc").unwrap(), TornadoClean);
+        assert_eq!(AircraftId::parse("tornado").unwrap(), Tornado);
+        assert_eq!(AircraftId::parse("TOR.PT").unwrap(), Tornado);
+        assert!(AircraftId::SELECTABLE.contains(&TornadoClean));
+        assert!(!AircraftId::ALL.contains(&TornadoClean));
+        // Every identity-keyed table the Tornado has, its variant has too.
+        for (clean, combat) in [
+            (TornadoClean.hud(), Tornado.hud()),
+            (TornadoClean.cockpit(), Tornado.cockpit()),
+            (TornadoClean.stem(), Tornado.stem()),
+            (TornadoClean.cockpit_stem(), Tornado.cockpit_stem()),
+        ] {
+            assert_eq!(clean, combat);
+        }
+        assert_eq!(TornadoClean.radar(), Tornado.radar());
+        assert_eq!(TornadoClean.guns(), Tornado.guns());
+        assert_eq!(TornadoClean.has_pts(), Tornado.has_pts());
+        assert_eq!(TornadoClean.reviewed_names(), Tornado.reviewed_names());
+    }
+
     #[test]
     fn variety_capabilities_preserve_missing_and_multiple_source_guns() {
         use super::AircraftId;
@@ -1470,6 +2359,7 @@ mod tests {
             AircraftId::F4B,
             AircraftId::B747,
             AircraftId::A310,
+            AircraftId::Mig25,
         ] {
             assert_eq!(id.gun(), None);
             assert!(id.guns().is_empty());
@@ -1507,6 +2397,7 @@ mod tests {
         assert!(AircraftId::parse("f4u").is_err());
         assert_eq!(AircraftId::C130.cockpit_overlays(), [None, None, None]);
         assert_eq!(AircraftId::F16C.cockpit_overlays(), [None, None, None]);
+        assert_eq!(AircraftId::F16A.cockpit_overlays(), [None, None, None]);
         assert_eq!(AircraftId::Yak141.cockpit_overlays()[1], None);
         assert!(AircraftId::Yak141.cockpit_overlays()[0].is_some());
     }
@@ -1579,6 +2470,20 @@ impl Equipment {
 mod profile_tests {
     use super::*;
     fn fixture() -> String {
+        let row = |g| (g, vec![[100, 0], [200, 10_000], [300, 0]]);
+        fixture_with_rows(0, 1, &[row(0), row(1)])
+    }
+    /// The fixture with its own G range and rows (speed, altitude points).
+    fn fixture_with_rows(min: i32, max: i32, rows: &[(i32, Vec<[i32; 2]>)]) -> String {
+        fixture_with_fields(min, max, rows, &[])
+    }
+    /// [`fixture_with_rows`] with named record fields set (by field name).
+    fn fixture_with_fields(
+        min: i32,
+        max: i32,
+        rows: &[(i32, Vec<[i32; 2]>)],
+        fields: &[(&str, i32)],
+    ) -> String {
         let mut text = String::from("[brent's_relocatable_format]\n");
         for (block, layout) in [
             ("o", schema::OBJECT),
@@ -1591,13 +2496,20 @@ mod profile_tests {
                     ("o", "typeSize") => 660,
                     ("o", "weight") => 1000,
                     ("n", "numHards") => 1,
-                    ("p", "envMin") => 0,
-                    ("p", "envMax") => 1,
+                    ("p", "envMin") => min,
+                    ("p", "envMax") => max,
                     ("p", "internalFuel") => 100,
-                    ("p", "thrust") => 200,
+                    // The retail Mirage 2000 / Rafale-template engine numbers.
+                    ("p", "engines") => 2,
+                    ("p", "thrust") => 17687,
+                    ("p", "aftThrust") => 32000,
                     ("p", "maxTakeoffWeight") => 2000,
                     _ => 0,
                 };
+                let v = fields
+                    .iter()
+                    .find(|(field, _)| field == name)
+                    .map_or(v, |(_, value)| *value);
                 match *kind {
                     "ptr" => {
                         if ["ot_names", "shape", "hards", "env"].contains(name) {
@@ -1620,15 +2532,12 @@ mod profile_tests {
             }
         }
         text += ":env\n";
-        for g in 0..2 {
+        for (g, points) in rows {
             for (i, (kind, _)) in schema::ENVELOPE.iter().enumerate() {
                 let v = match i {
-                    0 => g,
-                    1 => 3,
-                    4 => 100,
-                    6 => 200,
-                    7 => 10000,
-                    8 => 300,
+                    0 => *g,
+                    1 => points.len() as i32,
+                    4.. if (i - 4) / 2 < points.len() => points[(i - 4) / 2][(i - 4) % 2],
                     _ => 0,
                 };
                 text += &format!("{kind} {v}\n");
@@ -1684,6 +2593,24 @@ mod profile_tests {
             (AircraftId::A10, "A-10", "A-10 Thunderbolt", 660),
             (AircraftId::B747, "B747", "Boeing 747", 468),
             (AircraftId::A310, "A310", "Airbus 310", 468),
+            (AircraftId::Mig25, "MiG-25", "MiG-25 Foxbat", 588),
+            (AircraftId::F16A, "F-16", "F- 16A Falcon", 660),
+            (AircraftId::Mig31, "MiG-31", "MiG-31 Foxhound", 588),
+            (AircraftId::M2000, "M2000", "Mirage 2000", 660),
+            (AircraftId::F15E, "F-15E", "F- 15E Strike Eagle", 660),
+            (AircraftId::Gripen, "Gripen", "Saab Gripen", 660),
+            (AircraftId::F5E, "F-5", "F-  5E Tiger", 612),
+            (AircraftId::Tornado, "Tornado", "Tornado IDS", 660),
+            (AircraftId::Mf1, "MF1", "Mirage F1", 636),
+            (AircraftId::B52, "B-52", "B-52 Stratofortress", 612),
+            (AircraftId::B2, "B-2", "B- 2 Spirit", 660),
+            (AircraftId::F117, "F-117", "F-117A Nighthawk", 588),
+            (AircraftId::B1b, "B-1B", "B- 1B Lancer", 636),
+            (AircraftId::Tu160, "Tu-160", "Tu-160 Blackjack-A", 588),
+            (AircraftId::F111, "F-111F", "F-111F Aardvark", 660),
+            (AircraftId::Tu26, "Tu-26", "Tu- 26 Backfire-C", 660),
+            (AircraftId::Tu95, "Tu-95", "Tu- 95 Bear-H", 660),
+            (AircraftId::Su34, "Su-34", "Su-34 Platypus", 660),
         ] {
             let text = fixture()
                 .replace("F18.PT", id.pt())
@@ -1700,8 +2627,1806 @@ mod profile_tests {
                 .is_err()
             );
         }
-        assert!(AircraftId::parse("F31E.PT").is_err());
+        // F31E.PT is the X-31 desert skin since VAR-1 (its own key); F14B is no record.
+        assert_eq!(AircraftId::parse("F31E.PT").unwrap(), AircraftId::F31e);
         assert!(AircraftId::parse("F14B.PT").is_err());
+    }
+    #[test]
+    fn the_batch_five_aircraft_parse_by_key_and_keep_their_neighbours_apart() {
+        // B5-1 (2026-11-10): checkpoint codes 41 to 45, in batch order.
+        for (key, id) in [
+            ("f15e", AircraftId::F15E),
+            ("F15E.PT", AircraftId::F15E),
+            ("gripen", AircraftId::Gripen),
+            ("GRIPEN.PT", AircraftId::Gripen),
+            ("f5e", AircraftId::F5E),
+            ("F5E.PT", AircraftId::F5E),
+            ("tornado", AircraftId::Tornado),
+            ("tor", AircraftId::Tornado),
+            ("TOR.PT", AircraftId::Tornado),
+            ("mf1", AircraftId::Mf1),
+            ("MF1.PT", AircraftId::Mf1),
+        ] {
+            assert_eq!(AircraftId::parse(key).unwrap(), id, "{key}");
+        }
+        // Separate records, never aliases.
+        assert_eq!(AircraftId::parse("f15").unwrap(), AircraftId::F15);
+        // Update (VAR-1, 2026-12-18): F5EE.PT and F5EV.PT are the F-5E's desert
+        // and snow skins, each its own id and never the F-5E.
+        for key in ["SU24.PT", "MR3.PT", "RAFALE.PT"] {
+            assert!(
+                AircraftId::parse(key).is_err()
+                    || AircraftId::parse(key).unwrap() == AircraftId::Rafale,
+                "{key}"
+            );
+        }
+        for (key, id) in [("F5EE.PT", AircraftId::F5ee), ("F5EV.PT", AircraftId::F5ev)] {
+            assert_eq!(AircraftId::parse(key).unwrap(), id);
+            assert_ne!(id, AircraftId::F5E);
+            assert_eq!(id.base(), AircraftId::F5E);
+        }
+        // Update (BMB-A1, 2026-11-15): the bomber batch appends three more.
+        // Update (BMB-B1, 2026-11-15): batch B appends three more.
+        // Update (BMB-C1, 2026-11-15): batch C appends three more.
+        // Update (VAR-1, 2026-12-18): the variants batch appends sixteen.
+        assert_eq!(AircraftId::ALL.len(), 70);
+        assert_eq!(AircraftId::SELECTABLE.len(), 72);
+        assert_eq!(
+            AircraftId::ALL[40..45],
+            [
+                AircraftId::F15E,
+                AircraftId::Gripen,
+                AircraftId::F5E,
+                AircraftId::Tornado,
+                AircraftId::Mf1,
+            ]
+        );
+    }
+    #[test]
+    fn the_bomber_batch_a_aircraft_parse_by_key_and_follow_the_batch_five_ones() {
+        // BMB-A1 (2026-11-15): checkpoint codes 47 to 49, in batch order.
+        for (key, id) in [
+            ("b52", AircraftId::B52),
+            ("B52.PT", AircraftId::B52),
+            ("b2", AircraftId::B2),
+            ("B2.PT", AircraftId::B2),
+            ("f117", AircraftId::F117),
+            ("F117.PT", AircraftId::F117),
+        ] {
+            assert_eq!(AircraftId::parse(key).unwrap(), id, "{key}");
+            assert_eq!(id.source(), id);
+            assert!(
+                id.pt()
+                    .eq_ignore_ascii_case(&format!("{}.PT", key.trim_end_matches(".PT")))
+            );
+        }
+        // Separate records: no neighbour key reaches them.
+        // (BMB-B1: B1.PT and B1B are batch B's own keys now.)
+        for key in ["B52G.PT", "F117A", "F22.PT"] {
+            assert!(
+                !matches!(
+                    AircraftId::parse(key),
+                    Ok(AircraftId::B52 | AircraftId::B2 | AircraftId::F117)
+                ),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            AircraftId::ALL[45..48],
+            [AircraftId::B52, AircraftId::B2, AircraftId::F117]
+        );
+        assert_eq!(
+            AircraftId::SELECTABLE[47..50],
+            [AircraftId::B52, AircraftId::B2, AircraftId::F117]
+        );
+        // The bindings John accepted (decisions 14, 15, 17, 28).
+        assert_eq!(AircraftId::B52.hud(), "BMBROH.HUD");
+        assert_eq!(AircraftId::B52.cockpit_stem(), "AC130");
+        assert_eq!(AircraftId::B2.hud(), "B2.HUD");
+        assert_eq!(AircraftId::B2.cockpit_stem(), "B2");
+        assert_eq!(AircraftId::B2.cockpit(), "~B2H.PIC");
+        assert_eq!(AircraftId::B2.label(), "B- 2 Spirit");
+        assert_eq!(AircraftId::F117.hud(), "F117.HUD");
+        assert_eq!(AircraftId::F117.cockpit(), "~F117H.PIC");
+        assert_eq!(AircraftId::B52.gun(), Some("M61.JT"));
+        assert_eq!(AircraftId::B2.gun(), None);
+        assert_eq!(AircraftId::F117.radar(), None);
+        // No overlay pictures exist for the three cockpit families.
+        for id in [AircraftId::B52, AircraftId::B2, AircraftId::F117] {
+            assert_eq!(id.cockpit_overlays(), [None, None, None], "{id:?}");
+        }
+        assert!(!AircraftId::B52.has_pts());
+        assert!(AircraftId::B2.has_pts() && AircraftId::F117.has_pts());
+    }
+    /// F117-7 and F111-7: only the F-117 (IRADS turret and FLIR, decision 26)
+    /// and the F-111F (Pave Tack and its FLIR) have their own sensor names;
+    /// every other aircraft, the B-2 included, keeps the generic labels.
+    #[test]
+    fn only_the_f117_and_the_f111_have_their_own_sensor_names() {
+        for id in AircraftId::ALL {
+            let names = id.sensor_names();
+            match id {
+                AircraftId::F117 => {
+                    let names = names.unwrap();
+                    assert_eq!((names.sight, names.infrared), ("IRADS", "FLIR"));
+                }
+                AircraftId::F111 => {
+                    let names = names.unwrap();
+                    assert_eq!(
+                        (names.sight, names.infrared, names.pod),
+                        ("PAVE TACK", "FLIR", "Pave Tack")
+                    );
+                }
+                _ => assert_eq!(names, None, "{id:?}"),
+            }
+        }
+    }
+    #[test]
+    fn the_bomber_batch_b_aircraft_parse_by_key_and_follow_their_records() {
+        // BMB-B1 (2026-11-15): checkpoint codes 50 to 52, in batch order.
+        for (key, id, pt) in [
+            ("b1b", AircraftId::B1b, "B1.PT"),
+            ("B1.PT", AircraftId::B1b, "B1.PT"),
+            ("tu160", AircraftId::Tu160, "TU160.PT"),
+            ("TU160.PT", AircraftId::Tu160, "TU160.PT"),
+            ("f111", AircraftId::F111, "F111.PT"),
+            ("F111.PT", AircraftId::F111, "F111.PT"),
+        ] {
+            assert_eq!(AircraftId::parse(key).unwrap(), id, "{key}");
+            assert_eq!(id.source(), id);
+            assert_eq!(id.pt(), pt);
+        }
+        // Separate records: no neighbour key reaches them.
+        for key in ["B1", "B1A", "B1.PTS", "Tu-160", "F111A", "F22.PT"] {
+            assert!(
+                !matches!(
+                    AircraftId::parse(key),
+                    Ok(AircraftId::B1b | AircraftId::Tu160 | AircraftId::F111)
+                ),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            AircraftId::ALL[48..51],
+            [AircraftId::B1b, AircraftId::Tu160, AircraftId::F111]
+        );
+        assert_eq!(
+            AircraftId::SELECTABLE[50..53],
+            [AircraftId::B1b, AircraftId::Tu160, AircraftId::F111]
+        );
+        // The bindings the coordinator's first pass fixed (BOMBERS-DECISIONS-B).
+        assert_eq!(AircraftId::B1b.hud(), "BMBRCC.HUD");
+        assert_eq!(AircraftId::B1b.stem(), "B1");
+        assert_eq!(AircraftId::B1b.cockpit_stem(), "B2");
+        assert_eq!(AircraftId::B1b.cockpit(), "~B2H.PIC");
+        assert_eq!(AircraftId::B1b.label(), "B- 1B Lancer");
+        assert_eq!(AircraftId::B1b.radar(), Some("F18R.SEE"));
+        assert_eq!(AircraftId::Tu160.hud(), "B2.HUD");
+        assert_eq!(AircraftId::Tu160.stem(), "TU160");
+        assert_eq!(AircraftId::Tu160.cockpit_stem(), "B2");
+        assert_eq!(AircraftId::Tu160.cockpit(), "~B2H.PIC");
+        assert_eq!(AircraftId::Tu160.radar(), Some("TU160R.SEE"));
+        assert_eq!(AircraftId::F111.hud(), "AC130.HUD");
+        assert_eq!(AircraftId::F111.stem(), "F111");
+        assert_eq!(AircraftId::F111.cockpit_stem(), "AC130");
+        assert_eq!(AircraftId::F111.cockpit(), "~AC130H.PIC");
+        assert_eq!(AircraftId::F111.radar(), Some("A6R.SEE"));
+        for id in [AircraftId::B1b, AircraftId::Tu160, AircraftId::F111] {
+            // No gun row, no overlay pictures, no PTS companion.
+            assert_eq!(id.gun(), None, "{id:?}");
+            assert_eq!(id.cockpit_overlays(), [None, None, None], "{id:?}");
+            assert!(!id.has_pts(), "{id:?}");
+        }
+    }
+    #[test]
+    fn the_bomber_batch_c_aircraft_parse_by_key_and_follow_their_records() {
+        // BMB-C1 (2026-11-15): checkpoint codes 53 to 55, in batch order.
+        for (key, id, pt) in [
+            ("tu26", AircraftId::Tu26, "TU26.PT"),
+            ("TU26.PT", AircraftId::Tu26, "TU26.PT"),
+            ("tu95", AircraftId::Tu95, "TU95.PT"),
+            ("TU95.PT", AircraftId::Tu95, "TU95.PT"),
+            ("su34", AircraftId::Su34, "SU34.PT"),
+            ("SU34.PT", AircraftId::Su34, "SU34.PT"),
+        ] {
+            assert_eq!(AircraftId::parse(key).unwrap(), id, "{key}");
+            assert_eq!(id.source(), id);
+            assert_eq!(id.pt(), pt);
+        }
+        // Separate records: no neighbour key reaches them.
+        for key in [
+            "TU26A.PT", "Tu-26", "TU22", "TU95A", "TU95.PTS", "Tu-95", "SU34M", "SU33.PT",
+        ] {
+            assert!(
+                !matches!(
+                    AircraftId::parse(key),
+                    Ok(AircraftId::Tu26 | AircraftId::Tu95 | AircraftId::Su34)
+                ),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            AircraftId::ALL[51..54],
+            [AircraftId::Tu26, AircraftId::Tu95, AircraftId::Su34]
+        );
+        assert_eq!(
+            AircraftId::SELECTABLE[53..56],
+            [AircraftId::Tu26, AircraftId::Tu95, AircraftId::Su34]
+        );
+        // The bindings the coordinator's first pass fixed (BOMBERS-DECISIONS-C).
+        for id in [AircraftId::Tu26, AircraftId::Tu95] {
+            assert_eq!(id.hud(), "BMBROH.HUD", "{id:?}");
+            assert_eq!(id.cockpit_stem(), "AC130", "{id:?}");
+            assert_eq!(id.cockpit(), "~AC130H.PIC", "{id:?}");
+            assert_eq!(id.gun(), Some("T23_1.JT"), "{id:?}");
+            assert_eq!(id.cockpit_overlays(), [None, None, None], "{id:?}");
+        }
+        assert_eq!(AircraftId::Tu26.stem(), "TU26");
+        assert_eq!(AircraftId::Tu26.label(), "Tu- 26 Backfire-C");
+        assert_eq!(AircraftId::Tu26.radar(), Some("TU26R.SEE"));
+        assert_eq!(AircraftId::Tu95.stem(), "TU95");
+        assert_eq!(AircraftId::Tu95.label(), "Tu- 95 Bear-H");
+        assert_eq!(AircraftId::Tu95.radar(), Some("TU95R.SEE"));
+        assert_eq!(AircraftId::Su34.hud(), "SU33CC.HUD");
+        assert_eq!(AircraftId::Su34.stem(), "SU34");
+        assert_eq!(AircraftId::Su34.cockpit_stem(), "SU33");
+        assert_eq!(AircraftId::Su34.cockpit(), "~SU33H.PIC");
+        assert_eq!(AircraftId::Su34.instrument_panel(), "~SU33_P.PIC");
+        assert_eq!(AircraftId::Su34.label(), "Su-34 Platypus");
+        assert_eq!(AircraftId::Su34.radar(), Some("SU27R.SEE"));
+        assert_eq!(AircraftId::Su34.gun(), Some("GSH301.JT"));
+        // The Su-33 cockpit family has left and right overlays and no centre.
+        assert_eq!(
+            AircraftId::Su34.cockpit_overlays(),
+            [
+                Some("~SU33_LH.PIC".to_string()),
+                None,
+                Some("~SU33_RH.PIC".to_string())
+            ]
+        );
+        for id in [AircraftId::Tu26, AircraftId::Tu95, AircraftId::Su34] {
+            assert!(!id.has_pts(), "{id:?}");
+        }
+    }
+    /// The variants batch (VAR-1, 2026-12-18): the sixteen appended identities,
+    /// in the order of rule V1, with the record's own names and the bindings
+    /// the decode read (`.local/m3-imports/scratch/var/decoded.txt`).
+    type Variant = (
+        AircraftId,
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+        usize,
+    );
+    const VARIANTS: [Variant; 16] = [
+        // (id, PT, base PT, short name, long name, stem, HUD, record typeSize)
+        (
+            AircraftId::F15j,
+            "F15J.PT",
+            "F15.PT",
+            "F-15J",
+            "F- 15J Eagle",
+            "F15",
+            "AV8.HUD",
+            588,
+        ),
+        (
+            AircraftId::A7v,
+            "A7V.PT",
+            "A7.PT",
+            "A-7A",
+            "A- 7A Corsair II",
+            "A7",
+            "A7.HUD",
+            612,
+        ),
+        (
+            AircraftId::F18c,
+            "F18C.PT",
+            "F18.PT",
+            "F/A-18C",
+            "F/A- 18C Hornet",
+            "F18",
+            "F18.HUD",
+            660,
+        ),
+        (
+            AircraftId::F16e,
+            "F16E.PT",
+            "F16.PT",
+            "F-16",
+            "F- 16A (Desert) Falcon",
+            "F16E",
+            "F16C.HUD",
+            660,
+        ),
+        (
+            AircraftId::F16f,
+            "F16F.PT",
+            "F16.PT",
+            "F-16",
+            "F- 16A (Forest) Falcon",
+            "F16F",
+            "F16C.HUD",
+            660,
+        ),
+        (
+            AircraftId::F31e,
+            "F31E.PT",
+            "F31.PT",
+            "X-31",
+            "X-31 (Desert) EFM",
+            "F31E",
+            "F31.HUD",
+            660,
+        ),
+        (
+            AircraftId::F31f,
+            "F31F.PT",
+            "F31.PT",
+            "X-31",
+            "X-31 (Forest) EFM",
+            "F31F",
+            "F31.HUD",
+            660,
+        ),
+        (
+            AircraftId::F31v,
+            "F31V.PT",
+            "F31.PT",
+            "X-31",
+            "X-31 (Snow) EFM",
+            "F31V",
+            "F31.HUD",
+            660,
+        ),
+        (
+            AircraftId::F5ee,
+            "F5EE.PT",
+            "F5E.PT",
+            "F-5",
+            "F-  5E (Desert) Tiger",
+            "F5EE",
+            "F29.HUD",
+            612,
+        ),
+        (
+            AircraftId::F5ev,
+            "F5EV.PT",
+            "F5E.PT",
+            "F-5",
+            "F-  5E (Snow) Tiger",
+            "F5EV",
+            "F29.HUD",
+            612,
+        ),
+        (
+            AircraftId::M2000e,
+            "M2000E.PT",
+            "M2000.PT",
+            "M2000",
+            "Mirage (Desert) 2000",
+            "M20E",
+            "RAFALE.HUD",
+            660,
+        ),
+        (
+            AircraftId::RafaleE,
+            "RAFALEE.PT",
+            "RAFALE.PT",
+            "RAFALE",
+            "Rafale (Desert) C",
+            "RAFE",
+            "RAFALE.HUD",
+            660,
+        ),
+        (
+            AircraftId::RafaleF,
+            "RAFALEF.PT",
+            "RAFALE.PT",
+            "RAFALE",
+            "Rafale M",
+            "RAFF",
+            "RAFALE.HUD",
+            660,
+        ),
+        (
+            AircraftId::Su35b,
+            "SU35B.PT",
+            "SU35.PT",
+            "Su-35",
+            "Su-35 (Forest)",
+            "SU35B",
+            "SU35.HUD",
+            660,
+        ),
+        (
+            AircraftId::Su27v,
+            "SU27V.PT",
+            "SU27.PT",
+            "Su-27",
+            "Su-27 (Snow) Flanker-B",
+            "SU27V",
+            "AV8.HUD",
+            660,
+        ),
+        (
+            AircraftId::Mig29v,
+            "MIG29V.PT",
+            "MIG29.PT",
+            "MiG-29",
+            "MiG-29 (Snow) Fulcrum-C",
+            "MIG2V",
+            "SU33CC.HUD",
+            636,
+        ),
+    ];
+    #[test]
+    fn the_variants_batch_parses_by_key_and_follows_its_records() {
+        for (id, pt, base_pt, short, long, stem, hud, size) in VARIANTS {
+            for key in [pt, &pt.to_ascii_lowercase(), &pt.replace(".PT", "")] {
+                assert_eq!(AircraftId::parse(key).unwrap(), id, "{key}");
+            }
+            assert_eq!(id.source(), id);
+            assert_eq!(id.pt(), pt);
+            assert_eq!(id.selection_key(), pt);
+            assert_eq!(id.reviewed_names(), Some((short, long)), "{id:?}");
+            assert_eq!(id.label(), long);
+            assert_eq!(id.stem(), stem);
+            assert_eq!(id.hud(), hud);
+            // Never an alias: the base is its own, different identity.
+            let base = id.base();
+            assert_ne!(base, id, "{id:?}");
+            assert_eq!(base.pt(), base_pt);
+            assert_eq!(base.base(), base);
+            // The record parses as exactly this identity, at its own size.
+            let text = fixture()
+                .replace("F18.PT", pt)
+                .replace("\"Synthetic\"", &format!("\"{short}\""))
+                .replace("Synthetic plane", long)
+                .replacen("word 660", &format!("word {size}"), 1);
+            assert_eq!(Aircraft::parse(text.as_bytes()).unwrap().id, id, "{id:?}");
+            assert!(Aircraft::parse(text.replace(long, "Unreviewed variant").as_bytes()).is_err());
+            assert!(
+                Aircraft::parse(
+                    text.replacen(&format!("word {size}"), "word 659", 1)
+                        .as_bytes()
+                )
+                .is_err(),
+                "{id:?}"
+            );
+        }
+        // Append-only, in rule V1's order, after the Su-34 (codes 56 to 71).
+        let ids = VARIANTS.map(|v| v.0);
+        assert_eq!(AircraftId::ALL[54..], ids);
+        assert_eq!(AircraftId::SELECTABLE[56..], ids);
+        assert_eq!(AircraftId::ALL[53], AircraftId::Su34);
+        // No existing key moved: the base keys still name the bases (AGENTS:
+        // never alias F18C, RAFALEE or RAFALEF).
+        for (key, id) in [
+            ("f18", AircraftId::F18),
+            ("F18.PT", AircraftId::F18),
+            ("rafale", AircraftId::Rafale),
+            ("RAFALE.PT", AircraftId::Rafale),
+            ("f16c", AircraftId::F16C),
+            ("F16.PT", AircraftId::F16A),
+            ("F31.PT", AircraftId::X31),
+            ("F5E.PT", AircraftId::F5E),
+            ("M2000.PT", AircraftId::M2000),
+            ("SU35.PT", AircraftId::Su35),
+            ("SU27.PT", AircraftId::Su27),
+            ("MIG29.PT", AircraftId::Mig29),
+            ("F15.PT", AircraftId::F15),
+            ("A7.PT", AircraftId::A7),
+        ] {
+            assert_eq!(AircraftId::parse(key).unwrap(), id, "{key}");
+        }
+        // Separate records: no neighbour key reaches a variant.
+        for key in [
+            "F15JA.PT",
+            "F18CA.PT",
+            "F16G.PT",
+            "F31G.PT",
+            "RAFALEG.PT",
+            "M2000F.PT",
+        ] {
+            assert!(AircraftId::parse(key).is_err(), "{key}");
+        }
+        // Every other identity is its own base.
+        for id in AircraftId::SELECTABLE[..56].iter().copied() {
+            assert_eq!(id.base(), id, "{id:?}");
+        }
+        // The cockpit families follow each record's HUD, the art of the base.
+        for (id, family, cockpit) in [
+            (AircraftId::F15j, "AV8", "~AV8H.PIC"),
+            (AircraftId::A7v, "A7", "~A7H.PIC"),
+            (AircraftId::F18c, "F18", "~F18H.PIC"),
+            (AircraftId::F16e, "F16", "~F16H.PIC"),
+            (AircraftId::F16f, "F16", "~F16H.PIC"),
+            (AircraftId::F31e, "F31", "~F31H.PIC"),
+            (AircraftId::F31f, "F31", "~F31H.PIC"),
+            (AircraftId::F31v, "F31", "~F31H.PIC"),
+            (AircraftId::F5ee, "F29", "~F29H.PIC"),
+            (AircraftId::F5ev, "F29", "~F29H.PIC"),
+            (AircraftId::M2000e, "RAF", "~RAFH.PIC"),
+            (AircraftId::RafaleE, "RAF", "~RAFH.PIC"),
+            (AircraftId::RafaleF, "RAF", "~RAFH.PIC"),
+            (AircraftId::Su35b, "SU35", "~SU35H.PIC"),
+            (AircraftId::Su27v, "AV8", "~AV8H.PIC"),
+            (AircraftId::Mig29v, "SU33", "~SU33H.PIC"),
+        ] {
+            let base = id.base();
+            assert_eq!(id.cockpit_stem(), family, "{id:?}");
+            assert_eq!(id.cockpit_stem(), base.cockpit_stem(), "{id:?}");
+            assert_eq!(id.cockpit(), cockpit, "{id:?}");
+            assert_eq!(id.cockpit(), base.cockpit(), "{id:?}");
+            assert_eq!(id.hud(), base.hud(), "{id:?}");
+            assert_eq!(id.instrument_panel(), base.instrument_panel(), "{id:?}");
+            assert_eq!(id.cockpit_overlays(), base.cockpit_overlays(), "{id:?}");
+            assert_eq!(id.guns(), base.guns(), "{id:?}");
+        }
+        // The radars: each record's own, the F-5E skins the F-5E's binding
+        // (F104R.SEE, John, 2026-11-10) though their records name F18R.SEE.
+        for id in [AircraftId::F5E, AircraftId::F5ee, AircraftId::F5ev] {
+            assert_eq!(id.radar(), Some("F104R.SEE"), "{id:?}");
+        }
+        for id in [
+            AircraftId::F16e,
+            AircraftId::F31v,
+            AircraftId::M2000e,
+            AircraftId::RafaleF,
+        ] {
+            assert_eq!(id.radar(), Some("F18R.SEE"), "{id:?}");
+        }
+        assert_eq!(AircraftId::F15j.radar(), AircraftId::F15.radar());
+        assert_eq!(AircraftId::A7v.radar(), Some("A7R.SEE"));
+        assert_eq!(AircraftId::F18c.radar(), Some("F18R.SEE"));
+        for id in [AircraftId::Su35b, AircraftId::Su27v] {
+            assert_eq!(id.radar(), Some("SU27R.SEE"), "{id:?}");
+        }
+        assert_eq!(AircraftId::Mig29v.radar(), Some("MIG29R.SEE"));
+        // The parked companions the library carries: A7V.PTS, F31E/F/V.PTS
+        // and RAFALEE.PTS; no other variant has one.
+        for (id, has) in [
+            (AircraftId::A7v, true),
+            (AircraftId::F31e, true),
+            (AircraftId::F31f, true),
+            (AircraftId::F31v, true),
+            (AircraftId::RafaleE, true),
+            (AircraftId::F15j, false),
+            (AircraftId::F18c, false),
+            (AircraftId::F16e, false),
+            (AircraftId::F16f, false),
+            (AircraftId::F5ee, false),
+            (AircraftId::F5ev, false),
+            (AircraftId::M2000e, false),
+            (AircraftId::RafaleF, false),
+            (AircraftId::Su35b, false),
+            (AircraftId::Su27v, false),
+            (AircraftId::Mig29v, false),
+        ] {
+            assert_eq!(id.has_pts(), has, "{id:?}");
+        }
+    }
+    #[test]
+    fn the_mirage_2000_reads_one_engine_and_one_m53_p2s_thrust_everyone_else_retail() {
+        // Opinionated (John, 2026-11-09): the override applies where the
+        // record is read, so every consumer sees 1 engine, 14,455 / 21,380
+        // lbf. The same retail numbers on the Rafale record stay retail.
+        let text = fixture()
+            .replace("F18.PT", "M2000.PT")
+            .replace("\"Synthetic\"", "\"M2000\"")
+            .replace("Synthetic plane", "Mirage 2000");
+        let m = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(m.id, AircraftId::M2000);
+        assert_eq!(m.number("engines"), 1.);
+        assert_eq!(m.number("thrust"), 14_455.);
+        assert_eq!(m.number("aftThrust"), 21_380.);
+        let r = Aircraft::parse(fixture().replace("F18.PT", "RAFALE.PT").as_bytes()).unwrap();
+        assert_eq!(r.number("engines"), 2.);
+        assert_eq!(r.number("thrust"), 17_687.);
+        assert_eq!(r.number("aftThrust"), 32_000.);
+    }
+    /// A Mirage-shaped record: G rows -4 to +8 with the retail +8 polygon
+    /// (or `plus_eight`), a 1 G row with a fast edge well past the +8 row's,
+    /// and plain triangles elsewhere.
+    fn mirage_rows(plus_eight: &[[i32; 2]]) -> Vec<(i32, Vec<[i32; 2]>)> {
+        (-4..=8)
+            .map(|g| match g {
+                1 => (
+                    g,
+                    vec![
+                        [200, 0],
+                        [870, 59_000],
+                        [2_100, 59_000],
+                        [1_500, 18_000],
+                        [1_170, 0],
+                    ],
+                ),
+                8 => (g, plus_eight.to_vec()),
+                _ => (g, vec![[100, 0], [200, 10_000], [300, 0]]),
+            })
+            .collect()
+    }
+    const RETAIL_PLUS_8: [[i32; 2]; 7] = [
+        [570, 0],
+        [675, 11_000],
+        [920, 20_000],
+        [1_235, 20_000],
+        [1_330, 18_000],
+        [1_205, 9_000],
+        [1_100, 0],
+    ];
+    fn mirage_text(plus_eight: &[[i32; 2]]) -> String {
+        fixture_with_rows(-4, 8, &mirage_rows(plus_eight))
+    }
+    fn mirage_2000(text: &str) -> String {
+        text.replace("F18.PT", "M2000.PT")
+            .replace("\"Synthetic\"", "\"M2000\"")
+            .replace("Synthetic plane", "Mirage 2000")
+    }
+    #[test]
+    fn the_mirage_2000_reads_g_rows_minus_4_to_plus_9_with_a_fitted_plus_9_row() {
+        // Opinionated (John, 2026-11-10) +9 G; the row is fitted from the
+        // Mirage's own +8 row: slow side x sqrt(9/8), fast side and altitudes
+        // as the +8 row's.
+        let text = mirage_text(&RETAIL_PLUS_8);
+        let m = Aircraft::parse(mirage_2000(&text).as_bytes()).unwrap();
+        assert_eq!(m.id, AircraftId::M2000);
+        assert_eq!(m.number("envMin"), -4.);
+        assert_eq!(m.number("envMax"), 9.);
+        let gs: Vec<i32> = m.envelopes.iter().map(|e| e.g).collect();
+        assert_eq!(gs, (-4..=9).collect::<Vec<_>>());
+        let plus_nine = m.envelopes.last().unwrap();
+        assert_eq!(
+            plus_nine.points,
+            vec![
+                [605., 0.],
+                [716., 11_000.],
+                [976., 20_000.],
+                [1_235., 20_000.],
+                [1_330., 18_000.],
+                [1_205., 9_000.],
+                [1_100., 0.],
+            ]
+        );
+        // Every other row is the record's own.
+        let plain = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(plain.id, AircraftId::F18);
+        assert_eq!(plain.number("envMax"), 8.);
+        assert_eq!(m.envelopes[..13], plain.envelopes[..]);
+    }
+    #[test]
+    fn only_the_mirage_2000_gets_the_plus_9_row_and_an_edited_record_is_read_as_it_is() {
+        let text = mirage_text(&RETAIL_PLUS_8);
+        // The same retail rows on other identities stay at +8.
+        for other in [
+            text.replace("F18.PT", "RAFALE.PT"),
+            text.replace("F18.PT", "F16.PT")
+                .replace("\"Synthetic\"", "\"F-16\"")
+                .replace("Synthetic plane", "F- 16A Falcon"),
+        ] {
+            let a = Aircraft::parse(other.as_bytes()).unwrap();
+            assert_eq!(a.number("envMax"), 8., "{:?}", a.id);
+            assert_eq!(a.envelopes.len(), 13);
+            assert_eq!(a.envelopes.last().unwrap().g, 8);
+        }
+        // One +8 point off the retail polygon: left alone.
+        let mut edited = RETAIL_PLUS_8;
+        edited[1][0] = 676;
+        let m = Aircraft::parse(mirage_2000(&mirage_text(&edited)).as_bytes()).unwrap();
+        assert_eq!(m.number("envMax"), 8.);
+        assert_eq!(m.envelopes.len(), 13);
+        assert_eq!(m.envelopes.last().unwrap().points[1][0], 676.);
+        // A record that already reaches +9 keeps its own rows.
+        let mut rows = mirage_rows(&RETAIL_PLUS_8);
+        rows.push((9, vec![[700, 0], [800, 9_000], [900, 0]]));
+        let nine = fixture_with_rows(-4, 9, &rows);
+        let m = Aircraft::parse(mirage_2000(&nine).as_bytes()).unwrap();
+        assert_eq!(m.envelopes.len(), 14);
+        assert_eq!(m.envelopes.last().unwrap().points[0], [700., 0.]);
+    }
+    /// A batch-aircraft record: the fixture dressed as `file` with retail
+    /// numbers for the fields B5-2 corrects.
+    fn batch_text(
+        file: &str,
+        short: &str,
+        long: &str,
+        size: i32,
+        range: (i32, i32),
+        rows: &[(i32, Vec<[i32; 2]>)],
+        fields: &[(&str, i32)],
+    ) -> String {
+        let mut all = vec![("typeSize", size)];
+        all.extend_from_slice(fields);
+        fixture_with_fields(range.0, range.1, rows, &all)
+            .replace("F18.PT", file)
+            .replace("\"Synthetic\"", &format!("\"{short}\""))
+            .replace("Synthetic plane", long)
+    }
+    fn plain_rows(min: i32, max: i32) -> Vec<(i32, Vec<[i32; 2]>)> {
+        (min..=max)
+            .map(|g| (g, vec![[100, 0], [200, 10_000], [900, 10_000], [300, 0]]))
+            .collect()
+    }
+    #[test]
+    fn the_tornado_reads_real_thrust_weights_and_plus_7_and_plus_8_rows_everyone_else_retail() {
+        // Opinionated (John, 2026-11-10): two RB199 Mk 103, real weights; B5-4
+        // (John, 2026-11-11): +8 G (rows +7 and +8 fitted) and 50,000 ft.
+        let mut rows = plain_rows(-3, 6);
+        rows[9].1 = vec![
+            [575, 0],
+            [667, 7_000],
+            [880, 14_000],
+            [1_120, 14_000],
+            [1_140, 0],
+        ];
+        let retail = [
+            ("weight", 41_885),
+            ("maxAlt", 60_000),
+            ("thrust", 35_270),
+            ("aftThrust", 50_700),
+            ("maxTakeoffWeight", 90_390),
+            ("internalFuel", 11_221),
+            ("fuelConsumption", 6),
+            ("aftFuelConsumption", 38),
+        ];
+        let text = batch_text(
+            "TOR.PT",
+            "Tornado",
+            "Tornado IDS",
+            660,
+            (-3, 6),
+            &rows,
+            &retail,
+        );
+        let t = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(t.id, AircraftId::Tornado);
+        assert_eq!(t.number("engines"), 2.);
+        assert_eq!(t.number("thrust"), 17_300.);
+        assert_eq!(t.number("aftThrust"), 32_150.);
+        assert_eq!(t.number("weight"), 31_065.);
+        assert_eq!(t.number("maxTakeoffWeight"), 61_620.);
+        assert_eq!((t.number("envMin"), t.number("envMax")), (-3., 8.));
+        assert_eq!(t.number("maxAlt"), 50_000.);
+        // B5-3: the RB199 flows, 3 dry and 22 reheat lb/s (the Su-24's 6 / 38).
+        assert_eq!(
+            (t.number("fuelConsumption"), t.number("aftFuelConsumption")),
+            (3., 22.)
+        );
+        let gs: Vec<i32> = t.envelopes.iter().map(|e| e.g).collect();
+        assert_eq!(gs, (-3..=8).collect::<Vec<_>>());
+        // The same numbers on the MiG-23 record stay retail.
+        let m = Aircraft::parse(
+            batch_text(
+                "MIG23.PT",
+                "MiG-23",
+                "MiG-23 Flogger-B",
+                660,
+                (-3, 6),
+                &rows,
+                &retail,
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        assert_eq!((m.number("thrust"), m.number("envMax")), (35_270., 6.));
+        assert_eq!(m.number("aftFuelConsumption"), 38.);
+        assert_eq!(m.number("maxAlt"), 60_000.);
+        // Every Tornado row below +7 is the record's own.
+        assert_eq!(t.envelopes[..10], m.envelopes[..]);
+        // An edited Tornado (one thrust off) is read as it is, rows and all.
+        let mut edited = retail;
+        edited[2].1 = 35_271;
+        let e = Aircraft::parse(
+            batch_text(
+                "TOR.PT",
+                "Tornado",
+                "Tornado IDS",
+                660,
+                (-3, 6),
+                &rows,
+                &edited,
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        assert_eq!((e.number("thrust"), e.number("weight")), (35_271., 41_885.));
+    }
+    #[test]
+    fn the_b52_b2_and_f117_read_their_real_figures_only_while_retail() {
+        // BMB-A2 (John, 2026-11-15, decisions 5, 16, 23 and 26).
+        // B-52H: thrust 136,000, empty 185,000, fuel 312,197 (over the 488,000
+        // maximum with the empty weight, as on the real jet), flow 20 lb/s.
+        let b52 = [
+            ("engines", 8),
+            ("weight", 235_220),
+            ("thrust", 120_000),
+            ("maxTakeoffWeight", 488_000),
+            ("internalFuel", 199_000),
+            ("fuelConsumption", 18),
+        ];
+        let text = batch_text(
+            "B52.PT",
+            "B-52",
+            "B-52 Stratofortress",
+            612,
+            (-2, 3),
+            &plain_rows(-2, 3),
+            &b52,
+        );
+        let a = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(a.id, AircraftId::B52);
+        assert_eq!(a.number("thrust"), 136_000.);
+        assert_eq!(a.number("weight"), 185_000.);
+        assert_eq!(a.number("internalFuel"), 312_197.);
+        assert_eq!(a.number("fuelConsumption"), 20.);
+        assert_eq!(a.number("maxTakeoffWeight"), 488_000.);
+        assert!(a.number("weight") + a.number("internalFuel") > a.number("maxTakeoffWeight"));
+        // One changed number keeps the whole record retail.
+        let edited = b52.map(|(k, v)| if k == "thrust" { (k, 121_000) } else { (k, v) });
+        let text = batch_text(
+            "B52.PT",
+            "B-52",
+            "B-52 Stratofortress",
+            612,
+            (-2, 3),
+            &plain_rows(-2, 3),
+            &edited,
+        );
+        let a = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(
+            (a.number("thrust"), a.number("weight")),
+            (121_000., 235_220.)
+        );
+        // B-2A: thrust 69,200, empty 158,000, fuel 167,000, maximum 376,000;
+        // the fuel flow 6 lb/s becomes 7 (B2-6).
+        // B2-8 adds the real 50,000 ft ceiling (both top edges up 1,000 ft)
+        // and the fitted airbrake drag 64 (the B-1B's 256 in the record).
+        let b2 = [
+            ("engines", 4),
+            ("weight", 100_000),
+            ("thrust", 114_000),
+            ("aftThrust", 0),
+            ("maxTakeoffWeight", 400_000),
+            ("internalFuel", 180_000),
+            ("fuelConsumption", 6),
+            ("maxAlt", 49_000),
+            ("airBrakesDrag", 256),
+            ("sigs[2]", 15),
+            ("sigs[3]", 1),
+        ];
+        let mut b2_rows = plain_rows(-1, 3);
+        b2_rows[1].1 = vec![
+            [170, 0],
+            [200, 15_500],
+            [290, 34_250],
+            [420, 46_625],
+            [550, 52_000],
+            [720, 51_500],
+            [855, 45_750],
+            [895, 36_000],
+            [790, 0],
+        ];
+        b2_rows[2].1 = vec![
+            [220, 0],
+            [250, 15_000],
+            [350, 33_500],
+            [460, 44_750],
+            [560, 49_000],
+            [700, 48_000],
+            [800, 43_000],
+            [840, 36_000],
+            [750, 0],
+        ];
+        let text = batch_text("B2.PT", "B-2", "B- 2 Spirit", 660, (-1, 3), &b2_rows, &b2);
+        let a = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(a.id, AircraftId::B2);
+        assert_eq!(
+            (a.number("thrust"), a.number("weight")),
+            (69_200., 158_000.)
+        );
+        assert_eq!(
+            (a.number("internalFuel"), a.number("maxTakeoffWeight")),
+            (167_000., 376_000.)
+        );
+        assert_eq!(a.number("fuelConsumption"), 7.);
+        assert_eq!(
+            (a.number("maxAlt"), a.number("airBrakesDrag")),
+            (50_000., 64.)
+        );
+        // The stealth signature (infrared 15, radar 1) is not touched.
+        assert_eq!((a.number("sigs[2]"), a.number("sigs[3]")), (15., 1.));
+        let env = |g: i32| a.envelopes.iter().find(|e| e.g == g).unwrap();
+        assert_eq!(env(1).points[4], [560., 50_000.]);
+        assert_eq!(env(0).points[4], [550., 53_000.]);
+        // Nothing else in the polygons moved: the 36,000 ft top speed (840
+        // ft/s, Mach 0.87) and the sea level edge (750 ft/s) are the record's.
+        assert_eq!(env(1).points[7], [840., 36_000.]);
+        assert_eq!(env(1).points[8], [750., 0.]);
+        assert_eq!(env(1).points[5], [700., 48_000.]);
+        // An edited B-2 (the ceiling already changed) keeps every retail value.
+        let mut edited = b2;
+        edited[7].1 = 48_000;
+        let e = Aircraft::parse(
+            batch_text(
+                "B2.PT",
+                "B-2",
+                "B- 2 Spirit",
+                660,
+                (-1, 3),
+                &b2_rows,
+                &edited,
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(
+            (e.number("maxAlt"), e.number("airBrakesDrag")),
+            (48_000., 256.)
+        );
+        // F-117A: maximum 52,500 lb, ceiling 45,000 ft with both top edges
+        // moved, the 1 G fast edge at 36,000 ft trimmed to Mach 0.92 (891
+        // ft/s), sea level kept, the other rows held to the 1 G edge.
+        let mut rows = plain_rows(-3, 6);
+        let row = |p: &[[i32; 2]]| p.to_vec();
+        rows[3].1 = row(&[
+            [250, 0],
+            [265, 16_000],
+            [327, 29_500],
+            [418, 38_750],
+            [570, 44_000],
+            [715, 44_000],
+            [897, 42_000],
+            [1_090, 36_000],
+            [1_060, 0],
+        ]);
+        rows[4].1 = row(&[
+            [285, 0],
+            [305, 17_000],
+            [367, 30_500],
+            [458, 37_750],
+            [570, 42_000],
+            [715, 42_000],
+            [847, 40_000],
+            [1_020, 36_000],
+            [1_000, 0],
+        ]);
+        rows[2].1 = row(&[
+            [315, 0],
+            [335, 17_000],
+            [392, 25_500],
+            [481, 30_750],
+            [570, 34_000],
+            [710, 35_000],
+            [960, 34_000],
+            [980, 0],
+        ]);
+        let f117 = [
+            ("engines", 2),
+            ("weight", 29_500),
+            ("maxAlt", 42_000),
+            ("thrust", 21_600),
+            ("maxTakeoffWeight", 54_000),
+            ("internalFuel", 18_500),
+            ("fuelConsumption", 2),
+            ("airBrakesDrag", 256),
+        ];
+        let text = batch_text(
+            "F117.PT",
+            "F-117",
+            "F-117A Nighthawk",
+            588,
+            (-3, 6),
+            &rows,
+            &f117,
+        );
+        let a = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(a.id, AircraftId::F117);
+        assert_eq!(
+            (a.number("maxTakeoffWeight"), a.number("maxAlt")),
+            (52_500., 45_000.)
+        );
+        assert_eq!(a.number("thrust"), 21_600.);
+        // F117-8: the real jet has no speed brake, so the record's 256 reads 0.
+        assert_eq!(a.number("airBrakesDrag"), 0.);
+        // F117-9: the fuel flow fitted to the published range, 2 to 3 lb/s.
+        assert_eq!(a.number("fuelConsumption"), 3.);
+        let env = |g: i32| a.envelopes.iter().find(|e| e.g == g).unwrap();
+        assert_eq!(
+            env(1).points,
+            [
+                [285., 0.],
+                [305., 17_000.],
+                [367., 30_500.],
+                [458., 37_750.],
+                [570., 45_000.],
+                [715., 45_000.],
+                [847., 40_000.],
+                [891., 36_000.],
+                [1_000., 0.]
+            ]
+        );
+        assert_eq!(
+            env(0).points[4..],
+            [
+                [570., 47_000.],
+                [715., 47_000.],
+                [897., 42_000.],
+                [961., 36_000.],
+                [1_060., 0.]
+            ]
+        );
+        // The -1 G row's fast side is held to the 1 G edge at 34,000 ft
+        // (891 + 109 x 2,000 / 36,000 = 897).
+        assert_eq!(env(-1).points[6], [897., 34_000.]);
+        assert_eq!(env(-1).points[7], [980., 0.]);
+    }
+    #[test]
+    fn the_b1b_tu160_and_f111_read_their_real_figures_only_while_retail() {
+        // BMB-B2 (coordinator first pass, 2026-11-15).
+        // B-1B: maximum 477,000, fuel 265,274, thrust 69,560 / 123,120, the
+        // high-altitude fast edge at Mach 1.25 (1,210 ft/s above 36,089 ft).
+        let mut rows = plain_rows(-2, 5);
+        let row = |p: &[[i32; 2]]| p.to_vec();
+        rows[2].1 = row(&[
+            [170, 0],
+            [200, 15_500],
+            [290, 34_250],
+            [420, 46_625],
+            [610, 58_000],
+            [917, 57_875],
+            [1_235, 52_750],
+            [1_465, 42_375],
+            [1_475, 36_000],
+            [1_180, 0],
+        ]);
+        let one = row(&[
+            [220, 0],
+            [250, 15_000],
+            [350, 33_500],
+            [460, 44_750],
+            [630, 55_000],
+            [900, 55_000],
+            [1_200, 50_000],
+            [1_400, 41_500],
+            [1_410, 36_000],
+            [1_120, 0],
+        ]);
+        rows[1].1 = one.clone();
+        rows[3].1 = one;
+        let b1b = [
+            ("engines", 4),
+            ("weight", 192_000),
+            ("thrust", 58_400),
+            ("aftThrust", 140_000),
+            ("maxTakeoffWeight", 447_000),
+            ("internalFuel", 105_000),
+            ("fuelConsumption", 6),
+            ("aftFuelConsumption", 16),
+            ("airBrakesDrag", 256),
+        ];
+        let text = batch_text("B1.PT", "B-1B", "B- 1B Lancer", 636, (-2, 5), &rows, &b1b);
+        let a = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(a.id, AircraftId::B1b);
+        assert_eq!(
+            (a.number("thrust"), a.number("aftThrust")),
+            (69_560., 123_120.)
+        );
+        assert_eq!(
+            (a.number("internalFuel"), a.number("maxTakeoffWeight")),
+            (265_274., 477_000.)
+        );
+        // Weight and ceiling stay; the flows are four F101-GE-102 at the cited
+        // thrust-specific fuel consumption (B1B-8, 11 and 84 lb/s).
+        assert_eq!(a.number("weight"), 192_000.);
+        assert_eq!(
+            (a.number("fuelConsumption"), a.number("aftFuelConsumption")),
+            (11., 84.)
+        );
+        // The speed brake is sized from the two drawn spoiler plates (B1B-8).
+        assert_eq!(a.number("airBrakesDrag"), 52.);
+        assert!(a.number("weight") + a.number("internalFuel") < a.number("maxTakeoffWeight"));
+        let env = |g: i32| a.envelopes.iter().find(|e| e.g == g).unwrap();
+        assert_eq!(
+            env(1).points[6..],
+            [
+                [1_200., 50_000.],
+                [1_210., 41_500.],
+                [1_210., 36_000.],
+                [1_027., 0.]
+            ]
+        );
+        // The 0 G polygon keeps its 65 ft/s step over the 1 G edge at altitude
+        // and its 60 ft/s step at sea level (B1B-8: Mach 0.92 at sea level).
+        assert_eq!(
+            env(0).points[6..],
+            [
+                [1_235., 52_750.],
+                [1_275., 42_375.],
+                [1_275., 36_000.],
+                [1_087., 0.]
+            ]
+        );
+        // The -1 G row repeated the 1 G row and is held to the new edge.
+        assert_eq!(env(-1).points[7..9], [[1_210., 41_500.], [1_210., 36_000.]]);
+        // One changed number keeps the whole record retail.
+        let edited = b1b.map(|(k, v)| if k == "thrust" { (k, 58_500) } else { (k, v) });
+        let text = batch_text(
+            "B1.PT",
+            "B-1B",
+            "B- 1B Lancer",
+            636,
+            (-2, 5),
+            &rows,
+            &edited,
+        );
+        let a = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(
+            (a.number("thrust"), a.number("maxTakeoffWeight")),
+            (58_500., 447_000.)
+        );
+        assert_eq!(
+            a.envelopes.iter().find(|e| e.g == 1).unwrap().points[8],
+            [1_410., 36_000.]
+        );
+        assert_eq!(
+            (a.number("fuelConsumption"), a.number("airBrakesDrag")),
+            (6., 256.)
+        );
+        // Tu-160: empty 242,500, fuel 326,285, thrust 123,600 / 220,400; the
+        // maximum, engines and ceiling stay.
+        let tu160 = [
+            ("engines", 4),
+            ("weight", 202_260),
+            ("maxAlt", 50_000),
+            ("thrust", 158_092),
+            ("aftThrust", 232_398),
+            ("maxTakeoffWeight", 606_260),
+            ("internalFuel", 368_000),
+            ("fuelConsumption", 26),
+            ("aftFuelConsumption", 174),
+        ];
+        let text = batch_text(
+            "TU160.PT",
+            "Tu-160",
+            "Tu-160 Blackjack-A",
+            588,
+            (-2, 5),
+            &plain_rows(-2, 5),
+            &tu160,
+        );
+        let a = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(a.id, AircraftId::Tu160);
+        assert_eq!(
+            (a.number("weight"), a.number("internalFuel")),
+            (242_500., 326_285.)
+        );
+        assert_eq!(
+            (a.number("thrust"), a.number("aftThrust")),
+            (123_600., 220_400.)
+        );
+        assert_eq!(
+            (a.number("maxTakeoffWeight"), a.number("maxAlt")),
+            (606_260., 50_000.)
+        );
+        // T160-8: the NK-32 flows, 25 and 104 lb/s (the record's 26 and 174).
+        assert_eq!(
+            (a.number("fuelConsumption"), a.number("aftFuelConsumption")),
+            (25., 104.)
+        );
+        // F-111F: fuel 32,663 lb (the record's 5,025 is gallons), thrust
+        // 29,120 / 50,200 and the flows refitted to 5 and 35 lb/s.
+        let f111 = [
+            ("engines", 2),
+            ("weight", 47_481),
+            ("thrust", 50_200),
+            ("aftThrust", 80_000),
+            ("maxTakeoffWeight", 100_000),
+            ("internalFuel", 5_025),
+            ("fuelConsumption", 3),
+            ("aftFuelConsumption", 6),
+        ];
+        let text = batch_text(
+            "F111.PT",
+            "F-111F",
+            "F-111F Aardvark",
+            660,
+            (-2, 5),
+            &plain_rows(-2, 5),
+            &f111,
+        );
+        let a = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(a.id, AircraftId::F111);
+        assert_eq!(a.number("internalFuel"), 32_663.);
+        assert_eq!(
+            (a.number("thrust"), a.number("aftThrust")),
+            (29_120., 50_200.)
+        );
+        assert_eq!(
+            (a.number("fuelConsumption"), a.number("aftFuelConsumption")),
+            (5., 35.)
+        );
+        assert_eq!(a.number("weight"), 47_481.);
+        assert!(a.number("weight") + a.number("internalFuel") < a.number("maxTakeoffWeight"));
+        // A record whose fuel is already in pounds is left as it is.
+        let edited = f111.map(|(k, v)| {
+            if k == "internalFuel" {
+                (k, 32_663)
+            } else {
+                (k, v)
+            }
+        });
+        let text = batch_text(
+            "F111.PT",
+            "F-111F",
+            "F-111F Aardvark",
+            660,
+            (-2, 5),
+            &plain_rows(-2, 5),
+            &edited,
+        );
+        let a = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(
+            (a.number("thrust"), a.number("fuelConsumption")),
+            (50_200., 3.)
+        );
+    }
+    #[test]
+    fn the_tu26_tu95_and_su34_read_their_real_figures_only_while_retail() {
+        // BMB-C2 (coordinator first pass, 2026-11-15).
+        let row = |p: &[[i32; 2]]| p.to_vec();
+        // Tu-26: empty 127,868, thrust 66,000 / 110,000, ceiling 43,635 ft
+        // (every polygon cut there, the 0 G one 5,500 ft higher) and the
+        // 1,080 kt (1,823 ft/s) high-altitude edge.
+        let mut rows = plain_rows(-2, 4);
+        rows[2].1 = row(&[
+            [180, 0],
+            [225, 18_000],
+            [313, 39_000],
+            [521, 54_000],
+            [870, 65_000],
+            [1_337, 65_500],
+            [1_840, 52_750],
+            [2_084, 36_000],
+            [1_040, 0],
+        ]);
+        rows[3].1 = row(&[
+            [245, 0],
+            [309, 19_500],
+            [423, 38_000],
+            [591, 50_000],
+            [870, 60_000],
+            [1_302, 60_000],
+            [1_712, 50_000],
+            [1_933, 36_000],
+            [1_010, 0],
+        ]);
+        let tu26 = [
+            ("engines", 2),
+            ("weight", 110_230),
+            ("maxAlt", 60_000),
+            ("thrust", 59_986),
+            ("aftThrust", 88_180),
+            ("maxTakeoffWeight", 273_370),
+            ("internalFuel", 110_230),
+            ("fuelConsumption", 10),
+            ("aftFuelConsumption", 66),
+        ];
+        let text = batch_text(
+            "TU26.PT",
+            "Tu-26",
+            "Tu- 26 Backfire-C",
+            660,
+            (-2, 4),
+            &rows,
+            &tu26,
+        );
+        let a = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(a.id, AircraftId::Tu26);
+        assert_eq!(
+            (a.number("weight"), a.number("maxAlt")),
+            (127_868., 43_635.)
+        );
+        assert_eq!(
+            (a.number("thrust"), a.number("aftThrust")),
+            (66_000., 110_000.)
+        );
+        // Kept: the maximum, the fuel and its flows.
+        assert_eq!(
+            (a.number("maxTakeoffWeight"), a.number("internalFuel")),
+            (273_370., 110_230.)
+        );
+        assert_eq!(
+            (a.number("fuelConsumption"), a.number("aftFuelConsumption")),
+            (10., 66.)
+        );
+        assert!(a.number("weight") + a.number("internalFuel") < a.number("maxTakeoffWeight"));
+        let env = |a: &Aircraft, g: i32| a.envelopes.iter().find(|e| e.g == g).unwrap().clone();
+        assert_eq!(
+            env(&a, 1).points,
+            [
+                [245., 0.],
+                [309., 19_500.],
+                [423., 38_000.],
+                [502., 43_635.],
+                [1_812., 43_635.],
+                [1_823., 36_000.],
+                [1_010., 0.]
+            ]
+        );
+        assert_eq!(
+            env(&a, 0).points,
+            [
+                [180., 0.],
+                [225., 18_000.],
+                [313., 39_000.],
+                [454., 49_135.],
+                [1_893., 49_135.],
+                [1_974., 36_000.],
+                [1_040., 0.]
+            ]
+        );
+        // One changed number keeps the whole record retail, polygons too.
+        let edited = tu26.map(|(k, v)| if k == "thrust" { (k, 60_000) } else { (k, v) });
+        let text = batch_text(
+            "TU26.PT",
+            "Tu-26",
+            "Tu- 26 Backfire-C",
+            660,
+            (-2, 4),
+            &rows,
+            &edited,
+        );
+        let a = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(
+            (a.number("weight"), a.number("maxAlt")),
+            (110_230., 60_000.)
+        );
+        assert_eq!(env(&a, 1).points[7], [1_933., 36_000.]);
+        // Tu-95: thrust 100,000, empty 198,415, fuel 148,150, maximum 414,470.
+        let tu95 = [
+            ("engines", 4),
+            ("weight", 264_550),
+            ("thrust", 355_080),
+            ("aftThrust", 0),
+            ("maxTakeoffWeight", 407_850),
+            ("internalFuel", 100_000),
+            ("fuelConsumption", 4),
+        ];
+        let text = batch_text(
+            "TU95.PT",
+            "Tu-95",
+            "Tu- 95 Bear-H",
+            660,
+            (-2, 5),
+            &plain_rows(-2, 5),
+            &tu95,
+        );
+        let a = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(a.id, AircraftId::Tu95);
+        assert_eq!(
+            (a.number("weight"), a.number("internalFuel")),
+            (198_415., 148_150.)
+        );
+        assert_eq!(
+            (a.number("thrust"), a.number("maxTakeoffWeight")),
+            (100_000., 414_470.)
+        );
+        assert_eq!(a.number("fuelConsumption"), 4.);
+        assert!(a.number("weight") + a.number("internalFuel") < a.number("maxTakeoffWeight"));
+        let edited = tu95.map(|(k, v)| if k == "weight" { (k, 264_551) } else { (k, v) });
+        let text = batch_text(
+            "TU95.PT",
+            "Tu-95",
+            "Tu- 95 Bear-H",
+            660,
+            (-2, 5),
+            &plain_rows(-2, 5),
+            &edited,
+        );
+        let a = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(
+            (a.number("thrust"), a.number("maxTakeoffWeight")),
+            (355_080., 407_850.)
+        );
+        // Su-34: empty 49,604, fuel 26,676, dry thrust 33,800 and the Mach
+        // 1.8 edge (1,742 ft/s above 36,000 ft).
+        let mut rows = plain_rows(-2, 4);
+        rows[2].1 = row(&[
+            [120, 0],
+            [160, 13_000],
+            [225, 27_000],
+            [313, 39_000],
+            [501, 50_000],
+            [870, 58_000],
+            [1_725, 58_000],
+            [2_417, 52_000],
+            [2_600, 36_000],
+            [1_835, 18_000],
+            [1_280, 0],
+        ]);
+        rows[3].1 = row(&[
+            [180, 0],
+            [225, 13_000],
+            [307, 26_000],
+            [433, 39_000],
+            [601, 48_000],
+            [870, 55_000],
+            [1_704, 55_000],
+            [2_308, 49_500],
+            [2_473, 36_000],
+            [1_731, 18_000],
+            [1_250, 0],
+        ]);
+        let su34 = [
+            ("engines", 2),
+            ("weight", 36_000),
+            ("maxAlt", 55_000),
+            ("thrust", 40_755),
+            ("aftThrust", 59_510),
+            ("maxTakeoffWeight", 97_000),
+            ("internalFuel", 20_000),
+        ];
+        let text = batch_text(
+            "SU34.PT",
+            "Su-34",
+            "Su-34 Platypus",
+            660,
+            (-2, 4),
+            &rows,
+            &su34,
+        );
+        let a = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(a.id, AircraftId::Su34);
+        assert_eq!(
+            (a.number("weight"), a.number("internalFuel")),
+            (49_604., 26_676.)
+        );
+        assert_eq!(
+            (a.number("thrust"), a.number("aftThrust")),
+            (33_800., 59_510.)
+        );
+        assert_eq!(
+            (a.number("maxTakeoffWeight"), a.number("maxAlt")),
+            (97_000., 55_000.)
+        );
+        assert!(a.number("weight") + a.number("internalFuel") < a.number("maxTakeoffWeight"));
+        assert_eq!(
+            env(&a, 1).points[6..],
+            [
+                [1_704., 55_000.],
+                [1_742., 49_500.],
+                [1_742., 36_000.],
+                [1_731., 18_000.],
+                [1_250., 0.]
+            ]
+        );
+        // The 0 G polygon keeps its 127 ft/s step over the 1 G edge.
+        assert_eq!(
+            env(&a, 0).points[6..],
+            [
+                [1_725., 58_000.],
+                [1_869., 52_000.],
+                [1_869., 36_000.],
+                [1_835., 18_000.],
+                [1_280., 0.]
+            ]
+        );
+        let edited = su34.map(|(k, v)| if k == "thrust" { (k, 40_756) } else { (k, v) });
+        let text = batch_text(
+            "SU34.PT",
+            "Su-34",
+            "Su-34 Platypus",
+            660,
+            (-2, 4),
+            &rows,
+            &edited,
+        );
+        let a = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(a.number("weight"), 36_000.);
+        assert_eq!(env(&a, 1).points[8], [2_473., 36_000.]);
+    }
+    #[test]
+    fn the_mirage_f1_reads_one_atar_9k_50_and_the_f5e_its_real_fuel_g_and_ceiling() {
+        // Mirage F1: 11,020 / 15,873 lbf, retail weights.
+        let mf1 = [
+            ("engines", 1),
+            ("weight", 15_542),
+            ("thrust", 15_000),
+            ("aftThrust", 30_000),
+            ("maxTakeoffWeight", 30_203),
+            ("internalFuel", 6_120),
+            ("fuelConsumption", 3),
+            ("aftFuelConsumption", 23),
+        ];
+        let mut rows = plain_rows(-3, 7);
+        rows[10].1 = vec![
+            [520, 0],
+            [645, 11_500],
+            [900, 20_000],
+            [1_075, 20_000],
+            [1_240, 17_000],
+            [1_230, 0],
+        ];
+        let text = batch_text("MF1.PT", "MF1", "Mirage F1", 636, (-3, 7), &rows, &mf1);
+        let a = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(a.id, AircraftId::Mf1);
+        assert_eq!((a.number("engines"), a.number("thrust")), (1., 11_020.));
+        assert_eq!(a.number("aftThrust"), 15_873.);
+        assert_eq!(a.number("weight"), 15_542.);
+        assert_eq!(a.number("maxTakeoffWeight"), 30_203.);
+        // B5-4 (John, 2026-11-11): the Atar's reheat flow, 9 lb/s (the dry 3
+        // stays); +8 and -4 rows, the -4 row the +8 polygon.
+        assert_eq!(
+            (a.number("fuelConsumption"), a.number("aftFuelConsumption")),
+            (3., 9.)
+        );
+        assert_eq!((a.number("envMin"), a.number("envMax")), (-4., 8.));
+        let gs: Vec<i32> = a.envelopes.iter().map(|e| e.g).collect();
+        assert_eq!(gs, (-4..=8).collect::<Vec<_>>());
+        assert_eq!(a.envelopes[0].points, a.envelopes[12].points);
+        assert_eq!(a.envelopes[12].points[0], [556., 0.]);
+        // F-5E: fuel 4,400 lb, +8 G (B5-4), 51,800 ft.
+        let mut rows = plain_rows(-4, 8);
+        let minus_four = vec![[570, 0], [610, 4_000], [730, 3_000], [760, 0]];
+        rows[0].1 = minus_four.clone();
+        rows[12].1 = minus_four;
+        rows[4].1 = vec![
+            [200, 0],
+            [255, 21_000],
+            [317, 30_500],
+            [418, 39_750],
+            [570, 44_000],
+            [995, 44_000],
+            [1_607, 41_000],
+            [1_940, 36_000],
+            [1_545, 18_000],
+            [1_270, 0],
+        ];
+        rows[5].1 = vec![
+            [240, 0],
+            [295, 21_000],
+            [357, 30_500],
+            [458, 38_750],
+            [580, 42_000],
+            [965, 42_000],
+            [1_607, 39_000],
+            [1_840, 36_000],
+            [1_475, 18_000],
+            [1_220, 0],
+        ];
+        let f5e = [
+            ("weight", 9_558),
+            ("maxAlt", 42_000),
+            ("thrust", 7_000),
+            ("aftThrust", 10_000),
+            ("maxTakeoffWeight", 24_664),
+            ("internalFuel", 6_240),
+            ("fuelConsumption", 1),
+            ("aftFuelConsumption", 8),
+        ];
+        let text = batch_text("F5E.PT", "F-5", "F-  5E Tiger", 612, (-4, 8), &rows, &f5e);
+        let f = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(f.id, AircraftId::F5E);
+        assert_eq!(f.number("internalFuel"), 4_400.);
+        assert_eq!(f.number("maxAlt"), 51_800.);
+        assert_eq!(
+            (f.number("thrust"), f.number("aftThrust")),
+            (7_000., 10_000.)
+        );
+        // B5-4 (John, 2026-11-11): J85 flows 2 and 6 lb/s; the -4 sliver is
+        // retired (-3) and the top row is a fitted +8.
+        assert_eq!(
+            (f.number("fuelConsumption"), f.number("aftFuelConsumption")),
+            (2., 6.)
+        );
+        assert_eq!((f.number("envMin"), f.number("envMax")), (-3., 8.));
+        assert_eq!(f.envelopes.len(), 12);
+        let one = f.envelopes.iter().find(|e| e.g == 1).unwrap();
+        assert_eq!(one.points[4], [580., 51_800.]);
+        // B5-5 (John, 2026-11-11): the 1 G fast side is trimmed by 0.92, so
+        // the top-edge plateau ends at 888 ft/s (965 x 0.92) and the fastest
+        // point is 1,693 ft/s (1,840 x 0.92, Mach 1.64 at 36,000 ft).
+        assert_eq!(one.points[5], [888., 51_800.]);
+        assert_eq!(one.points[7], [1_693., 36_000.]);
+        // The desert F-5E has its own record and keeps the retail ceiling.
+        // One value off the copy (the fuel) leaves the whole ceiling and fuel
+        // as they were, but the repeated +8 row is still retired.
+        let mut edited = f5e;
+        edited[5].1 = 6_241;
+        let text = batch_text(
+            "F5E.PT",
+            "F-5",
+            "F-  5E Tiger",
+            612,
+            (-4, 8),
+            &rows,
+            &edited,
+        );
+        let e = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(
+            (e.number("internalFuel"), e.number("maxAlt")),
+            (6_241., 42_000.)
+        );
+        let top = |e: &Aircraft| {
+            e.envelopes
+                .iter()
+                .find(|r| r.g == 1)
+                .unwrap()
+                .points
+                .iter()
+                .map(|p| p[1])
+                .fold(f64::MIN, f64::max)
+        };
+        assert_eq!(top(&e), 42_000.);
+        assert_eq!(top(&f), 51_800.);
+    }
+    #[test]
+    fn the_f15e_reads_real_flows_a_60_000_ft_ceiling_and_a_plus_10_row_the_f15c_stays_retail() {
+        // Opinionated (John, 2026-11-11, B5-4). The F-15E's record shares its
+        // flight words with the F-15C's, which is its own, retail, record.
+        let mut rows = plain_rows(-4, 9);
+        rows[0].1 = vec![[910, 0], [920, 1_000], [940, 0], [950, 0]];
+        rows[4].1 = vec![
+            [140, 0],
+            [531, 74_000],
+            [870, 105_000],
+            [1_574, 105_000],
+            [1_440, 0],
+        ];
+        rows[5].1 = vec![
+            [200, 0],
+            [563, 65_000],
+            [870, 100_000],
+            [1_554, 100_000],
+            [1_360, 0],
+        ];
+        rows[13].1 = vec![
+            [585, 0],
+            [687, 5_500],
+            [940, 10_000],
+            [1_020, 9_000],
+            [1_180, 0],
+        ];
+        let retail = [
+            ("maxAlt", 100_000),
+            ("fuelConsumption", 4),
+            ("aftFuelConsumption", 24),
+            ("thrust", 32_558),
+            ("aftThrust", 47_860),
+        ];
+        let text = batch_text(
+            "F15E.PT",
+            "F-15E",
+            "F- 15E Strike Eagle",
+            660,
+            (-4, 9),
+            &rows,
+            &retail,
+        );
+        let e = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(e.id, AircraftId::F15E);
+        assert_eq!(
+            (e.number("fuelConsumption"), e.number("aftFuelConsumption")),
+            (7., 26.)
+        );
+        assert_eq!(e.number("maxAlt"), 60_000.);
+        // Thrust is John's earlier decision and stays.
+        assert_eq!(
+            (e.number("thrust"), e.number("aftThrust")),
+            (32_558., 47_860.)
+        );
+        assert_eq!((e.number("envMin"), e.number("envMax")), (-3., 10.));
+        let gs: Vec<i32> = e.envelopes.iter().map(|r| r.g).collect();
+        assert_eq!(gs, (-3..=10).collect::<Vec<_>>());
+        assert_eq!(e.envelopes.last().unwrap().points[0], [617., 0.]);
+        let one = e.envelopes.iter().find(|r| r.g == 1).unwrap();
+        assert_eq!(
+            one.points,
+            vec![[200., 0.], [535., 60_000.], [1_476., 60_000.], [1_360., 0.]]
+        );
+        // The F-15C record is another identity: the same numbers on it stay
+        // retail (no aliasing of F15.PT to F15E.PT).
+        let token = |v: &str| Token {
+            kind: "dword".into(),
+            value: v.into(),
+            scaled: false,
+        };
+        let mut object = BTreeMap::from([("maxAlt".to_string(), token("100000"))]);
+        let mut plane = BTreeMap::new();
+        assert!(!corrections::apply(
+            AircraftId::F15,
+            &mut object,
+            &mut plane
+        ));
+        assert_eq!(object["maxAlt"].value, "100000");
+        // One flow off the retail value leaves the whole record as it was.
+        let mut edited = retail;
+        edited[1].1 = 5;
+        let t = batch_text(
+            "F15E.PT",
+            "F-15E",
+            "F- 15E Strike Eagle",
+            660,
+            (-4, 9),
+            &rows,
+            &edited,
+        );
+        let x = Aircraft::parse(t.as_bytes()).unwrap();
+        assert_eq!(
+            (x.number("fuelConsumption"), x.number("maxAlt")),
+            (5., 100_000.)
+        );
+    }
+    #[test]
+    fn the_gripen_reads_rm12_flows_a_50_000_ft_ceiling_and_no_minus_4_row() {
+        // Opinionated (John, 2026-11-11, B5-4): the +9 limit stays.
+        let mut rows = plain_rows(-4, 9);
+        let plus_eight = vec![[520, 0], [615, 11_000], [920, 21_000], [1_010, 0]];
+        rows[0].1 = plus_eight.clone();
+        rows[12].1 = plus_eight;
+        rows[4].1 = vec![[160, 0], [870, 63_000], [1_734, 63_000], [1_280, 0]];
+        rows[5].1 = vec![[200, 0], [870, 60_000], [1_684, 60_000], [1_230, 0]];
+        let retail = [
+            ("maxAlt", 60_000),
+            ("fuelConsumption", 2),
+            ("aftFuelConsumption", 14),
+            ("thrust", 12_140),
+            ("aftThrust", 18_100),
+            ("internalFuel", 5_000),
+            ("weight", 14_599),
+            ("maxTakeoffWeight", 27_560),
+        ];
+        let text = batch_text(
+            "GRIPEN.PT",
+            "Gripen",
+            "Saab Gripen",
+            660,
+            (-4, 9),
+            &rows,
+            &retail,
+        );
+        let g = Aircraft::parse(text.as_bytes()).unwrap();
+        assert_eq!(g.id, AircraftId::Gripen);
+        assert_eq!(
+            (g.number("fuelConsumption"), g.number("aftFuelConsumption")),
+            (3., 9.)
+        );
+        assert_eq!(g.number("maxAlt"), 50_000.);
+        assert_eq!((g.number("envMin"), g.number("envMax")), (-3., 9.));
+        assert_eq!(g.envelopes.len(), 13);
+        assert_eq!(g.envelopes[0].g, -3);
+        let one = g.envelopes.iter().find(|r| r.g == 1).unwrap();
+        assert_eq!(one.points[1], [758., 50_000.]);
+        let zero = g.envelopes.iter().find(|r| r.g == 0).unwrap();
+        assert_eq!(zero.points[1], [757., 53_000.]);
+        // Thrust and fuel are the real aircraft's and stay.
+        assert_eq!(
+            (g.number("thrust"), g.number("internalFuel")),
+            (12_140., 5_000.)
+        );
+        // One value off the retail flows (a changed thrust is not a guard) or
+        // a stale ceiling field: the flows and ceiling stay retail.
+        let mut edited = retail;
+        edited[2].1 = 15;
+        let t = batch_text(
+            "GRIPEN.PT",
+            "Gripen",
+            "Saab Gripen",
+            660,
+            (-4, 9),
+            &rows,
+            &edited,
+        );
+        let x = Aircraft::parse(t.as_bytes()).unwrap();
+        assert_eq!(
+            (x.number("aftFuelConsumption"), x.number("maxAlt")),
+            (15., 60_000.)
+        );
     }
     #[test]
     fn typed_profile_rejects_misalignment_and_wrong_identity() {

@@ -450,13 +450,10 @@ impl State {
                     .ok()
                     .flatten();
             let pivot = world_mount(launcher, pivot(slot));
+            // The barrel's lead in the aircraft's moving frame: the rounds
+            // carry its velocity (2026-12-22, [`gunsight::lead_line`]).
             let toward: Vector = match solution {
-                Some(solution) => std::array::from_fn(|i| {
-                    observation.position[i]
-                        + observation.velocity[i] * solution.seconds
-                        + if i == 1 { solution.drop_ft } else { 0. }
-                        - pivot[i]
-                }),
+                Some(solution) => gunsight::lead_line(&launcher, observation, &solution, pivot),
                 None => sub(observation.position, pivot),
             };
             let right = dot(toward, launcher.basis.right);

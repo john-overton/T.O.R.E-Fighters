@@ -655,7 +655,55 @@ fn target(p: usize, d: i32, c: &[u8]) -> Result<usize> {
     }
     Ok(t as usize)
 }
+impl Face {
+    /// The face with its vertices scaled per axis (`[x, y, z]` in shape
+    /// units: right, forward, up). A stored facing normal is a CE vector
+    /// (right, up, forward) and turns with the inverse scale so it stays
+    /// perpendicular to the scaled face, keeping its length. Texture
+    /// coordinates, colours and the address are unchanged.
+    pub fn scaled(&self, scale: [f32; 3]) -> Self {
+        let mut face = self.clone();
+        for p in &mut face.positions {
+            for (v, s) in p.iter_mut().zip(scale) {
+                *v *= s;
+            }
+        }
+        face.normal = face.normal.map(|n| {
+            let turned = [n[0] / scale[0], n[1] / scale[2], n[2] / scale[1]];
+            let was = n.iter().map(|v| v * v).sum::<f32>().sqrt();
+            let now = turned.iter().map(|v| v * v).sum::<f32>().sqrt();
+            if now > 0. {
+                turned.map(|v| v * was / now)
+            } else {
+                n
+            }
+        });
+        face
+    }
+}
 impl Shape {
+    /// The shape with every face's and line's vertices scaled per axis
+    /// (`[x, y, z]` in shape units: right, forward, up) and its sprites'
+    /// centres moved with them. Scale a shape once, where it is loaded and
+    /// before any animation turns it, so a turned panel stays rigid. The
+    /// identity scale returns the shape unchanged.
+    pub fn scaled(&self, scale: [f32; 3]) -> Self {
+        let up = |p: &mut [f32; 3]| {
+            for (v, s) in p.iter_mut().zip(scale) {
+                *v *= s;
+            }
+        };
+        let mut lines = self.lines.clone();
+        lines.iter_mut().flat_map(|l| &mut l.positions).for_each(up);
+        let mut billboards = self.billboards.clone();
+        billboards.iter_mut().for_each(|b| up(&mut b.center));
+        Self {
+            lines,
+            faces: self.faces.iter().map(|f| f.scaled(scale)).collect(),
+            billboards,
+            state_words: self.state_words.clone(),
+        }
+    }
     pub fn parse(data: &[u8]) -> Result<Self> {
         Self::with_state(data, &BTreeMap::new())
     }
@@ -848,6 +896,11 @@ impl Shape {
                             // Y141.SH tests the signed flap word against zero.
                             // This selects inert geometry, never native execution.
                             0x7d => value >= imm,
+                            // B2.SH tests its signed drag-rudder word against
+                            // zero both ways (BMB-A1, 2026-11-15): `jl` and
+                            // `jg`, the same signed compares.
+                            0x7c => value < imm,
+                            0x7f => value > imm,
                             _ => return Err(invalid("unsupported shape state guard")),
                         };
                         if take {
@@ -858,7 +911,11 @@ impl Shape {
                         }
                     }
                     let mut next = None;
-                    for r in start..(start + 128).min(c.len().saturating_sub(10)) {
+                    // Reviewed CRATER.SH hands control to the main program and
+                    // comes back 0xb5 bytes after the f0 marker, longer than the
+                    // old 128-byte bound. The first push target is still the
+                    // resume point; the bound only has to cover a native prelude.
+                    for r in start..(start + 512).min(c.len().saturating_sub(10)) {
                         if c[r] == 0x68 && c[r + 5] == 0x68 && c[r + 10] == 0xc3 {
                             let t = u32_at(c, r + 1)?
                                 .checked_sub(base)
@@ -1041,6 +1098,54 @@ impl Shape {
                         });
                     }
                 }
+                0xdc => {
+                    // Reviewed decal face (CRATER.SH; WAVE1/WAVE2.SH use the
+                    // same record): a u16 slot count at +2, then that many u16
+                    // byte-slot offsets. It draws with the current texture and
+                    // the corners the preceding e4 record set. This is a data
+                    // record, not an x86 envelope.
+                    let addr = p;
+                    if slice(c, p + 1, 1)?[0] != 0 {
+                        return Err(invalid("unreviewed shape decal face"));
+                    }
+                    let count = u16_at(c, p + 2)? as usize;
+                    if !(3..=64).contains(&count) {
+                        return Err(invalid("invalid decal face count"));
+                    }
+                    let mut positions = Vec::new();
+                    for i in 0..count {
+                        let slot = u16_at(c, p + 4 + i * 2)?;
+                        if slot % 8 != 0 {
+                            return Err(invalid("unaligned decal face slot"));
+                        }
+                        positions.push(
+                            *slots
+                                .get(&(slot / 8))
+                                .ok_or_else(|| invalid("unresolved decal face vertex"))?,
+                        );
+                    }
+                    if seen.insert((
+                        addr,
+                        transform.map(f32::to_bits),
+                        fog as u8,
+                        heading.to_bits(),
+                    )) {
+                        faces.push(Face {
+                            positions,
+                            colors: vec![0; count],
+                            fog,
+                            uv: sprite_uv
+                                .filter(|uv| uv.len() == count)
+                                .map(Vec::from)
+                                .unwrap_or_default(),
+                            texture: texture.clone(),
+                            subtype: 0,
+                            normal: None,
+                            address: base + addr,
+                        });
+                    }
+                    p += 4 + 2 * count;
+                }
                 0x42 => {
                     let rest = slice(c, p + 2, c.len().saturating_sub(p + 2))?;
                     p += 3 + rest
@@ -1114,6 +1219,63 @@ impl Shape {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn tilted_face() -> Face {
+        // A sloped panel: right, forward, up positions and a CE normal
+        // (right, up, forward) perpendicular to it.
+        let positions = vec![[0., 0., 0.], [10., 0., 0.], [10., 10., 5.], [0., 10., 5.]];
+        // Edges (10, 0, 0) and (0, 10, 5): normal = (0, -5, 10) in (x, y, z).
+        let normal = [0., 10., -5.];
+        Face {
+            positions,
+            colors: vec![1; 4],
+            fog: Default::default(),
+            uv: vec![[0., 0.]; 4],
+            texture: "T.PIC".into(),
+            subtype: 0x63,
+            normal: Some(normal),
+            address: 7,
+        }
+    }
+    #[test]
+    fn scaled_faces_keep_their_normal_perpendicular_and_their_length() {
+        let face = tilted_face();
+        let scale = [1.3616, 1.2290, 1.5053];
+        let scaled = face.scaled(scale);
+        let n = scaled.normal.unwrap();
+        // CE (right, up, forward) back to position order (x, y, z).
+        let n = [n[0], n[2], n[1]];
+        for i in 1..4 {
+            let edge: Vec<f32> = (0..3)
+                .map(|k| scaled.positions[i][k] - scaled.positions[0][k])
+                .collect();
+            let dot: f32 = (0..3).map(|k| n[k] * edge[k]).sum();
+            assert!(dot.abs() < 1e-3, "edge {i}: {dot}");
+        }
+        let was: f32 = face
+            .normal
+            .unwrap()
+            .iter()
+            .map(|v| v * v)
+            .sum::<f32>()
+            .sqrt();
+        let now: f32 = n.iter().map(|v| v * v).sum::<f32>().sqrt();
+        assert!((was - now).abs() < 1e-4);
+        assert_eq!(scaled.uv, face.uv);
+        assert_eq!(scaled.address, 7);
+        assert_eq!(scaled.positions[2], [13.616, 12.290, 7.5265]);
+    }
+    #[test]
+    fn the_identity_scale_leaves_every_vertex_bit_for_bit() {
+        let shape = Shape {
+            lines: Vec::new(),
+            faces: vec![tilted_face()],
+            billboards: Vec::new(),
+            state_words: Default::default(),
+        };
+        let same = shape.scaled([1.; 3]);
+        assert_eq!(same.faces[0].positions, shape.faces[0].positions);
+        assert_eq!(same.faces[0].normal, shape.faces[0].normal);
+    }
     #[test]
     fn contact_offset_link_is_unsigned_relative_and_bounded() {
         assert!(contact_offset_code(&[0; 15]).is_err());
@@ -1305,8 +1467,51 @@ mod tests {
             let shape = Shape::with_state(&data, &[(0x7100, value)].into()).unwrap();
             assert_eq!(shape.faces[0].colors, vec![color; 3]);
         }
-        code[11] = 127;
+        // Update (BMB-A1, 2026-11-15): 0x7f is now a known guard (below), so
+        // the still-unknown branch is 0x7e (jump-if-less-or-equal).
+        code[11] = 126;
         assert!(Shape::with_state(&module::fixture(&code), &[(0x7100, 0)].into()).is_err());
+    }
+    /// B2.SH's drag-rudder word is signed and tested both ways: `jl` (0x7c)
+    /// and `jg` (0x7f) against an immediate, as `jge` (0x7d) already is.
+    #[test]
+    fn signed_less_and_greater_guards_select_geometry_by_the_signed_compare() {
+        let build = |branch: u8, imm: u8| {
+            let mut code = vec![0xf0, 0, 0x66, 0x83, 0x3d, 0, 0x71, 0, 0, imm, branch, 11];
+            let mut pointers = Vec::new();
+            for _ in 0..2 {
+                pointers.push(code.len() + 1);
+                code.extend([0x68, 0, 0, 0, 0, 0x68, 0, 0, 0, 0, 0xc3]);
+            }
+            for (index, pointer) in pointers.iter().enumerate() {
+                let dest = 0x1000 + code.len() as u32;
+                code[*pointer..*pointer + 4].copy_from_slice(&dest.to_le_bytes());
+                let mut geometry = program();
+                geometry[27] = 100 + index as u8;
+                code.extend(geometry);
+            }
+            module::fixture(&code)
+        };
+        let colour = |data: &[u8], value: i32| {
+            Shape::with_state(data, &[(0x7100, value)].into())
+                .unwrap()
+                .faces[0]
+                .colors[0]
+        };
+        // The branch is taken (second geometry, 101) when the condition holds.
+        let less = build(0x7c, 0);
+        for (value, expected) in [(-2, 101), (-1, 101), (0, 100), (1, 100), (2, 100)] {
+            assert_eq!(colour(&less, value), expected, "jl {value}");
+        }
+        let greater = build(0x7f, 0);
+        for (value, expected) in [(-2, 100), (-1, 100), (0, 100), (1, 101), (2, 101)] {
+            assert_eq!(colour(&greater, value), expected, "jg {value}");
+        }
+        // The immediate is compared signed and may be non-zero.
+        let against_one = build(0x7f, 1);
+        for (value, expected) in [(0, 100), (1, 100), (2, 101)] {
+            assert_eq!(colour(&against_one, value), expected, "jg 1 {value}");
+        }
     }
     #[test]
     fn export_keeps_indexed_decals_that_gameplay_projection_omits() {
@@ -1333,6 +1538,48 @@ mod tests {
         assert!(Shape::with_export_state(&module::fixture(&loop_code), &BTreeMap::new()).is_err());
         let outside = [0x48, 0, 0xff, 0x7f];
         assert!(Shape::with_export_state(&module::fixture(&outside), &BTreeMap::new()).is_err());
+    }
+
+    /// CRATER.SH (OT-1): its f0 prelude hands control to the main program and
+    /// resumes 0xb5 bytes later, beyond the old 128-byte search bound. After the
+    /// resume it draws one four-corner decal from the preceding e4 corners.
+    #[test]
+    fn long_native_prelude_resumes_and_projects_a_decal_face() {
+        let mut code = vec![0xf0, 0];
+        code.extend(std::iter::repeat_n(0x90, 140));
+        let records = code.len() + 11;
+        push_trampoline(&mut code, records);
+        for (slot, (x, y)) in [
+            (0u16, (-250i16, -250i16)),
+            (8, (-250, 250)),
+            (16, (250, 250)),
+            (24, (250, -250)),
+        ] {
+            code.extend([0x7a, 0]);
+            for word in [x, y, 0, slot as i16] {
+                code.extend(word.to_le_bytes());
+            }
+        }
+        code.extend([0xe2, 0]);
+        code.extend(b"TEST.PIC\0\0\0\0\0\0");
+        code.extend([0xe4, 0, 4, 0]);
+        for (u, v) in [(1u16, 0u16), (1, 63), (79, 63), (79, 0)] {
+            code.extend(u.to_le_bytes());
+            code.extend(v.to_le_bytes());
+        }
+        code.extend([0xdc, 0, 4, 0]);
+        for slot in [0u16, 8, 16, 24] {
+            code.extend(slot.to_le_bytes());
+        }
+        code.extend([0xca, 0, 1, 0, 0xda, 0, 0xff, 0xff, 0]);
+        let shape = Shape::scenery(&module::fixture(&code)).unwrap();
+        assert_eq!(shape.faces.len(), 1);
+        let face = &shape.faces[0];
+        assert_eq!(face.positions.len(), 4);
+        assert_eq!(face.texture, "TEST.PIC");
+        assert_eq!(face.uv, vec![[1., 0.], [1., 63.], [79., 63.], [79., 0.]]);
+        assert_eq!(face.positions[0], [-250., -250., 0.]);
+        assert_eq!(face.positions[2], [250., 250., 0.]);
     }
 
     #[test]

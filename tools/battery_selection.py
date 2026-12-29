@@ -67,6 +67,11 @@ FAMILIES: dict[str, tuple[str, tuple[str, ...]]] = {
         "transition and conversion, the V-22 corridor, autorotation, the vortex ring state, Easy flight physics",
         ("flight-powered-*",),
     ),
+    "flight-loads": (
+        "loaded performance: every aircraft clean, with its default and its heaviest load, on both adapters "
+        "(takeoff, climb, level top speed, a moderate turn; stores drag)",
+        ("flight-loads-*",),
+    ),
     "flight-stall": (
         "stall, spin and liftoff speeds, and the recoveries",
         ("flight-stall-*", "flight-stallrecover-*", "flight-spin-*", "flight-spinrecover-*", "flight-liftoff-*"),
@@ -82,7 +87,7 @@ FAMILIES: dict[str, tuple[str, tuple[str, ...]]] = {
     "flight-combat": (
         "guns, missiles, F-22A/F-22N bays and live fire, jettison, countermeasures, combat smoke and evidence",
         (
-            "flight-fight-*", "flight-attack-*", "flight-livefire-*", "flight-combatevidence-*",
+            "flight-fight-*", "flight-b52-tail-gun", "flight-tu26-tail-gun", "flight-tu95-tail-gun", "flight-attack-*", "flight-livefire-*", "flight-combatevidence-*",
             "flight-combatsmoke-*", "flight-missileacceptance-*", "flight-missile-sag", "flight-missile-energy", "flight-missile-defeat", "flight-jettison-*", "flight-bay-*",
             "flight-wreckcontact-*", "flight-ac130-*",
             "flight-countermeasures-*",  # Includes the fixed-tick AI cadence regression.
@@ -112,7 +117,7 @@ FAMILIES: dict[str, tuple[str, tuple[str, ...]]] = {
         "AI against AI, one against one up to fifteen against fifteen, guns, skills, threats",
         (
             "ai-fight-*", "ai-pair-*", "ai-big-*", "ai-guns-*", "ai-separation-*", "ai-skill-*",
-            "ai-threat-*", "ai-missile-launch-regression", "ai-missile-envelope-gaps", "ai-missile-player-cue", "ai-missile-turning-cue", "ai-long-1v1", "ai-long-5v5", "ai-long-15v15*", "ai-long-guns-*", "ai-long-hold-*",
+            "ai-mig25-*", "ai-f16a-*", "ai-mig31-*", "ai-m2000-*", "ai-f15e-*", "ai-gripen-*", "ai-f5e-*", "ai-mf1-*", "ai-tornado-*", "ai-tornadoc-*", "ai-b2-*", "ai-b52-*", "ai-b1b-*", "ai-tu160-*", "ai-f111-*", "ai-tu26-*", "ai-tu95-*", "ai-su34-*", "ai-f117-*", "ai-threat-*", "ai-missile-launch-regression", "ai-missile-envelope-gaps", "ai-missile-player-cue", "ai-missile-turning-cue", "ai-long-1v1", "ai-long-5v5", "ai-long-15v15*", "ai-long-guns-*", "ai-long-hold-*",
         ),
     ),
     "ai-damage": ("AI with faults and damage", ("ai-damaged-*", "ai-fault-*", "ai-record-fault")),
@@ -130,8 +135,8 @@ FAMILIES: dict[str, tuple[str, tuple[str, ...]]] = {
         "AI takeoff, landing, return to base, ILS approaches on every theater",
         (
             "ai-takeoff-*", "ai-theater-*", "ai-ground-*", "ai-rtb-*", "ai-ils-*",
-            "ai-long-ground-land", "ai-lost-lead-*", "ai-airfield-taxi-*", "ai-merged-airfield-*", "ai-enemy-ground-start-*",
-            "ai-heli-*", "ai-stovl-*", "ai-v22-*", "ai-records-*",
+            "ai-long-ground-land", "ai-lost-lead-*", "ai-airfield-taxi-*", "ai-merged-airfield-*", "ai-heavy-*", "ai-enemy-ground-start-*",
+            "ai-heli-*", "ai-stovl-*", "ai-v22-*", "ai-records-*", "ai-land-crosswind-*", "ai-pattern-*",
         ),
     ),
     "ai-lead": (
@@ -140,7 +145,7 @@ FAMILIES: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
     "ai-regression": (
         "regressions, determinism, recordings and roster probes",
-        ("ai-regress-*", "ai-determinism-*", "ai-record-*", "ai-roster-*", "ai-probe-*"),
+        ("ai-regress-*", "ai-determinism-*", "ai-record-*", "ai-roster-*", "ai-probe-*", "ai-envelope-*"),
     ),
     "radio": (
         "scenarios whose output is checked for radio calls",
@@ -185,7 +190,7 @@ FAMILIES: dict[str, tuple[str, tuple[str, ...]]] = {
     # Replay lane.
     "replay-recording": (
         "recording, reading and corrupting replay files",
-        ("replay-banner-*", "replay-stores-*", "replay-rec-*", "replay-surface", "replay-a2g", "replay-city-strike", "replay-city-smoke-seek", "replay-taped-views", "replay-weapon-chase", "replay-hud-state", "replay-corrupt-*", "replay-watch-*", "ai-record-*", "ai-determinism-recordings"),
+        ("replay-banner-*", "replay-stores-*", "replay-rec-*", "replay-surface", "replay-a2g", "replay-a2g-b2-ripple", "replay-a2g-b52-ripple", "replay-a2g-b1b-ripple", "replay-a2g-tu160-ripple", "replay-a2g-f111-ripple", "replay-a2g-tu26-ripple", "replay-a2g-tu95-ripple", "replay-a2g-su34-ripple", "replay-a2g-f117", "replay-city-strike", "replay-city-smoke-seek", "replay-taped-views", "replay-weapon-chase", "replay-hud-state", "replay-corrupt-*", "replay-watch-*", "ai-record-*", "ai-determinism-recordings"),
     ),
     "replay-cli": (
         "command-line errors, speeds, ticks, small tools",
@@ -217,7 +222,7 @@ FAMILIES: dict[str, tuple[str, tuple[str, ...]]] = {
         "a server and bots over UDP: join, fly, chat, console, observe, scores, the King, PvP, a delayed observer, "
         "revival, the lead hold, the idle AI, Autobalance, debrief, clean exit",
         (
-            "net-server-fight", "net-server-chat", "net-server-kick", "net-server-observe", "net-server-scores",
+            "net-server-fight", "net-server-tornado-versions", "net-server-chat", "net-server-kick", "net-server-observe", "net-server-scores",
             "net-server-min-players", "net-server-king", "net-server-pvp", "net-server-hunt", "net-server-delay", "net-server-revive", "net-window-respawn-menu",
             "net-server-results", "net-server-away", "net-server-rejoin", "net-server-replies",
             "net-server-datalink", "net-server-datalink-lead", "net-server-smoke-pvp", "net-server-smoke-coop",
@@ -370,9 +375,9 @@ RULES: tuple[Rule, ...] = (
     # tore-sim: flight model.
     _r("crates/tore-sim/src/models/variety/*", FLIGHT_CORE + ("flight-damage", "flight-powered"), "the powered-lift aircraft's parameters"),
     _r("crates/tore-sim/src/models/*", FLIGHT_CORE + ("flight-damage",), "per-aircraft flight tables"),
-    _r("crates/tore-sim/src/flight.rs", FLIGHT_CORE + ("flight-powered",), "flight model; the powered-lift aircraft's start and step"),
+    _r("crates/tore-sim/src/flight.rs", FLIGHT_CORE + ("flight-powered", "flight-loads"), "flight model; the powered-lift aircraft's start and step"),
     _r("crates/tore-sim/src/flight/powered/*", FLIGHT_CORE + ("flight-powered", "flight-damage"), "the powered-lift flight: rotors, jets, tiltrotor, stability, starts, hover hold's flight"),
-    _r("crates/tore-sim/src/flight/*", FLIGHT_CORE, "flight model"),
+    _r("crates/tore-sim/src/flight/*", FLIGHT_CORE + ("flight-loads",), "flight model; the stores drag law"),
     _r("crates/tore-sim/src/research.rs", FLIGHT_CORE + ("flight-powered",), "researched flight model; the off-airfield touchdown rule"),
     _r("crates/tore-sim/src/touchdown.rs", FLIGHT_CORE + ("flight-powered", "flight-damage"), "the shared touchdown rule"),
     _r("crates/tore-sim/src/native.rs", FLIGHT_CORE, "native flight research path"),
@@ -726,6 +731,7 @@ RULES: tuple[Rule, ...] = (
     _r("crates/tore-app/src/powered_hud.rs", ("instruments", "windowed-menus", "flight-powered"), "the powered-lift HUD cluster", windowed=True),
     _r("crates/tore-app/src/variety_rotors.rs", ("flight-animation", "flight-powered"), "rotor, nacelle and nozzle drawing", windowed=True),
     _r("crates/tore-app/src/ai_roster_probe.rs", ("ai-regression", "ai-fights"), "AI roster probe"),
+    _r("crates/tore-app/src/ai_envelope_probe.rs", ("ai-regression",), "AI envelope probe and roster scan"),
     _r("crates/tore-app/src/probe_invariants.rs", AI_CORE, "AI probe checks"),
     _r("crates/tore-app/src/formation_trace.rs", ("ai-fights", "ai-orders"), "formation trace"),
     _r("crates/tore-app/src/combat_smoke.rs", ("flight-combat",), "combat smoke"),
@@ -806,6 +812,7 @@ RULES: tuple[Rule, ...] = (
     _r("crates/tore-app/src/net/*", ("net-window",), "the game's network play: joining, hosting, chat, debrief, files", windowed=True),
     # main.rs holds the command line and the probes, including the AI probe's scripted pilot, so it reaches
     # every kind of headless run.
+    _r("crates/tore-app/src/loadperf_probe.rs", ("flight-loads",), "the loaded-performance probe"),
     _r("crates/tore-app/src/main.rs", MAIN_FAMILIES, "command line, probes and start-up wiring"),
     _r("crates/tore-app/*", MAIN_FAMILIES, "tore-app, unmapped file"),
     # Tools.
@@ -817,6 +824,7 @@ RULES: tuple[Rule, ...] = (
     _r("tools/test_battery.py", (), "the battery runner's tests", unit_tests=("test_battery",)),
     _r("tools/battery_scenarios/animation.py", ("flight-animation",), "CPU animation regressions", unit_tests=("test_battery_animation",)),
     _r("tools/battery_scenarios/flight.py", LANE_SMOKE["flight"], "flight scenarios", unit_tests=("test_battery_flight",)),
+    _r("tools/battery_scenarios/flight_loads.py", ("flight-loads",), "the loaded-performance scenarios", unit_tests=("test_battery_flight_loads",)),
     _r("tools/battery_scenarios/_powered.py", ("flight-powered",), "the powered-lift flight scenarios", unit_tests=("test_battery_flight",)),
     _r("tools/test_battery_flight.py", (), "flight scenario tests", unit_tests=("test_battery_flight",)),
     _r("tools/battery_scenarios/render.py", ("flight-views",), "render capture scenarios", windowed=True, unit_tests=("test_battery",)),
@@ -846,6 +854,7 @@ RULES: tuple[Rule, ...] = (
     _r("tools/battery_scenarios/menus.py", LANE_SMOKE["menus"], "menu scenarios", unit_tests=("test_battery_menus",)),
     _r("tools/test_battery_menus.py", (), "menu scenario tests", unit_tests=("test_battery_menus",)),
     _r("tools/battery_scenarios/ai_defense.py", ("ai-regression",), "AI missile defensive flying", unit_tests=("test_battery_ai_defense",)),
+    _r("tools/battery_scenarios/ai_envelope.py", ("ai-regression",), "AI envelope avoidance and recovery"),
     _r("tools/test_battery_ai_defense.py", (), "AI missile defense regression checks", unit_tests=("test_battery_ai_defense",)),
     _r("tools/battery_scenarios/ai_strike.py", ("ai-strike",), "AI strike driver scenarios", unit_tests=("test_battery_ai_strike",)),
     _r("tools/test_battery_ai_strike.py", (), "AI strike scenario tests", unit_tests=("test_battery_ai_strike",)),

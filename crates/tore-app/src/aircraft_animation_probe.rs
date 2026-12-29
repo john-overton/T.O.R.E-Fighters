@@ -10,31 +10,55 @@ mod a4e;
 mod ac130;
 mod av8;
 mod awacs;
+mod b1b;
+mod b2;
+mod b52;
 mod b747;
 mod c130;
 mod e2;
 mod f104;
+mod f111;
+mod f117;
 mod f14;
 mod f15;
+mod f15e;
 mod f16;
 mod f18;
 mod f22;
 mod f4;
+mod f5e;
+mod gripen;
 mod il76;
+mod m2000;
+mod mf1;
 mod mi24;
 mod mig17;
 mod mig21;
 mod mig23;
+mod mig25;
 mod mig29;
+mod mig29v;
+mod mig31;
 mod rafale;
 mod rotorcraft;
 mod su25;
 mod su27;
+mod su27v;
+mod su34;
 mod su35;
+mod su35b;
+mod tornado;
+mod tu160;
+mod tu26;
+mod tu95;
 mod v22;
 mod x31;
+// VAR-3b (2026-12-18): shared whole-surface checks for the X-31 and Rafale skins.
+mod variants;
 mod yak141;
 
+/// A reviewed per-aircraft witness check (VAR-3c).
+type ProbeCheck = fn(Control, f64, (&[Face], &[Face], &[Face]), f32, &mut Metrics);
 const EPSILON: f32 = 0.0001;
 const CELL_WIDTH: usize = 256;
 const CELL_HEIGHT: usize = 192;
@@ -167,6 +191,57 @@ impl Control {
         match self {
             Self::Rudder if id == Id::Ch47 => Expectation::Required,
             Self::Rudder | Self::Flaps if helicopter => Expectation::Unknown,
+            // F15E-3 (2026-11-10): the F-15E has no rudder motion (John's
+            // decision of the same day; the source has no rudder geometry and
+            // the fin is one fixed plate), so the pedals must not move anything.
+            // Its stabilators, ailerons and flaps are `Required` below.
+            Self::Rudder if id == Id::F15E => Expectation::Unsupported,
+            // SU34-3 (coordinator decision 2026-11-15, the F-15E's precedent):
+            // the Su-34's fins are one plate a side with no rudder face and no
+            // state word, so the pedals must not move anything. Its canards,
+            // tailerons, outer ailerons and flaps are `Required` below.
+            Self::Rudder if id == Id::Su34 => Expectation::Unsupported,
+            // MF1-3: the Mirage F1's source has no flap panel (its one
+            // trailing-edge panel per wing is the aileron), so the flap lever
+            // moves nothing and the probe requires that it stays that way.
+            Self::Flaps if id == Id::Mf1 => Expectation::Unsupported,
+            // B52-3 (decision 11, John 2026-11-15): no drawn roll surface (the
+            // real jet rolls with spoilerons the shape does not draw), so the
+            // aileron moves nothing and the probe requires that it stays that
+            // way. The stabilizer is the elevator, the rudder and the two inboard
+            // flap wedges are `Required` below.
+            Self::Aileron if id == Id::B52 => Expectation::Unsupported,
+            // T95-3 (coordinator decision, 2026-11-15): the Tu-95 shape has no
+            // whole aileron or flap surface (the wing is one large facet a
+            // side), so those levers move nothing and the probe requires that
+            // they stay that way, as for the B-52's roll. The whole tailplane
+            // is the elevator and the rudder strip is the rudder, both
+            // `Required` below.
+            Self::Aileron | Self::Flaps if id == Id::Tu95 => Expectation::Unsupported,
+            // B2-3: the flying wing has no flap panel (its elevons are the
+            // pitch and roll surfaces and the drag rudders the yaw and speed
+            // brake), so the flap lever moves nothing and the probe requires
+            // that it stays that way. The elevator and aileron are the
+            // elevons and the rudder is the drag rudders, all `Required`.
+            Self::Flaps if id == Id::B2 => Expectation::Unsupported,
+            // B1B-3: the B-1B's flap strips droop (words 7b2e and 7b34's drooped
+            // poses), its tailerons are the elevator and (with the spoilers)
+            // the aileron, its rudder quad the rudder: all `Required` below.
+            // F117-3 (decision 27, John 2026-11-15): the F-117's source has no
+            // elevon, flap or aileron faces (the trailing edge is the aft edge
+            // of whole wing facets), so those levers draw nothing and the probe
+            // requires that they stay that way. Its elevator and rudder move the
+            // two ruddervators (collective and differential), the gear and the
+            // interim bay pose are `Required` below. It has no afterburner and no
+            // airbrake word (brake and exhaust below).
+            Self::Aileron | Self::Flaps if id == Id::F117 => Expectation::Unsupported,
+            // VAR-3c (2026-12-18): MIG2V.SH draws no flap panel (each wing is one
+            // facet) and no airbrake word, so the flap lever and the brake move
+            // nothing and the probe requires that they stay that way. Its
+            // stabilators are the elevator and, with the fitted differential,
+            // the aileron; the fin's fitted rudder and the plume are `Required`.
+            Self::Flaps if id == Id::Mig29v => Expectation::Unsupported,
+            Self::Brake if id == Id::Mig29v => Expectation::Unsupported,
             Self::Elevator | Self::Rudder | Self::Aileron | Self::Flaps => Expectation::Required,
             Self::Gear if matches!(id, Id::Ah64 | Id::Ch47) => Expectation::Unsupported,
             Self::Gear => Expectation::Required,
@@ -175,11 +250,33 @@ impl Control {
             Self::Hook if id == Id::Ac130 => Expectation::Unknown,
             Self::Hook if state.hook_available() => Expectation::Required,
             Self::Hook => Expectation::Unsupported,
+            // B52-4: the B-52 draws no airbrake (the real jet brakes with its
+            // spoilers, which the shape does not draw), no afterburner and no
+            // flame word, so brake and exhaust move nothing and must stay so.
+            Self::Brake | Self::Exhaust if id == Id::B52 => Expectation::Unsupported,
+            // T95-3: the Tu-95 draws no airbrake, no afterburner and no flame
+            // word (the shape has one state word, the gear).
+            Self::Brake | Self::Exhaust if id == Id::Tu95 => Expectation::Unsupported,
+            Self::Brake | Self::Exhaust if id == Id::F117 => Expectation::Unsupported,
+            // B1B-3: the spoilers (word 7b1c) are the speed brake and the roll
+            // spoilers; the four plumes (word 7b10) are the afterburner.
+            Self::Brake | Self::Exhaust if id == Id::B1b => Expectation::Required,
+            // T26-3 (decision 5): the Tu-26's two belly plates are the bay
+            // doors, not an airbrake, so the brake moves nothing; its plumes
+            // (word 7880) are the exhaust below.
+            Self::Brake if id == Id::Tu26 => Expectation::Unsupported,
+            Self::Exhaust if id == Id::Tu26 => Expectation::Required,
             Self::Brake | Self::Exhaust
                 if matches!(
                     id,
                     Id::F14
                         | Id::X31
+                        // VAR-3b (2026-12-18): the X-31 and Rafale skins.
+                        | Id::F31e
+                        | Id::F31f
+                        | Id::F31v
+                        | Id::RafaleE
+                        | Id::RafaleF
                         | Id::Mig23
                         | Id::F22
                         | Id::F22n
@@ -189,7 +286,11 @@ impl Control {
                         | Id::Mig29
                         | Id::Su27
                         | Id::Su35
+                        | Id::Su34
                         | Id::Mig21
+                        | Id::Su35b
+                        | Id::Su27v
+                        | Id::Mig29v
                 ) =>
             {
                 Expectation::Required
@@ -206,17 +307,69 @@ impl Control {
                         | Id::F4G
                         | Id::F15
                         | Id::F16C
+                        | Id::F16A
+                        | Id::F16e
+                        | Id::F16f
                         | Id::Mig17
                         | Id::F104
+                        | Id::Mig25
+                        | Id::Mig31
+                        | Id::M2000
+                        | Id::M2000e
+                        | Id::F15E
+                        | Id::Gripen
+                        | Id::F5E
+                        | Id::F5ee
+                        | Id::F5ev
+                        | Id::Mf1
+                        | Id::Tornado
+                        | Id::TornadoClean
+                        | Id::B2
+                        // T160-3: the Tu-160's keel plates (word 7ffc) are drawn
+                        // plates the brake lever drops, not an airbrake.
+                        | Id::Tu160
+                        | Id::F111
                 ) =>
             {
                 Expectation::Required
             }
             Self::Brake => Expectation::Unknown,
-            Self::Bay if matches!(id, Id::F22 | Id::F22n | Id::Faxx) => Expectation::Required,
+            // B52-3: the interim open-bay plates (word 7a20) were drawn at the
+            // bay fraction; B52-5 (2026-11-15) replaced them with the fitted
+            // bay: the belly cut into two doors and a lined recess.
+            // B2-3: the same for the B-2's interim bay plates (word 6486).
+            // Update (B2-5, 2026-11-15): the B-2's are real bay doors, cut from
+            // its belly polygon and door panels, with a lined recess.
+            Self::Bay
+                if matches!(
+                    id,
+                    Id::F22
+                        | Id::F22n
+                        | Id::Faxx
+                        | Id::F117
+                        | Id::B2
+                        | Id::B52
+                        | Id::B1b
+                        | Id::Tu26
+                        // T160-5: the Tu-160's two fitted bays, cut from the
+                        // belly skin with a lined recess.
+                        | Id::Tu160
+                        // F111-5: the F-111F's fitted bay doors and lining.
+                        | Id::F111
+                        // T95-3: the Tu-95 shape has no bay word; T95-5 (2026-11-16)
+                        // adds the fitted belly bay and its doors.
+                        | Id::Tu95
+                ) =>
+            {
+                Expectation::Required
+            }
             Self::Bay => Expectation::Unknown,
             Self::VectorPitch if matches!(id, Id::Av8 | Id::Yak141) => Expectation::Required,
-            Self::VectorPitch | Self::VectorYaw if id == Id::X31 => Expectation::Required,
+            Self::VectorPitch | Self::VectorYaw
+                if matches!(id, Id::X31 | Id::F31e | Id::F31f | Id::F31v) =>
+            {
+                Expectation::Required
+            }
             Self::VectorPitch | Self::VectorYaw => Expectation::Unsupported,
             Self::Conversion if id == Id::V22 => Expectation::Required,
             Self::Conversion => Expectation::Unsupported,
@@ -227,13 +380,34 @@ impl Control {
             Self::Rotor
                 if matches!(
                     id,
-                    Id::C130 | Id::Ac130 | Id::E2 | Id::V22 | Id::Ah64 | Id::Mi24 | Id::Ch47
+                    Id::C130
+                        | Id::Ac130
+                        | Id::E2
+                        | Id::Tu95
+                        | Id::V22
+                        | Id::Ah64
+                        | Id::Mi24
+                        | Id::Ch47
                 ) =>
             {
                 Expectation::Required
             }
             Self::Rotor => Expectation::Unknown,
-            Self::Sweep if matches!(id, Id::F14 | Id::Mig23) => Expectation::Required,
+            Self::Sweep
+                if matches!(
+                    id,
+                    Id::F14
+                        | Id::Mig23
+                        | Id::Tornado
+                        | Id::TornadoClean
+                        | Id::B1b
+                        | Id::Tu160
+                        | Id::F111
+                        | Id::Tu26
+                ) =>
+            {
+                Expectation::Required
+            }
             Self::Sweep => Expectation::Unknown,
             Self::GunHeading | Self::GunElevation if id == Id::Ac130 => Expectation::Required,
             Self::GunHeading | Self::GunElevation => Expectation::Unsupported,
@@ -247,12 +421,31 @@ impl Control {
                         | Id::F4G
                         | Id::F15
                         | Id::F16C
+                        | Id::F16A
+                        | Id::F16e
+                        | Id::F16f
                         | Id::F104
                         | Id::Mig17
+                        | Id::Mig25
+                        | Id::Mig31
+                        | Id::M2000
+                        | Id::M2000e
+                        | Id::F15E
+                        | Id::Gripen
+                        | Id::F5E
+                        | Id::F5ee
+                        | Id::F5ev
+                        | Id::Mf1
+                        | Id::Tornado
+                        | Id::TornadoClean
+                        | Id::Tu160
+                        | Id::F111
                 ) =>
             {
                 Expectation::Required
             }
+            // B2-3: the B-2 has no afterburner and no flame word.
+            Self::Exhaust if id == Id::B2 => Expectation::Unsupported,
             Self::Exhaust => Expectation::Unknown,
         }
     }
@@ -381,9 +574,26 @@ fn moving_parts(airframe: &Airframe, neutral: &State, out: &Path) -> AppResult<(
 
 /// Write an aircraft's sweep evidence without constructing a window or renderer.
 /// Missing required movement fails after writing the report and contact sheets.
+/// The aircraft whose reviewed probe checks a variant with the same shape runs
+/// (VAR-2, 2026-12-18): the F-15J the F-15C's, the A-7A the A-7E's and the
+/// F/A-18C the F/A-18D's. Every other aircraft runs its own.
+fn shared_rig_identity(id: AircraftId) -> AircraftId {
+    match id {
+        AircraftId::F15j => AircraftId::F15,
+        AircraftId::A7v => AircraftId::A7,
+        AircraftId::F18c => AircraftId::F18,
+        other => other,
+    }
+}
+
 pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) -> AppResult<()> {
     fs::create_dir_all(out)?;
     let airframe = Airframe::load(data, id)?;
+    // VAR-2 (2026-12-18): the F-15J, the A-7A and the F/A-18C share their
+    // base's shape and rig, so they run the base's reviewed sweeps and checks
+    // under their own identity; the report names the variant ([`reported`]).
+    let reported = id;
+    let id = shared_rig_identity(id);
     let mut neutral = State::new(&airframe.profile, [0.; 3])?;
     // Inspect the actual loaded aircraft state before selecting mesh poses.
     // Fixed visible wheels must also be down for authoritative contact.
@@ -407,6 +617,20 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
     if id == AircraftId::F14 {
         neutral.speed = 400. * 1.68781;
     }
+    // The Tornado's wing sweeps with speed (TOR-3), so its controls are isolated
+    // below the 250 knot sweep threshold; the sweep schedule and the coupled
+    // sweep/flap grid cover that interaction explicitly.
+    if id.source() == AircraftId::Tornado || id == AircraftId::F111 || id == AircraftId::Tu26 {
+        neutral.speed = 200. * 1.68781;
+    }
+    // The Tu-26's wing sweeps from 300 knots (T26-3), so its controls are
+    // isolated at 200 knots too (with the F-111F's, F111-3).
+    // The B-1B's wing sweeps with speed from 280 knots (B1B-3) and the
+    // Tu-160's too (T160-3, the 250 knot detent), so their controls are
+    // isolated below that; the sweep grids cover the interaction.
+    if matches!(id, AircraftId::B1b | AircraftId::Tu160) {
+        neutral.speed = 200. * 1.68781;
+    }
     neutral.engine = false;
     neutral.exhaust = 0.;
     neutral.gear = 0.;
@@ -428,6 +652,11 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
         .get(&airframe.profile.shape)
         .ok_or_else(|| format!("missing {}", airframe.profile.shape))?;
     let raw = tore_formats::shape::Shape::parse(source_bytes)?;
+    // A sibling's faces are named by its base rig's addresses (VAR-3a).
+    let raw = match crate::variant_rebase::for_id(id) {
+        Some(rb) => rb.shape(raw),
+        None => raw,
+    };
     let a4e_sources = if id == AircraftId::A4E {
         Some(a4e::Sources::load(
             source_bytes,
@@ -582,8 +811,42 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
             | AircraftId::F4G
             | AircraftId::F15
             | AircraftId::F16C
+            | AircraftId::F16A
+            | AircraftId::F16e
+            | AircraftId::F16f
             | AircraftId::F104
             | AircraftId::Mig17
+            | AircraftId::Mig25
+            | AircraftId::Mig31
+            | AircraftId::M2000
+            | AircraftId::M2000e
+            | AircraftId::F15E
+            | AircraftId::Gripen
+            | AircraftId::F5E
+            | AircraftId::F5ee
+            | AircraftId::F5ev
+            | AircraftId::Mf1
+            | AircraftId::Tornado
+            | AircraftId::TornadoClean
+            | AircraftId::B52
+            | AircraftId::B2
+            | AircraftId::B1b
+            | AircraftId::F117
+            | AircraftId::Tu160
+            | AircraftId::F111
+            | AircraftId::Tu26
+            | AircraftId::Tu95
+            | AircraftId::Su34
+            // VAR-3b (2026-12-18): the X-31 and Rafale skins.
+            | AircraftId::F31e
+            | AircraftId::F31f
+            | AircraftId::F31v
+            | AircraftId::RafaleE
+            | AircraftId::RafaleF
+            // VAR-3c (2026-12-18): the Su-35, Su-27 and MiG-29 siblings.
+            | AircraftId::Su35b
+            | AircraftId::Su27v
+            | AircraftId::Mig29v
     ) {
         "reviewed-controls-and-attachments"
     } else {
@@ -591,14 +854,14 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
     };
     let mut report = format!(
         "{{\"selection_key\":\"{}\",\"aircraft\":\"{}\",\"shape\":\"{}\",\"source_units_to_feet\":{scale},\"validation_scope\":\"{scope}\",\"neutral_faces\":{},\"controls\":[",
-        id.selection_key(),
-        id.pt(),
+        reported.selection_key(),
+        reported.pt(),
         airframe.profile.shape,
         base.len()
     );
     let mut notes = format!(
         "{} headless animation sweep\nActual Airframe::animation_faces output; no camera, texture shading or renderer.\nRows: sample values in ascending order. Columns: top (X,Y), side (Y,Z), rear (X,Z).\nGrey: unchanged. Orange: moved or newly visible. Pale blue: reference outline.\nCandidate seam gaps are measured only among vertices coincident in the reference pose.\nThey include intentional moving/fixed boundaries and require source review.\nAll geometry distances in JSON are feet. OBJ vertices retain source coordinates.\n\ncontrol expectation status reversible intermediate_unique\n",
-        id.selection_key()
+        reported.selection_key()
     );
     writeln!(
         notes,
@@ -613,7 +876,7 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
     for (index, control) in Control::ALL.into_iter().enumerate() {
         let expectation = control.expectation(id, &neutral);
         let mut values = control.values();
-        if id == AircraftId::X31 && matches!(control, Control::VectorPitch | Control::VectorYaw) {
+        if is_x31_family(id) && matches!(control, Control::VectorPitch | Control::VectorYaw) {
             values = vec![-1., -0.5, 0., 0.5, 1.];
         }
         if (scope == "reviewed-controls-and-attachments" && matches!(control, Control::Gear))
@@ -630,8 +893,7 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
             .iter()
             .map(|value| {
                 let mut state = neutral.clone();
-                if id == AircraftId::X31
-                    && matches!(control, Control::VectorPitch | Control::VectorYaw)
+                if is_x31_family(id) && matches!(control, Control::VectorPitch | Control::VectorYaw)
                 {
                     // Prototype assistance uses signed angular-rate demand,
                     // independently of powered-lift lever controls.
@@ -737,6 +999,34 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
         if id == AircraftId::Su35 {
             for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
                 su35::check(
+                    control,
+                    *value,
+                    (&raw.faces, reference, pose),
+                    scale,
+                    metric,
+                );
+            }
+        }
+        for (own, check) in [
+            (AircraftId::Su35b, su35b::check as ProbeCheck),
+            (AircraftId::Su27v, su27v::check as ProbeCheck),
+            (AircraftId::Mig29v, mig29v::check as ProbeCheck),
+        ] {
+            if id == own {
+                for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                    check(
+                        control,
+                        *value,
+                        (&raw.faces, reference, pose),
+                        scale,
+                        metric,
+                    );
+                }
+            }
+        }
+        if id == AircraftId::Su34 {
+            for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                su34::check(
                     control,
                     *value,
                     (&raw.faces, reference, pose),
@@ -976,7 +1266,10 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
                 );
             }
         }
-        if id == AircraftId::F16C {
+        if matches!(
+            id,
+            AircraftId::F16C | AircraftId::F16A | AircraftId::F16e | AircraftId::F16f
+        ) {
             for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
                 f16::check(
                     control,
@@ -1002,6 +1295,196 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
         if id == AircraftId::F104 {
             for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
                 f104::check(
+                    control,
+                    *value,
+                    (&raw.faces, reference, pose),
+                    scale,
+                    metric,
+                );
+            }
+        }
+        if id == AircraftId::Mig25 {
+            for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                mig25::check(
+                    control,
+                    *value,
+                    (&raw.faces, reference, pose),
+                    scale,
+                    metric,
+                );
+            }
+        }
+        if matches!(id, AircraftId::M2000 | AircraftId::M2000e) {
+            for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                m2000::check(
+                    id,
+                    control,
+                    *value,
+                    (&raw.faces, reference, pose),
+                    scale,
+                    metric,
+                );
+            }
+        }
+        if id == AircraftId::F117 {
+            for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                f117::check(
+                    control,
+                    *value,
+                    (&raw.faces, reference, pose),
+                    scale,
+                    metric,
+                );
+            }
+        }
+        if id == AircraftId::F15E {
+            for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                f15e::check(
+                    control,
+                    *value,
+                    (&raw.faces, reference, pose),
+                    scale,
+                    metric,
+                );
+            }
+        }
+        if id == AircraftId::Gripen {
+            for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                gripen::check(
+                    control,
+                    *value,
+                    (&raw.faces, reference, pose),
+                    scale,
+                    metric,
+                );
+            }
+        }
+        if matches!(id, AircraftId::F5E | AircraftId::F5ee | AircraftId::F5ev) {
+            for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                f5e::check(
+                    id,
+                    control,
+                    *value,
+                    (&raw.faces, reference, pose),
+                    scale,
+                    metric,
+                );
+            }
+        }
+        if id == AircraftId::Mf1 {
+            for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                mf1::check(
+                    control,
+                    *value,
+                    (&raw.faces, reference, pose),
+                    scale,
+                    metric,
+                );
+            }
+        }
+        if id.source() == AircraftId::Tornado {
+            for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                tornado::check(
+                    control,
+                    *value,
+                    (&raw.faces, reference, pose),
+                    scale,
+                    metric,
+                );
+            }
+        }
+        if id == AircraftId::F111 {
+            for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                f111::check(
+                    control,
+                    *value,
+                    (&raw.faces, reference, pose),
+                    scale,
+                    metric,
+                );
+            }
+        }
+        if id == AircraftId::B52 {
+            for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                b52::check(
+                    control,
+                    *value,
+                    (&raw.faces, reference, pose),
+                    scale,
+                    metric,
+                );
+            }
+        }
+        if id == AircraftId::B1b {
+            for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                b1b::check(
+                    control,
+                    *value,
+                    (&raw.faces, reference, pose),
+                    scale,
+                    metric,
+                );
+            }
+        }
+        if id == AircraftId::B2 {
+            for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                b2::check(
+                    control,
+                    *value,
+                    (&raw.faces, reference, pose),
+                    scale,
+                    metric,
+                );
+            }
+        }
+        if id == AircraftId::Tu160 {
+            for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                tu160::check(
+                    control,
+                    *value,
+                    (&raw.faces, reference, pose),
+                    scale,
+                    metric,
+                );
+            }
+        }
+        if id == AircraftId::Tu26 {
+            for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                tu26::check(
+                    control,
+                    *value,
+                    (&raw.faces, reference, pose),
+                    scale,
+                    metric,
+                );
+            }
+        }
+        if id == AircraftId::Tu95 {
+            for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                tu95::check(
+                    control,
+                    *value,
+                    (&raw.faces, reference, pose),
+                    scale,
+                    metric,
+                );
+            }
+        }
+        if variants::covers(id) {
+            for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                variants::check(
+                    id,
+                    control,
+                    *value,
+                    (&raw.faces, reference, pose),
+                    scale,
+                    metric,
+                );
+            }
+        }
+        if id == AircraftId::Mig31 {
+            for ((value, pose), metric) in values.iter().zip(&poses).zip(&mut metrics) {
+                mig31::check(
                     control,
                     *value,
                     (&raw.faces, reference, pose),
@@ -1105,6 +1588,15 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
     if id == AircraftId::Su27 {
         failures.extend(su27::combinations(&airframe, &neutral, out)?);
     }
+    if id == AircraftId::Su34 {
+        failures.extend(su34::combinations(&airframe, &neutral, out)?);
+    }
+    if id == AircraftId::Su35b {
+        failures.extend(su35b::combinations(&airframe, &neutral, out)?);
+    }
+    if id == AircraftId::Su27v {
+        failures.extend(su27v::combinations(&airframe, &neutral, out)?);
+    }
     if let Some(source) = &a4e_sources {
         failures.extend(a4e::combinations(source, &airframe, &neutral, out)?);
     }
@@ -1119,6 +1611,8 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
             &airframe, &neutral, &raw.faces, out, source,
         )?);
     }
+    // VAR-3b (2026-12-18): the X-31 and Rafale skins' own combined grids.
+    failures.extend(variants::combinations(id, &airframe, &neutral, out)?);
     if let Some(source) = &mig23_sources {
         failures.extend(mig23::combinations(source, &airframe, &neutral, out)?);
     }
@@ -1146,11 +1640,62 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
     if id == AircraftId::Av8 {
         failures.extend(av8::combinations(&airframe, &neutral, out)?);
     }
-    if id == AircraftId::F16C {
+    if matches!(
+        id,
+        AircraftId::F16C | AircraftId::F16A | AircraftId::F16e | AircraftId::F16f
+    ) {
         failures.extend(f16::combinations(&airframe, &neutral, out)?);
     }
     if id == AircraftId::F104 {
         failures.extend(f104::combinations(&airframe, &neutral, out)?);
+    }
+    if id == AircraftId::Mig25 {
+        failures.extend(mig25::combinations(&airframe, &neutral, out)?);
+    }
+    if id == AircraftId::B52 {
+        failures.extend(b52::combinations(&airframe, &neutral, out)?);
+    }
+    if id == AircraftId::Tu95 {
+        failures.extend(tu95::combinations(&airframe, &neutral, out)?);
+    }
+    if id == AircraftId::Mig31 {
+        failures.extend(mig31::combinations(&airframe, &neutral, out)?);
+    }
+    if id == AircraftId::F117 {
+        failures.extend(f117::combinations(&airframe, &neutral, out)?);
+    }
+    if matches!(id, AircraftId::M2000 | AircraftId::M2000e) {
+        failures.extend(m2000::combinations(&airframe, &neutral, out)?);
+    }
+    if id == AircraftId::F15E {
+        failures.extend(f15e::combinations(&airframe, &neutral, out)?);
+    }
+    if id == AircraftId::Gripen {
+        failures.extend(gripen::combinations(&airframe, &neutral, out)?);
+    }
+    if matches!(id, AircraftId::F5E | AircraftId::F5ee | AircraftId::F5ev) {
+        failures.extend(f5e::combinations(&airframe, &neutral, out)?);
+    }
+    if id == AircraftId::Mf1 {
+        failures.extend(mf1::combinations(&airframe, &neutral, out)?);
+    }
+    if id.source() == AircraftId::Tornado {
+        failures.extend(tornado::combinations(&airframe, &neutral, out)?);
+    }
+    if id == AircraftId::B2 {
+        failures.extend(b2::combinations(&airframe, &neutral, out)?);
+    }
+    if id == AircraftId::B1b {
+        failures.extend(b1b::combinations(&airframe, &neutral, out)?);
+    }
+    if id == AircraftId::Tu160 {
+        failures.extend(tu160::combinations(&airframe, &neutral, out)?);
+    }
+    if id == AircraftId::F111 {
+        failures.extend(f111::combinations(&airframe, &neutral, out)?);
+    }
+    if id == AircraftId::Tu26 {
+        failures.extend(tu26::combinations(&airframe, &neutral, out)?);
     }
     failures.extend(rotorcraft::combinations(&airframe, &neutral, out)?);
     moving_parts(&airframe, &neutral, out)?;
@@ -1159,7 +1704,7 @@ pub(crate) fn run(data: &BTreeMap<String, Vec<u8>>, id: AircraftId, out: &Path) 
     fs::write(out.join("index.txt"), notes)?;
     println!(
         "animation probe {}: {} neutral faces, {} required/check failures; {}",
-        id.selection_key(),
+        reported.selection_key(),
         base.len(),
         failures.len(),
         out.display()
@@ -1758,6 +2303,13 @@ impl Metrics {
         Ok(())
     }
 }
+/// The X-31 and its three skins share the prototype vectoring probe.
+fn is_x31_family(id: AircraftId) -> bool {
+    matches!(
+        id,
+        AircraftId::X31 | AircraftId::F31e | AircraftId::F31f | AircraftId::F31v
+    )
+}
 fn x31_combinations(
     airframe: &Airframe,
     neutral: &State,
@@ -1928,6 +2480,20 @@ fn outline(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// VAR-2: only the three same-shape variants run their base's probe checks;
+    /// every other aircraft (the desert, forest and snow skins included, which
+    /// own their shapes) runs its own.
+    #[test]
+    fn only_the_three_same_shape_variants_share_a_base_probe() {
+        assert_eq!(shared_rig_identity(AircraftId::F15j), AircraftId::F15);
+        assert_eq!(shared_rig_identity(AircraftId::A7v), AircraftId::A7);
+        assert_eq!(shared_rig_identity(AircraftId::F18c), AircraftId::F18);
+        for id in AircraftId::ALL {
+            if !matches!(id, AircraftId::F15j | AircraftId::A7v | AircraftId::F18c) {
+                assert_eq!(shared_rig_identity(id), id, "{id:?}");
+            }
+        }
+    }
     pub(super) fn face(address: usize, positions: Vec<[f32; 3]>) -> Face {
         Face {
             address,

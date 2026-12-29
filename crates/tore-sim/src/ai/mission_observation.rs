@@ -576,6 +576,17 @@ impl super::AiActor {
     pub fn ground_picture(&self) -> Option<&GroundPicture> {
         self.ground.as_deref()
     }
+    /// What a radar site is planned to see of this aircraft this step
+    /// ([`GroundPicture::echo`]): the host sets it from the aircraft's own
+    /// combat row before each mission step, so every threat ring and cover
+    /// the actor plans with is the size its own signature makes it
+    /// (docs/spec/ai-strike.md, "Stealth against threat rings"). No effect on
+    /// an actor with no ground picture.
+    pub fn set_radar_echo(&mut self, echo: crate::sensors::surface::PlannedEcho) {
+        if let Some(picture) = self.ground.as_mut() {
+            picture.set_echo(echo);
+        }
+    }
     fn tidy_ground(&mut self) {
         if self.ground.as_ref().is_some_and(|g| !g.active()) {
             self.ground = None;
@@ -679,9 +690,11 @@ impl super::AiMission {
                     }
                 }
             }
-            // A helicopter learns where the radars painting it stand (slice
-            // H4); fixed-wing strikers keep to their sensors.
-            if actor.is_rotorcraft() {
+            // A striker learns where the radars painting it stand: the RWR
+            // shows them bright (slice H4 for helicopters; since 0.2.3 for
+            // fixed-wing strikers too, docs/spec/ai-strike.md, "Update
+            // SA6-ABORT").
+            {
                 let id = actor.id();
                 let painted: Vec<u32> = scene
                     .painted

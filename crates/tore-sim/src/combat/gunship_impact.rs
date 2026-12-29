@@ -126,7 +126,7 @@ pub fn impact(
         .chain(&launcher.basis.up)
         .chain(&launcher.basis.forward)
         .all(|v| v.is_finite())
-        || !launcher.speed_fps.is_finite()
+        || !launcher.velocity.iter().all(|v| v.is_finite())
     {
         return None;
     }
@@ -134,20 +134,22 @@ pub fn impact(
         weapon,
         gunship::muzzle(slot, *launcher, heading, elevation),
         gunship::direction(*launcher, heading, elevation),
-        launcher.speed_fps,
+        launcher.velocity,
         shot,
         terrain,
     )
 }
 
-/// The march itself, from `muzzle` along the unit vector `direction` with the
-/// launcher flying at `launcher_speed_fps`. Public so a caller can march a
-/// specific spread direction or a non-gunship barrel.
+/// The march itself, from `muzzle` with the barrel along the unit vector
+/// `direction` and the launcher flying at `launcher_velocity`: the round
+/// carries that velocity (2026-12-22, [`super::gun_launch`]), so it flies
+/// the launch law's line. Public so a caller can march a specific spread
+/// direction or a non-gunship barrel.
 pub fn march(
     weapon: &Weapon,
     muzzle: Vector,
     direction: Vector,
-    launcher_speed_fps: f64,
+    launcher_velocity: Vector,
     shot: Shot,
     terrain: &impl Fn(f64, f64) -> f64,
 ) -> Option<Impact> {
@@ -160,8 +162,12 @@ pub fn march(
     {
         return None;
     }
-    let mut round = Round::aimed(weapon, muzzle, direction, launcher_speed_fps, launch_tick)?;
-    let straight_up = |travel: f64| muzzle[1] + direction[1] * travel;
+    if !launcher_velocity.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let mut round = Round::aimed(weapon, muzzle, direction, launcher_velocity, launch_tick)?;
+    let line = round.direction;
+    let straight_up = |travel: f64| muzzle[1] + line[1] * travel;
     let mut travel = 0.;
     // The range-crossing function of `gunsight::solve_observed`: how far the
     // round has come minus how far the drop-compensated target is away.
@@ -259,13 +265,15 @@ mod tests {
             position: [100., 4000., 200.],
             basis,
             speed_fps,
-            velocity: [0.; 3],
+            // Flying along the nose: the rounds carry it (2026-12-22).
+            velocity: basis.forward.map(|v| v * speed_fps),
             bay_ready: true,
             radar: true,
             jammer: false,
             alive: true,
             body_present: true,
             controls: sensors::Controls::default(),
+            deployed: Default::default(),
         }
     }
     fn level() -> Launcher {
@@ -414,17 +422,29 @@ mod tests {
     }
 
     #[test]
-    fn launcher_speed_changes_the_impact_only_through_the_launch_retard() {
+    fn the_launchers_velocity_carries_the_rounds_and_its_speed_number_does_not() {
         let mut w = weapon();
-        let slow = launcher(Basis::new(0., 0., 0.), 0.);
+        let mut slow = launcher(Basis::new(0., 0., 0.), 0.);
         let fast = launcher(Basis::new(0., 0., 0.), 1500.);
-        let a = impact(1, &w, &slow, -FRAC_PI_2, -0.3, shot(), &flat).unwrap();
-        let b = impact(1, &w, &fast, -FRAC_PI_2, -0.3, shot(), &flat).unwrap();
-        assert_eq!(a, b);
+        // The speed number alone changes nothing, even with a launch retard:
+        // the share of the launcher's speed is not added (2026-12-22).
         w.movement.launch_retard = 100;
+        slow.speed_fps = 1500.;
         let a = impact(1, &w, &slow, -FRAC_PI_2, -0.3, shot(), &flat).unwrap();
+        slow.speed_fps = 0.;
+        assert_eq!(
+            a,
+            impact(1, &w, &slow, -FRAC_PI_2, -0.3, shot(), &flat).unwrap()
+        );
+        // The velocity does: a barrel trained abeam carries its rounds ahead
+        // of the beam by the distance the aircraft flies in their flight.
         let b = impact(1, &w, &fast, -FRAC_PI_2, -0.3, shot(), &flat).unwrap();
-        assert!(b.seconds() < a.seconds());
+        let ahead = b.point()[2] - a.point()[2];
+        let carried = 1500. * b.seconds();
+        assert!(
+            (ahead - carried).abs() < 0.01 * carried,
+            "{ahead} {carried}"
+        );
     }
 
     #[test]
@@ -449,12 +469,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
             let pivot = gunship::world_mount(*l, gunship::pivot(slot));
-            let toward: Vector = std::array::from_fn(|i| {
-                target.position[i]
-                    + target.velocity[i] * solution.seconds
-                    + if i == 1 { solution.drop_ft } else { 0. }
-                    - pivot[i]
-            });
+            let toward = gunsight::lead_line(l, target, &solution, pivot);
             let right = crate::attitude::dot(toward, l.basis.right);
             let forward = crate::attitude::dot(toward, l.basis.forward);
             let up = crate::attitude::dot(toward, l.basis.up);

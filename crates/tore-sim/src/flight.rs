@@ -9,6 +9,9 @@ use tore_formats::aircraft::Aircraft;
 pub use tore_input::{FlightAxis, PilotCommand, PilotInput, Switch};
 pub use trace::FlightTrace;
 pub const DT: f64 = 1.0 / 120.0;
+/// B11 (fitted, coordinator, 2026-12-27): a full internal load dumps in
+/// this many seconds (30 min; a B-52 about 170 lb/s).
+pub const FUEL_DUMP_SECONDS: f64 = 1_800.0;
 /// The message shown when the gear key is pressed with weight on the wheels.
 pub const GROUND_SENSOR_MESSAGE: &str = "Ground sensor preventing gear retraction";
 /// Hover hold's announcements (VTOL overhaul design 5.4).
@@ -130,6 +133,25 @@ pub struct State {
     pub gun_aim: [[f64; 2]; 3],
     /// Display-only linked gun membership, bits 0..2.
     pub gun_group: u8,
+    /// Display-only: a swing-wing aircraft's wing is held to its fixed-store
+    /// sweep limit because a store hangs on a fixed wing pylon (the F-111F's
+    /// outer pair, 26 degrees or less; F111-5, 2026-11-16). Combat knows what
+    /// is carried, the flight does not: the world sets it on the frame's
+    /// presented clone, and every drawing of the wing and of the swivelling
+    /// stations reads it ([`crate::combat::swing::SwingSpec::turn_carrying`]).
+    /// False everywhere else, never coded on the wire or in a checkpoint.
+    pub wing_hold: bool,
+    /// Display-only: a swing-wing aircraft's present wing turn, radians from
+    /// the drawn pose, when the aircraft's wing moves at a sweep rate (the
+    /// F-111F's, F111-8, 2026-11-16: [`crate::combat::swing::SwingSpec::sweep_rate_dps`]).
+    /// Combat keeps the turn, the flight does not: the world sets it on the
+    /// frame's presented clone and every drawing of the wing and of the
+    /// swivelling stations reads it. `None` everywhere else, and for any
+    /// state drawn without a combat configuration (a replay's rebuilt player,
+    /// another aircraft's pose), which take the schedule's turn at once
+    /// ([`crate::combat::swing::SwingSpec::turn_carrying`]). Never coded on the
+    /// wire or in a checkpoint.
+    pub wing_turn: Option<f64>,
     pub fuel: f64,
     pub systems: crate::aircraft_systems::Systems,
     pub payload_lbs: f64,
@@ -353,6 +375,8 @@ impl State {
             lift_controls,
             gun_aim: [[0.; 2]; 3],
             gun_group: 0,
+            wing_hold: false,
+            wing_turn: None,
             fuel,
             systems: Default::default(),
             payload_lbs: 0.,
@@ -650,9 +674,29 @@ impl State {
             None
         }
     }
-    /// Only F-22 has a reviewed main-bay presentation.
+    /// What every radar reads of the gear, flaps and bay doors now: their
+    /// actual travel, never the switches (docs/radar.md, "Update SAM-2
+    /// (2026-11-16)"). The RCS page, the combat launcher of a human seat, the
+    /// AI's view of a human seat and an AI aircraft's own row all take it
+    /// from here. The bay travels only on an aircraft with reviewed bays
+    /// ([`Self::bay_available`]), so every other aircraft reads bay 0.
+    pub fn deployed(&self) -> crate::sensors::Deployed {
+        crate::sensors::Deployed {
+            gear: self.gear,
+            flaps: self.flaps,
+            bay: self.bay,
+        }
+    }
+    /// Whether the aircraft has reviewed internal bays: the F-22 family and
+    /// every aircraft with a row in [`crate::combat::bays::STATIONS`] (the
+    /// F-117 so far). The bay travel, the release doors and the open-bay
+    /// signature term all follow it.
     pub fn bay_available(&self) -> bool {
-        matches!(self.model, crate::models::AircraftModel::F22(_))
+        match &self.model {
+            crate::models::AircraftModel::F22(_) => true,
+            crate::models::AircraftModel::Variety(v) => crate::combat::bays::reviewed(v.id),
+            _ => false,
+        }
     }
     /// Hook capability includes explicitly authored concept equipment.
     pub fn hook_available(&self) -> bool {
@@ -797,6 +841,24 @@ impl State {
             self.payload_lbs
         }
     }
+    /// Fuel dump (B11; opinionated, John 2026-12-27: "a "dump fuel" function
+    /// ... that allows a plane to quickly dump fuel in a long distance
+    /// pattern to land safely"; a T.O.R.E change for every aircraft whatever
+    /// the real one could do; rate fitted): one tick's dump of internal fuel
+    /// at the full internal capacity over [`FUEL_DUMP_SECONDS`], never under
+    /// `down_to_lbs`. Returns the pounds dumped. Deterministic, and nothing
+    /// to checkpoint but the fuel itself; the AI calls it in its heavy hold,
+    /// and a player command could call it later.
+    pub fn dump_fuel(&mut self, down_to_lbs: f64) -> f64 {
+        if self.cheats.unlimited_fuel {
+            return 0.0;
+        }
+        let rate = self.model.configuration().mass.internal_fuel_lbs / FUEL_DUMP_SECONDS;
+        let pounds = (self.fuel - down_to_lbs.max(0.0)).clamp(0.0, rate * DT);
+        self.fuel -= pounds;
+        pounds
+    }
+
     /// Runtime fuel debit, with external fuel mass removed from payload as consumed.
     pub(crate) fn consume_fuel(&mut self, pounds: f64) {
         if self.cheats.unlimited_fuel {
@@ -875,6 +937,41 @@ impl State {
         {
             return;
         }
+        self.install_stall_scale(target);
+    }
+    /// [`Self::update_stall_scale`] without the quarter-percent rule: the
+    /// polygons scaled for exactly this weight. For a copy whose answer must
+    /// depend on its weight alone (B10's landing roll, 2026-12-27), never
+    /// for a flying aircraft.
+    pub fn rescale_stall_exactly(&mut self) {
+        let target = self.target_stall_scale();
+        self.install_stall_scale(target);
+    }
+    /// A fresh aircraft for working out a landing roll (B10, 2026-12-27):
+    /// this one's model, imported polygons, stores, systems and cheats, at
+    /// `fuel_lbs`, standing on a flat runway at `elevation_ft` with the
+    /// researched model seeded with `seed`, its stall speeds scaled for
+    /// exactly that weight. None of this flight's own state is carried, so
+    /// the roll depends on the weight and the runway alone.
+    pub fn landing_roll_copy(
+        &self,
+        fuel_lbs: f64,
+        elevation_ft: f64,
+        seed: i32,
+    ) -> tore_formats::Result<Self> {
+        let at = [0.0, elevation_ft, 0.0];
+        let mut copy = Self::from_model(self.model.clone(), at);
+        copy.raw_envelopes = self.raw_envelopes.clone();
+        copy.payload_lbs = self.payload_lbs;
+        copy.systems = self.systems.clone();
+        copy.cheats = self.cheats;
+        copy.fuel = fuel_lbs.max(0.0);
+        copy.enable_research(seed)?;
+        copy.start_on_runway(at, 0.0)?;
+        copy.rescale_stall_exactly();
+        Ok(copy)
+    }
+    fn install_stall_scale(&mut self, target: f64) {
         let raw = self
             .raw_envelopes
             .get_or_insert_with(|| {
@@ -998,6 +1095,17 @@ impl State {
         let (_, top) = env.speeds(self.position[1])?;
         Some(self.structural_speed_fps().unwrap_or(top))
     }
+    /// The loaded positive G limit this aircraft's flight model would give at
+    /// airspeed `speed_fps`, at its current altitude, flaps, fuel and stores:
+    /// the envelope's G over the loading, with the adapter's own rules (the
+    /// hybrid 1 G floor, fast-side hold and low-speed ramp). A query only; the
+    /// step reads the same limits at its own airspeed. The AI reads it to keep
+    /// clear of the edge of its envelope (docs/spec/ai.md, "Staying inside
+    /// the envelope").
+    pub fn positive_g_limit_at(&self, speed_fps: f64) -> f64 {
+        self.envelope_limits_at(self.model.configuration(), speed_fps)
+            .limits[1]
+    }
     /// The structural speed of a rotorcraft on the hybrid adapter, ft/s, from
     /// its rotor table; `None` for every other aircraft, which keep the
     /// envelope's top speed.
@@ -1063,8 +1171,43 @@ impl State {
             crate::research::Surface::terrain(ground(x, z))
         });
     }
+    /// Lowers the tank to what the maximum takeoff weight leaves room for with
+    /// `pounds` of stores aboard (a whole pound, never below empty), for an
+    /// aircraft started with a load its full tank would put over the maximum
+    /// (the B-1B, the F-111F and the B-52H with their default loads). It never
+    /// raises the tank, and it does not touch the payload check:
+    /// [`Self::set_payload`] still refuses a load over the maximum.
+    pub fn fit_fuel_to_payload(&mut self, pounds: f64) {
+        if !pounds.is_finite() || pounds < 0. {
+            return;
+        }
+        let mass = self.model.configuration().mass;
+        let room = (mass.max_takeoff_lbs - mass.empty_lbs - pounds)
+            .floor()
+            .max(0.);
+        if self.fuel > room {
+            self.fuel = room;
+        }
+    }
     /// Mass-only payload API until loadout/weapon release is integrated.
     pub fn set_payload(&mut self, pounds: f64) -> tore_formats::Result<()> {
+        // A record may carry more fuel than its maximum takeoff weight allows
+        // with stores aboard (the real B-52H, BMB-A2 2026-11-15). The tank
+        // then starts at what the maximum leaves room for, as
+        // `Loadout::cap_default_fuel` does for the loadout (coordinator fix,
+        // 2026-11-15, after B52-2 found the B-52H could not start).
+        // Only such a record is touched: any other still refuses a payload
+        // over its maximum.
+        let mass = self.model.configuration().mass;
+        if pounds.is_finite()
+            && pounds >= 0.
+            && mass.empty_lbs + mass.internal_fuel_lbs > mass.max_takeoff_lbs
+        {
+            let room = (mass.max_takeoff_lbs - mass.empty_lbs - pounds).floor();
+            if self.fuel > room {
+                self.fuel = room.max(0.);
+            }
+        }
         if !pounds.is_finite()
             || pounds < 0.
             || pounds + self.fuel + self.model.configuration().mass.empty_lbs
@@ -2345,6 +2488,30 @@ mod tests {
         assert!(checked > 10 && moved > 5, "{checked} {moved}");
     }
     #[test]
+    fn a_fuel_dump_takes_a_full_load_in_thirty_minutes_and_stops_at_its_floor() {
+        // B11 (John 2026-12-27; rate fitted, coordinator): capacity / 1,800 s.
+        let mut s = State::new(&profile(), [0., 5000., 0.]).unwrap();
+        let capacity = s.model().configuration().mass.internal_fuel_lbs;
+        s.fuel = capacity;
+        let per_tick = capacity / FUEL_DUMP_SECONDS * DT;
+        assert!((s.dump_fuel(0.) - per_tick).abs() < 1e-9);
+        let mut ticks = 1;
+        while s.dump_fuel(0.25 * capacity) > 0. {
+            ticks += 1;
+        }
+        assert!(
+            (s.fuel - 0.25 * capacity).abs() < 1e-9,
+            "stops at its floor"
+        );
+        assert_eq!(ticks, (0.75 * FUEL_DUMP_SECONDS / DT).ceil() as u32);
+        // Never under the floor, never above what there is; none on the
+        // unlimited fuel cheat.
+        assert_eq!(s.dump_fuel(0.5 * capacity), 0.);
+        s.cheats.unlimited_fuel = true;
+        assert_eq!(s.dump_fuel(0.), 0.);
+    }
+
+    #[test]
     fn a_ported_fighters_airborne_start_speed_ignores_the_altitude() {
         let mut s = State::new(&profile(), [0., 5000., 0.]).unwrap();
         let before = s.clone();
@@ -3540,6 +3707,37 @@ mod tests {
         }
         assert!(s.bay < 1e-9);
     }
+    #[test]
+    fn every_aircraft_with_reviewed_bays_has_bay_travel() {
+        use tore_formats::aircraft::AircraftId;
+        let mut a = profile();
+        a.id = AircraftId::F117;
+        a.name = "F-117".into();
+        a.shape = "F117.SH".into();
+        let mut s = State::new(&a, [0., 15000., 0.]).unwrap();
+        assert!(s.bay_available());
+        s.command(PilotCommand::Toggle(Switch::Bay));
+        assert!(s.bay_open);
+        for _ in 0..120 {
+            s.step(&PilotInput::default(), |_, _| 0.);
+        }
+        assert!((s.bay - 1.).abs() < 1e-9);
+        // The open-bay signature term reads the same deployed fraction (the
+        // RCS page, `docs/radar.md`): 1.5 times with the doors fully open.
+        let open = crate::sensors::Configuration {
+            bay: s.bay,
+            ..crate::sensors::Configuration::CLEAN
+        };
+        let factor = crate::sensors::SignatureProfile::default().configuration_factor(open);
+        assert!((factor - 1.5).abs() < 1e-9);
+        // An exact identity with no bay rows has none (the B-2 has had rows
+        // since B2-5).
+        a.id = AircraftId::Tornado;
+        a.name = "Tornado".into();
+        a.shape = "TOR.SH".into();
+        let s = State::new(&a, [0., 15000., 0.]).unwrap();
+        assert!(!s.bay_available());
+    }
     fn response_models() -> [crate::models::AircraftModel; 2] {
         use crate::models::{AircraftModel, f18::F18FlightModel, rafale_c::RafaleCFlightModel};
         [
@@ -3764,6 +3962,7 @@ pub(crate) mod integration_tests {
             object: BTreeMap::new(),
             hardpoints: vec![],
             sounds: BTreeMap::new(),
+            ai_script: None,
             envelopes: (-2..=6)
                 .map(|g| Envelope {
                     g,
@@ -4312,6 +4511,31 @@ pub(crate) mod integration_tests {
         )
         .unwrap();
         assert_eq!(assessment.limits(), loaded_assessment.limits());
+    }
+    #[test]
+    fn fitting_the_tank_to_a_payload_lowers_it_to_the_maximum_and_never_raises_it() {
+        use crate::models::FlightModel;
+        let mut s = State::new(&profile(), [0., 5000., 0.]).unwrap();
+        let mass = s.model().configuration().mass;
+        let full = s.fuel;
+        let payload = mass.max_takeoff_lbs - mass.empty_lbs - full + 250.5;
+        // Over the maximum with the full tank: refused, tank untouched.
+        assert!(s.set_payload(payload).is_err());
+        assert_eq!(s.fuel, full);
+        s.fit_fuel_to_payload(payload);
+        assert_eq!(s.fuel, (full - 250.5).floor());
+        s.set_payload(payload).unwrap();
+        assert!(mass.empty_lbs + s.fuel + payload <= mass.max_takeoff_lbs);
+        // A lighter load never raises it back; a bad payload is ignored.
+        let lowered = s.fuel;
+        s.fit_fuel_to_payload(0.);
+        s.fit_fuel_to_payload(f64::NAN);
+        s.fit_fuel_to_payload(-1.);
+        assert_eq!(s.fuel, lowered);
+        // A load the maximum cannot carry even empty leaves no fuel.
+        s.fit_fuel_to_payload(mass.max_takeoff_lbs);
+        assert_eq!(s.fuel, 0.);
+        assert!(s.set_payload(mass.max_takeoff_lbs).is_err());
     }
     #[test]
     fn runway_start_does_not_switch_legacy_adapter() {

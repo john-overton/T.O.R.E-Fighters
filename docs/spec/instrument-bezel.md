@@ -62,6 +62,8 @@ the daytime palette stored in `~XXH.PIC`.
 | mig21 | MIG21.PT | MIG21.HUD | `~M21_P.PIC` | speckled grey frame, teal corner blocks, black buttons | 0 (0,0,0) | 7 (16,48,48) | 19 (174,186,194) | 4 (48,121,129) |
 | su25 | SU25.PT | SU33CC.HUD | `~SU33_P.PIC` | as mig29 | 0 (0,0,0) | 1 | 1 | 1 |
 | mig23 | MIG23.PT | SU33CC.HUD | `~SU33_P.PIC` | as mig29 | 0 (0,0,0) | 1 | 1 | 1 |
+| mig25 | M25.PT | SU33_C.HUD | `~SU33_P.PIC` | as mig29 (M25-7) | 0 (0,0,0) | 1 | 1 | 1 |
+| f16a | F16.PT | F16C.HUD | `~F16_P.PIC` | grey frame, bevelled top corners, pale buttons | 0 (0,0,0) | 1 | 0 | 0 |
 | su35 | SU35.PT | SU35.HUD (null pointer) | `~SU35_P.PIC` | flat grey frame, cut top corners, no screws, pale lilac buttons | 0 (0,0,0) | 1 (170,170,170) | 0 (0,0,0) | 0 (0,0,0) |
 | f22 | F22.PT | F22.HUD | `~F22_P.PIC` | dark olive grey frame, corner bolts, pale buttons | 0 (0,0,0) | 39 (234,234,234) | 0 (0,0,0) | 0 (0,0,0) |
 | f22n | F22N.PT | F22N.HUD | `~F22_P.PIC` | as f22 | 0 (0,0,0) | 39 | 0 | 0 |
@@ -69,7 +71,29 @@ the daytime palette stored in `~XXH.PIC`.
 
 F14.HUD and F14CC.HUD carry identical panel names and colours, so TORE's
 existing F14.HUD choice gives the same bezel. The MiG-21 teal highlight colour
-(index 4) is the only non-grey text colour among the flyable set.
+(index 4) is the only non-grey text colour among the flyable set. The f16a row
+is the F-16 family: `F16.PT` and `F16C.PT` both name `F16C.HUD`, so the F-16A
+draws the same `~F16_P.PIC` bezel as the F-16C (F16A-5). The screen inset of
+`~F16_P.PIC` is index 0, sampled inside the recess.
+
+The MiG-31 flies the Yak-141 cockpit by John's decision of 2026-11-08
+(opinionated). `MIG31.PT` names the missing `y141.HUD`, and TORE maps that stem
+to `YAK141.HUD`; a direct parse of that HUD gives panel `~y141_p`, primary ink
+index 40 and title, button and press indices 1, 1 and 1, identical to the
+MiG-25's `SU33_C.HUD`. The MiG-31 therefore draws the Yak-141 `~Y141_P.PIC`
+bezel over the `~Y141H.PIC` cockpit (M31-7).
+
+The Mirage 2000 flies the Rafale cockpit by John's decision of 2026-11-09
+(opinionated): `M2000.PT` names `rafale.HUD`, which resolves to `RAFALE.HUD`,
+whose panel is `~raf_p`. The Mirage therefore draws the Rafale `~RAF_P.PIC` bezel
+over `~RAFH.PIC` (M2K-7). Its Systems window shows one engine readout, as every
+aircraft's does, and its own fuel.
+
+The Mirage F1 flies the Rafale cockpit by John's decision of 2026-11-10
+(opinionated, the same binding as the Mirage 2000): `MF1.PT` names `rafale.HUD`,
+whose panel is `~raf_p`. The F1 therefore draws the Rafale `~RAF_P.PIC` bezel over
+`~RAFH.PIC` (MF1-7). Its Systems window shows one engine readout (it has one
+engine) and its own fuel.
 
 ## Geometry (640x480, four windows)
 
@@ -196,7 +220,17 @@ stored palette was 0.96 to 1.02.
 - **Scale 1 by 2 mode.** 0x438b70 selects horizontal scale 1 and vertical scale
   2 when the word at 0x55c066 exceeds 350. The player-facing mode is unknown.
 - **`~XX_w` names.** Each HUD also names `~XX_w` (root +0x282); no such
-  resource exists in the reviewed archives and its use is unknown.
+  resource exists in the reviewed archives and its use is unknown. TORE reads
+  only the panel field at +0x275 (`tore_formats::hud::Hud`), so it never
+  requests `~XX_w`. Confirmed for the MiG-25 in slice M25-7: `SU33_C.HUD` names
+  `~su33_w`, no archive entry exists, and the aircraft imports and draws with
+  the same shared cockpit the MiG-29, Su-25 and MiG-23 use (their archives also
+  lack it). Confirmed for the MiG-31 in slice M31-7: `YAK141.HUD` names
+  `~y141_w`, no archive entry exists, and the aircraft draws the Yak-141
+  cockpit. The original's use of the field is still not established. The F-16
+  family (F16A-5) is the same case but the field does not match the stem: both
+  `F16C.HUD` builds name `~raf_w`, a Rafale-named field inside an F-16 module
+  (the root also carries `~f16`, `~f16h` and `~f16s`). No code path requests it.
 - **Other pages' button letters.** Only Envelope (`U A C`) and the `- +`,
   `M Y` sets were confirmed from call sites; the letters for every page are
   outside this spec.
@@ -268,3 +302,51 @@ What shipped in TORE (2026-09-23, `crates/tore-app/src/instruments.rs`):
 8. **Not implemented.** The number box click area (22, 4) has no action in
    TORE; its original action is not recorded here. The six-window small
    layout at scale 1 is not reproduced.
+
+The F-15E flies the Harrier cockpit by John's decision of 2026-11-10
+(opinionated, the same as the F-15C): `F15E.PT` names `av8.HUD`, whose panel is
+`~av8_p`. The F-15E therefore draws the Harrier `~AV8_P.PIC` bezel over
+`~AV8H.PIC` (F15E-7). Its Systems window shows one engine readout, as every
+aircraft's does (it has two engines), and its own fuel.
+
+The Gripen flies its own cockpit by John's decision of 2026-11-10 (opinionated):
+`GRIPEN.PT` names `gripen.HUD`, which is its own `GRIPEN.HUD`, whose panel is
+`~gri_p`. The Gripen therefore draws its own `~GRI_P.PIC` bezel (81 x 80, a dark
+frame with dark buttons) over `~GRIH.PIC`, the first batch aircraft with its own
+cockpit art. Its Systems window shows one engine readout, as every aircraft's does,
+and its own fuel (`FUEL 5000 LBS`, `(+ EXT 990 LBS)`) (GRI-7).
+
+The F-5E flies the X-29's cockpit family by John's decision of 2026-11-10
+(opinionated): `F5E.PT` names `f29.HUD`, whose panel is `~f29_p`. The F-5E therefore
+draws the `~F29_P.PIC` bezel over `~F29H.PIC` (F5E-7; the first aircraft to use
+the family). Its Systems window shows one engine readout, as every aircraft's
+does (it has two J85 engines), and its own fuel: `FUEL 4400 LBS` and `(+ EXT
+990 LBS)` with the default centreline tank (F5E-7 frames, instrument pages 0 to 9).
+
+The Tornado flies the Eurofighter 2000's cockpit family by John's decision of 2026-11-10
+(opinionated): `TOR.PT` names `e2000.HUD`, whose panel is `~ef2_p`. The Tornado therefore
+draws the `~EF2_P.PIC` bezel over `~EF2H.PIC` (TOR-7; the first aircraft to use the family).
+Its Systems window shows one engine readout, as every aircraft's does (it has two
+engines), and its own fuel: `FUEL 11221 LBS` and `(+ EXT 3300 LBS)` with the default
+tank pair (TOR-7 frames, instrument pages 0 to 9).
+
+The B-2 flies its own retail cockpit family by John's decision of 2026-11-15
+(opinionated): `B2.HUD` names the panel `~b2_p`, so it draws the `~B2_P.PIC` (81 x 80)
+bezel over `~B2H.PIC` (B2-7; the picture is 1394 x 508). Its Systems window shows one
+engine readout, as every aircraft's does (it has four engines), and its own fuel:
+`FUEL 167000 LBS` and `(+ EXT 0 LBS)` (B2-7 frames, instrument pages 0 to 9).
+
+The F-117 flies its own retail cockpit family by John's decision of 2026-11-15 (opinionated): `F117.HUD`
+names the panel `~f117_p`, so it draws the `~F117_P.PIC` bezel over `~F117H.PIC` (F117-7; the picture
+is 1673 x 508). Its window 4 is titled `IRADS` rather than `TARGET CAM` while it shows the sight (a weapon's
+seeker picture keeps `TARGET CAM`), and its radar window reads `NOT INSTALLED` or, on the infrared channel,
+`FLIR`. Its Systems window shows one engine readout and its own fuel (`FUEL 18500 LBS`), and its Weapons
+window no `CHAFF` or `FLARE` line (it carries no dispenser).
+
+The B-1B flies the B-2's cockpit family by its record (coordinator first pass, 2026-11-15; B1B-7): `bmbrcc.HUD` names the panel `~b2_p`, so it draws the `~B2_P.PIC` bezel
+over `~B2H.PIC`, with the B-2's measured glass. Its Systems window shows one engine readout, as every aircraft's does (it has four engines), and its own fuel: `FUEL 243000
+LBS` and `(+ EXT 0 LBS)`; its Weapons window reads `12 MK-82AIR7` with `30 CHAFF` and `30 FLARE` (B1B-7 frames).
+
+The Tu-26 flies the AC-130 cockpit family by its record (coordinator first pass, 2026-11-15; T26-7): `bmbroh.HUD` names the panel `~ac130_p`, so it draws the AC-130's bezel over `~AC130H.PIC`
+(1280 x 490), with the AC-130 family's glass (the picture's transparent pixels, 504,831 of 627,200). Its Systems window shows one engine readout and its own fuel
+(`FUEL 110230 LBS`), and its Weapons window reads `2000 23MMX1`, `6 AS-16` and `99 CHAFF`, `99 FLARE`; the HUD's gun line is `TAIL 2000 23MMX1` (the slewed tail gun, as the B-52's). Frames in `.local/m3-aircraft/frames/T26-6/`.

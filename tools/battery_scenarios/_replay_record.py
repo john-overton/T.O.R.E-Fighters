@@ -261,6 +261,38 @@ def recorded_probe_checks(work: Path, output: str, *, same_run: bool) -> list[st
     return problems
 
 
+F111_SWEEP_SPAN_DEG = 56.5
+F111_SWEEP_FROM_KT, F111_SWEEP_TO_KT = 250.0, 650.0
+F111_HOLD_DEG = 26.0
+
+
+def f111_drawn_sweep(knots: float) -> float:
+    """The sweep the drawing gives the F-111F's wing at `knots` with the flaps up and the default load (stores on
+    the outer pylons hold the wing to 26 degrees): the schedule's straight line from 250 knots (spread) to
+    650 knots (72.5 degrees, `swing::F111F`), held at 26."""
+    unit = (knots - F111_SWEEP_FROM_KT) / (F111_SWEEP_TO_KT - F111_SWEEP_FROM_KT)
+    return min(F111_SWEEP_SPAN_DEG * min(max(unit, 0.0), 1.0), F111_HOLD_DEG)
+
+
+def f111_sweep_problems(work: Path, output: str) -> list[str]:
+    """The recorded F-111F's flaps-up samples draw the wing through at least 8 degrees of sweep (F111-9)."""
+    log = work / "log" / "log.jsonl"
+    if not log.exists():
+        return ["missing the recording's event log"]
+    sweeps = []
+    for line in log.read_text().splitlines():
+        row = json.loads(line)
+        if row.get("type") == "sample" and row.get("flags") and "airborne" in row["flags"]:
+            devices = row.get("devices") or {}
+            if devices.get("flaps", 1) == 0 and devices.get("gear", 1) == 0:
+                sweeps.append(f111_drawn_sweep(row["tas_kt"]))
+    if not sweeps:
+        return ["no airborne flaps-up F-111F sample in the log"]
+    if max(sweeps) - min(sweeps) < 8.0:
+        return [f"the drawn sweep changed {max(sweeps) - min(sweeps):.1f} degrees in the recording, want at least 8"]
+    return []
+
+
 def record_scenario(
     name: str,
     probe: list[str],
@@ -441,10 +473,13 @@ def other_weapon_sound_check(work: Path, output: str) -> list[str]:
 def scenarios() -> list[Scenario]:
     out: list[Scenario] = []
     for mode in ["maddog", "unlocked-ir", "max-range"]:
+        # SAM-2 (2026-11-16): the max-range shot needs a designation at the F-14's long range, which a jamming
+        # MiG-29 (MIG29.ECM, live since SAM-2) denies until burn-through; a MiG-21 (MIG21.ECM, no radar-deception
+        # mode) cannot jam, so the advisory is still exercised. The other two modes keep the MiG-29.
         out.append(record_scenario(
             f"replay-rec-missile-{mode}",
             ["--aircraft", "f14" if mode == "max-range" else "f18", "--ai-probe-ticks", "18000", "--probe-fight", "1:1",
-             "--probe-enemy-aircraft", "mig29", "--probe-geometry", "rear",
+             "--probe-enemy-aircraft", "mig21" if mode == "max-range" else "mig29", "--probe-geometry", "rear",
              "--probe-missile-release", mode, "--scope-range", "150", "--ai-mission", "hold"],
             timeout=300, same_run=True,
             extra_check=lambda work, output, mode=mode: unlocked_release_problems(work, output, mode=mode),
@@ -492,6 +527,247 @@ def scenarios() -> list[Scenario]:
                 timeout=500,
             )
         )
+
+    # The Mirage 2000 as the player and in both wings (slice M2K-9): a 2 v 2 recorded three
+    # times, so the M2000.PT identity (checkpoint code 40, one M53-P2 engine) round-trips through
+    # the recording, plays back with nothing missing and records the same twice.
+    out.append(
+        record_scenario(
+            "replay-rec-m2000-2v2",
+            ["--ai-probe-ticks", "2400", "--aircraft", "m2000", "--probe-friendly-aircraft", "m2000",
+             "--probe-enemy-aircraft", "m2000", "--probe-fight", "2:2", "--separation", "5",
+             "--probe-attack", "300:10"],
+            timeout=500,
+        )
+    )
+
+    # The F-15E as the player and in both wings (slice F15E-9): a 2 v 2 recorded three times, so
+    # the F15E.PT identity (checkpoint code 41, wire index 41 of the 9-bit field) round-trips
+    # through the recording, plays back with nothing missing and records the same twice.
+    out.append(
+        record_scenario(
+            "replay-rec-f15e-2v2",
+            ["--ai-probe-ticks", "2400", "--aircraft", "f15e", "--probe-friendly-aircraft", "f15e",
+             "--probe-enemy-aircraft", "f15e", "--probe-fight", "2:2", "--separation", "5",
+             "--probe-attack", "300:10"],
+            timeout=500,
+        )
+    )
+
+    # The Saab Gripen as the player and in both wings (slice GRI-9): a 2 v 2 recorded three
+    # times, so the GRIPEN.PT identity (checkpoint code 42, one RM12 engine) round-trips through
+    # the recording, plays back with nothing missing and records the same twice.
+    out.append(
+        record_scenario(
+            "replay-rec-gripen-2v2",
+            ["--ai-probe-ticks", "2400", "--aircraft", "gripen", "--probe-friendly-aircraft", "gripen",
+             "--probe-enemy-aircraft", "gripen", "--probe-fight", "2:2", "--separation", "5",
+             "--probe-attack", "300:10"],
+            timeout=500,
+        )
+    )
+
+    # The F-5E Tiger as the player and in both wings (slice F5E-9): a 2 v 2 recorded three times,
+    # so the F5E.PT identity (checkpoint code 43, two J85 engines) round-trips through the
+    # recording, plays back with nothing missing and records the same twice.
+    out.append(
+        record_scenario(
+            "replay-rec-f5e-2v2",
+            ["--ai-probe-ticks", "2400", "--aircraft", "f5e", "--probe-friendly-aircraft", "f5e",
+             "--probe-enemy-aircraft", "f5e", "--probe-fight", "2:2", "--separation", "5",
+             "--probe-attack", "300:10"],
+            timeout=500,
+        )
+    )
+
+    # The Mirage F1 as the player and in both wings (slice MF1-9): a 2 v 2 recorded three times,
+    # so the MF1.PT identity (checkpoint code 45, one Atar 9K-50 engine) round-trips through the
+    # recording, plays back with nothing missing and records the same twice.
+    out.append(
+        record_scenario(
+            "replay-rec-mf1-2v2",
+            ["--ai-probe-ticks", "2400", "--aircraft", "mf1", "--probe-friendly-aircraft", "mf1",
+             "--probe-enemy-aircraft", "mf1", "--probe-fight", "2:2", "--separation", "5",
+             "--probe-attack", "300:10"],
+            timeout=500,
+        )
+    )
+
+    # The Tornado IDS as the player and in both wings (slice TOR-9): a 2 v 2 recorded three times,
+    # so the TOR.PT identity (checkpoint code 44, two RB199 engines, a swing wing) round-trips
+    # through the recording, plays back with nothing missing and records the same twice.
+    out.append(
+        record_scenario(
+            "replay-rec-tornado-2v2",
+            ["--ai-probe-ticks", "2400", "--aircraft", "tornado", "--probe-friendly-aircraft", "tornado",
+             "--probe-enemy-aircraft", "tornado", "--probe-fight", "2:2", "--separation", "5",
+             "--probe-attack", "300:10"],
+            timeout=500,
+        )
+    )
+
+    # The Tornado IDS (Clean) (slice TOR-13): the same 2 v 2 recorded three times, so the second
+    # Tornado identity (checkpoint code 46, the TOR.PT record with no jammer, chaff or flares)
+    # round-trips through the recording against the Combat version and records the same twice.
+    out.append(
+        record_scenario(
+            "replay-rec-tornadoc-2v2",
+            ["--ai-probe-ticks", "2400", "--aircraft", "tornadoc", "--probe-friendly-aircraft", "tornadoc",
+             "--probe-enemy-aircraft", "tornado", "--probe-fight", "2:2", "--separation", "5",
+             "--probe-attack", "300:10"],
+            timeout=500,
+        )
+    )
+
+    # The F-117A as the player and in both wings (slice F117-9): a 2 v 2 recorded three times, so the
+    # F117.PT identity (checkpoint code 49, wire index 49) round-trips through the recording, plays
+    # back with nothing missing and records the same twice. Nobody fires (no gun, no air-to-air
+    # missile); its bay-release recording is `replay-a2g-f117`.
+    out.append(
+        record_scenario(
+            "replay-rec-f117-2v2",
+            ["--ai-probe-ticks", "2400", "--aircraft", "f117", "--probe-friendly-aircraft", "f117",
+             "--probe-enemy-aircraft", "f117", "--probe-fight", "2:2", "--separation", "5",
+             "--probe-attack", "300:10"],
+            timeout=500,
+        )
+    )
+
+    # The B-2 Spirit as the player and in both wings (slice B2-9): a 2 v 2 recorded three times, so the
+    # B2.PT identity (checkpoint code 48, four engines, bay doors and the gridded magazine) round-trips
+    # through the recording, plays back with nothing missing and records the same twice.
+    out.append(
+        record_scenario(
+            "replay-rec-b2-2v2",
+            ["--ai-probe-ticks", "2400", "--aircraft", "b2", "--probe-friendly-aircraft", "b2",
+             "--probe-enemy-aircraft", "b2", "--probe-fight", "2:2", "--separation", "5",
+             "--probe-attack", "300:10"],
+            timeout=500,
+        )
+    )
+
+    # The B-52 Stratofortress as the player and in both wings (slice B52-9): a 2 v 2 recorded three times, so the
+    # B52.PT identity (checkpoint code 47, eight engines, the bay and the slewed tail gun, 12 Harpoons on the
+    # pylons) round-trips through the recording, plays back with nothing missing and records the same twice. The
+    # tail guns fire in an all-B-52 fight, so the slewed rounds are in the recording too. Its bay-release
+    # recording is `replay-a2g-b52-ripple`.
+    out.append(
+        record_scenario(
+            "replay-rec-b52-2v2",
+            ["--ai-probe-ticks", "2400", "--aircraft", "b52", "--probe-friendly-aircraft", "b52",
+             "--probe-enemy-aircraft", "b52", "--probe-fight", "2:2", "--separation", "5",
+             "--probe-attack", "300:10"],
+            timeout=500,
+        )
+    )
+
+    # The B-1B Lancer as the player and in both wings (slice B1B-9): a 2 v 2 recorded three times, so the B1.PT
+    # identity (the checkpoint code, four engines, the three bay rows and the swing wing's sweep, which is a
+    # function of speed and so is rebuilt from the recorded state) round-trips through the recording, plays back
+    # with nothing missing and records the same twice. Its bay-release recording is `replay-a2g-b1b-ripple`.
+    out.append(
+        record_scenario(
+            "replay-rec-b1b-2v2",
+            ["--ai-probe-ticks", "2400", "--aircraft", "b1b", "--probe-friendly-aircraft", "b1b",
+             "--probe-enemy-aircraft", "b1b", "--probe-fight", "2:2", "--separation", "5",
+             "--probe-attack", "300:10"],
+            timeout=500,
+        )
+    )
+
+    # The Tu-160 Blackjack as the player and in both wings (slice T160-9): a 2 v 2 recorded three times, so the
+    # TU160.PT identity (its checkpoint code, four engines, the two bay rows and 12 AS-16 as the default load) round-trips
+    # through the recording, plays back with nothing missing and records the same twice. Its bay-release recording is
+    # `replay-a2g-tu160-ripple`.
+    out.append(
+        record_scenario(
+            "replay-rec-tu160-2v2",
+            ["--ai-probe-ticks", "2400", "--aircraft", "tu160", "--probe-friendly-aircraft", "tu160",
+             "--probe-enemy-aircraft", "tu160", "--probe-fight", "2:2", "--separation", "5",
+             "--probe-attack", "300:10"],
+            timeout=500,
+        )
+    )
+
+    # The F-111F Aardvark as the player and in both wings (slice F111-9): a 2 v 2 recorded three times, so the
+    # F111.PT identity (checkpoint code 54, two engines, the bay, the pylons with the swing spec the host gives
+    # their racks, and the swing wing with its sweep rate carried in the combat checkpoint) round-trips through
+    # the recording, plays back with nothing missing and records the same twice. The default load carries
+    # stores on the outer pylons, so the fight's wings are held at 26 degrees all through (500 to 570 knots):
+    # the sweep change is the takeoff's below. Its bay-release recording is `replay-a2g-f111-ripple`.
+    out.append(
+        record_scenario(
+            "replay-rec-f111-2v2",
+            ["--ai-probe-ticks", "2400", "--aircraft", "f111", "--probe-friendly-aircraft", "f111",
+             "--probe-enemy-aircraft", "f111", "--probe-fight", "2:2", "--separation", "5",
+             "--probe-attack", "300:10"],
+            timeout=500,
+        )
+    )
+
+    # The F-111F's wing moving in a recording (F111-9): a takeoff at Athens recorded, the wing out with the
+    # flaps and gear, then swept as the speed passes the schedule's 250 knots (the drawing reads the sweep
+    # from the speed and the flaps; a recording carries neither the turn nor a sweep device). The recording
+    # is verified tick for tick against the live pictures (`--verify-render`, which compares the aircraft's
+    # stores, with their swivelling pylons, and devices), and the log's flaps-up samples must cover a drawn
+    # sweep change of at least 8 degrees.
+    out.append(
+        record_scenario(
+            "replay-rec-f111-takeoff",
+            ["--ai-probe-ticks", "30000", "--theater", "GRE", "--ground-start", "1", "--aircraft", "f111",
+             "--probe-friendly-aircraft", "f111", "--probe-wing-size", "2", "--maneuver", "takeoff",
+             "--separation", "200", "--probe-wing-only"],
+            timeout=900, same_run=False, extra_check=f111_sweep_problems,
+            notes="An AI F-111F pair takes off from Athens and is recorded with `--verify-render`; the wing is out "
+                  "with the flaps and swept by the speed (the schedule's 250 to 650 knots), a drawn sweep change "
+                  "of at least 8 degrees in the log (F111-9).",
+        )
+    )
+
+    # The Tu-26 Backfire-C as the player and in both wings (slice T26-9): a 2 v 2 recorded three times, so the
+    # TU26.PT identity (a swing wing, two engines, the belly bay with its doors, the slewed tail gun, six AS-16 on the
+    # pylons) round-trips through the recording, plays back with nothing missing and records the same twice. The
+    # tail guns fire in an all-Tu-26 fight, so the slewed rounds are in the recording too. Its bay-release
+    # recording is `replay-a2g-tu26-ripple`.
+    out.append(
+        record_scenario(
+            "replay-rec-tu26-2v2",
+            ["--ai-probe-ticks", "2400", "--aircraft", "tu26", "--probe-friendly-aircraft", "tu26",
+             "--probe-enemy-aircraft", "tu26", "--probe-fight", "2:2", "--separation", "5",
+             "--probe-attack", "300:10"],
+            timeout=500,
+        )
+    )
+
+    # The Tu-95 Bear-H as the player and in both wings (slice T95-9): a 2 v 2 recorded three times, so the
+    # TU95.PT identity (four turboprops, the belly bay and the slewed tail turret, 16 AS-16 on the bay row and
+    # the beams) round-trips through the recording, plays back with nothing missing and records the same
+    # twice. The tail guns fire in an all-Tu-95 fight (230 shots by 4,800 ticks, none by 2,400), so the slewed
+    # rounds are in the recording too. Its
+    # bay-release recording is `replay-a2g-tu95-ripple`.
+    out.append(
+        record_scenario(
+            "replay-rec-tu95-2v2",
+            ["--ai-probe-ticks", "4800", "--aircraft", "tu95", "--probe-friendly-aircraft", "tu95",
+             "--probe-enemy-aircraft", "tu95", "--probe-fight", "2:2", "--separation", "5",
+             "--probe-attack", "300:10"],
+            timeout=500,
+        )
+    )
+
+    # The Su-34 Platypus as the player and in both wings (slice SU34-9): a 2 v 2 recorded three times, so the SU34.PT
+    # identity (checkpoint code 55, the Flanker-family rig, the gun, two AA-11 and the AS-14 and AT-12 rows)
+    # round-trips through the recording, plays back with nothing missing and records the same twice. Its
+    # release recording is `replay-a2g-su34-ripple`.
+    out.append(
+        record_scenario(
+            "replay-rec-su34-2v2",
+            ["--ai-probe-ticks", "2400", "--aircraft", "su34", "--probe-friendly-aircraft", "su34",
+             "--probe-enemy-aircraft", "su34", "--probe-fight", "2:2", "--separation", "5",
+             "--probe-attack", "300:10"],
+            timeout=500,
+        )
+    )
 
     # Every imported aircraft as the enemy and as the player.
     for ac in AIRCRAFT:

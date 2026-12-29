@@ -646,6 +646,18 @@ class ScenarioTests(unittest.TestCase):
         for name, sc in self.scenarios.items():
             self.assertEqual(sc.known_failure, "", name)
 
+    def test_level_wind_compares_complete_sticks_in_the_requested_wind(self):
+        def stick(east, misses):
+            return run(profile="level", named="level", releases=range(8),
+                       impacts=list(enumerate(misses, 30)), egress=40,
+                       extra=[f"ai-strike: WIND east_fps={east} north_fps=0.00"])
+
+        calm = stick(0, [100] * 8)
+        self.assertEqual(s.level_wind_problems(calm, stick(20, [120] * 7 + [1200])), [])
+        self.assertTrue(s.level_wind_problems(calm, stick(20, [300] * 8)))
+        self.assertTrue(s.level_wind_problems(calm, stick(20, [100] * 7)))
+        self.assertTrue(s.level_wind_problems(calm, calm))
+
     def test_the_plan_s_scenarios_exist(self):
         want = {"ai-strike-bombs", "ai-strike-rockets", "ai-strike-maverick", "ai-strike-jdam", "ai-sead-harm",
                 "ai-strike-defended", "ai-strike-heli", "ai-strike-ac130", "ai-strike-laser-self",
@@ -1187,8 +1199,874 @@ class SelectionTests(unittest.TestCase):
         self.assertTrue(description)
 
 
+def f117_run(plane=0, weapon="PAVEWA3.JT", alt=5000, profile="level", owner=None, role=None,
+             miss=3.4, hp="0/200", egress=True, lost=False, aircraft="F117"):
+    """One AI F-117 driver run (F117-9): a GBU-27 on its own IRADS spot, in the form the driver
+    prints it."""
+    owner = plane if owner is None else owner
+    out = [
+        f"ai-strike: setup aircraft={aircraft} load=PAVEWA3.JT station=0 count=1 rounds=1 target=0x50000001 "
+        "target_at=999570,7,789571 hp=200 skill=1 profile=none handback=none order=none mode=none",
+        "ai-strike: PROFILE t=0.000 name=none requested=none note=chosen",
+        f"ai-strike: start t=0.000 plane={plane} range_ft=24304 alt_ft=5000 speed_kt=450",
+        f"ai-strike: PROFILE t=0.008 name={profile}",
+    ]
+    if role:
+        out.append(f"ai-strike: ROLE t=0.000 plane={plane} role={role}")
+    out.append("ai-strike: BAY t=2.400 state=open bay=0.95")
+    out.append(
+        f"ai-strike: RELEASE t=3.858 n=1 weapon={weapon} station=0 alt_ft={alt} speed_kt=432 range_ft=21390 "
+        f"pass=1 aim_ft=0 inside=yes lead_ft=0 dive_deg=0 guided=Guiding spot_owner={owner} bay=1.00"
+    )
+    out.append("ai-strike: BAY t=5.800 state=shut bay=0.05")
+    out.append(f"ai-strike: IMPACT t=31.500 n=1 miss_ft={miss} at=1.0,2.0,3.0")
+    out.append("ai-strike: KILL t=31.500 victim=0x50000001 category=0x0400 target=yes")
+    if egress:
+        out.append("ai-strike: EGRESS t=43.942 range_ft=21466 alt_ft=5918")
+    if lost:
+        out.append("ai-strike: LOST t=44.000 reason=destroyed")
+    out.append(
+        f"ai-strike: summary t=51.5 ran_s=51.5 profile={profile} releases=1 impacts=1 kills=1 "
+        f"egress={'yes' if egress else 'no'} lost={'yes' if lost else 'no'} activity=Attacking "
+        f"target_hp={hp} closest_ft=15388 store_rounds_left=0"
+    )
+    out.append("ai-strike: done")
+    return "\n".join(out)
+
+
+class F117StrikeTests(unittest.TestCase):
+    """`ai-strike-f117` (F117-9): the AI F-117A's level pass, own-IRADS lase, bay release and egress."""
+
+    def both(self, own=None, wing=None):
+        return f117_run(**(own or {})) + "\n" + f117_run(**{"plane": 1, "role": "strike", **(wing or {})})
+
+    def test_the_level_pass_on_its_own_spot_passes(self):
+        self.assertEqual(s.f117_strike_problems(self.both()), [])
+
+    def test_two_runs_are_needed(self):
+        self.assertTrue(any("want 2" in p for p in s.f117_strike_problems(f117_run())))
+
+    def test_a_dive_or_popup_pass_or_another_altitude_fails(self):
+        for profile in ("dive", "popup"):
+            out = self.both(own=dict(profile=profile))
+            self.assertTrue(any("level pass only" in p or "5,000 ft" in p for p in s.f117_strike_problems(out)), profile)
+        self.assertTrue(any("5,000 ft" in p for p in s.f117_strike_problems(self.both(own=dict(alt=9000)))))
+
+    def test_another_store_or_another_aircrafts_spot_fails(self):
+        self.assertTrue(any("want a GBU-27" in p for p in s.f117_strike_problems(self.both(own=dict(weapon="MK82.JT")))))
+        self.assertTrue(any("own IRADS spot" in p for p in s.f117_strike_problems(self.both(own=dict(owner=1)))))
+
+    def test_a_missing_egress_or_a_loss_or_a_far_miss_fails(self):
+        self.assertTrue(any("EGRESS" in p for p in s.f117_strike_problems(self.both(own=dict(egress=False)))))
+        self.assertTrue(any("was lost" in p for p in s.f117_strike_problems(self.both(wing=dict(lost=True)))))
+        self.assertTrue(any("from the target" in p for p in s.f117_strike_problems(self.both(own=dict(miss=900.0)))))
+        self.assertTrue(any("unhurt" in p for p in s.f117_strike_problems(self.both(own=dict(hp="200/200")))))
+
+    def test_the_quick_mission_wingman_must_have_the_strike_role(self):
+        out = f117_run() + "\n" + f117_run(plane=1, role="cap")
+        self.assertTrue(any("want strike" in p for p in s.f117_strike_problems(out)))
+
+    def test_the_scenario_exists_and_is_in_the_ai_strike_family(self):
+        self.assertIn("ai-strike-f117", {sc.name for sc in s.scenarios()})
+        self.assertTrue(bs.family_matches("ai-strike", "ai-strike-f117"))
+
+
+
+B2_SETUP = (
+    "ai-strike: setup aircraft=B2 load={load} station={station} count=32 rounds=32 target=0x50000001 "
+    "target_at=999570,7,789571 hp=200 skill=1 profile=none handback=none order=none mode=none"
+)
+
+
+def b2_run(cells, alt=20000, spacing=0.25, kill=True, station=0, load="MK82.JT", egress=True, min_agl=20000):
+    """A B-2 driver run releasing from `cells` (right, up, forward), one every `spacing` seconds."""
+    out = [
+        B2_SETUP.format(load=load, station=station),
+        "ai-strike: PROFILE t=0.000 name=none requested=none note=chosen",
+        "ai-strike: start t=0.000 plane=0 range_ft=24304 alt_ft=20000 speed_kt=450",
+    ]
+    out.append("ai-strike: BAY t=78.000 state=open bay=0.95")
+    for n, (right, up, forward) in enumerate(cells, 1):
+        t = 79.35 + spacing * (n - 1)
+        out.append(f"ai-strike: ORIGIN t={t:.3f} n={n} station={station} right={right:.2f} up={up:.2f} forward={forward:.2f}")
+        out.append(f"ai-strike: RELEASE t={t:.3f} n={n} weapon={load} station={station} alt_ft={alt} speed_kt=311 "
+                   "range_ft=19500 pass=1 aim_ft=154 inside=yes lead_ft=2155 dive_deg=-0 bay=1.00")
+    out.append(f"ai-strike: BAY t={79.35 + spacing * len(cells) + 1.9:.3f} state=shut bay=0.05")
+    for n in range(1, len(cells) + 1):
+        out.append(f"ai-strike: IMPACT t={115.0 + n * 0.1:.3f} n={n} miss_ft=300.0 at=1.0,2.0,3.0")
+    kills = 1 if kill else 0
+    if kill:
+        out.append("ai-strike: KILL t=116.358 victim=0x50000001 category=0x0400 target=yes")
+    if egress:
+        out.append("ai-strike: EGRESS t=129.258 range_ft=6780 alt_ft=22166")
+    out.append(
+        f"ai-strike: summary t=149.267 ran_s=149.3 profile=level releases={len(cells)} impacts={len(cells)} "
+        f"kills={kills} egress={'yes' if egress else 'no'} lost=no activity=Attacking target_hp=0/200 "
+        f"closest_ft=615 store_rounds_left=24 min_agl_ft={min_agl}"
+    )
+    out.append("ai-strike: done")
+    return "\n".join(out)
+
+
+class B2Tests(unittest.TestCase):
+    """The B-2 strike checks (slice B2-9)."""
+
+    def test_the_grids_first_places_are_the_right_ones(self):
+        cells = s.b2_mk82_cells("left", 8)
+        self.assertEqual([round(c[0], 2) for c in cells[:4]], [-7.28, -3.38, -5.98, -4.68])
+        self.assertEqual({round(c[2], 2) for c in cells[:4]}, {10.44})
+        self.assertEqual({round(c[2], 2) for c in cells[4:8]}, {2.89})
+        self.assertEqual({round(c[1], 2) for c in cells}, {-2.95})
+        self.assertEqual(round(s.b2_mk82_cells("right", 1)[0][0], 2), 2.72)
+
+    def test_a_full_stick_from_the_grid_passes(self):
+        out = b2_run(s.b2_mk82_cells("left", 8))
+        self.assertEqual(s.b2_stick_problems(out), [])
+
+    def test_a_short_stick_two_bombs_from_one_place_or_a_wrong_cell_fails(self):
+        cells = s.b2_mk82_cells("left", 8)
+        self.assertTrue(any("want a stick of 8" in p for p in s.b2_stick_problems(b2_run(cells[:2]))))
+        same = [cells[0]] * 8
+        self.assertTrue(any("one place" in p for p in s.b2_stick_problems(b2_run(same))))
+        wrong = [(c[0] + 5.0, c[1], c[2]) for c in cells]
+        self.assertTrue(any("outside the left opening" in p or "grid's place" in p for p in s.b2_stick_problems(b2_run(wrong))))
+        slow = b2_run(cells, spacing=0.5)
+        self.assertTrue(any("0.25 s" in p for p in s.b2_stick_problems(slow)))
+        self.assertTrue(any("no EGRESS" in p for p in s.b2_stick_problems(b2_run(cells, egress=False))))
+
+    def test_a_low_release_fails_the_stick_and_the_climb_wants_a_floor(self):
+        cells = s.b2_mk82_cells("left", 8)
+        self.assertTrue(any("15,000" in p for p in s.b2_stick_problems(b2_run(cells, alt=9000))))
+        self.assertEqual(s.b2_climb_problems(b2_run(cells, alt=10059, min_agl=5000)), [])
+        self.assertTrue(any("under its floor" in p for p in s.b2_climb_problems(b2_run(cells, alt=5100, min_agl=5000))))
+        self.assertTrue(any("above the ground" in p for p in s.b2_climb_problems(b2_run(cells, alt=10059, min_agl=170))))
+
+    def test_the_paveway_leaves_the_first_place_of_its_row(self):
+        good = b2_run([(-7.28, -1.79, 6.67)], station=2, load="PAVEWA3.JT")
+        self.assertEqual(s.b2_paveway_problems(good), [])
+        bad = b2_run([(-7.28, -2.95, 10.44)], station=2, load="PAVEWA3.JT")
+        self.assertTrue(s.b2_paveway_problems(bad))
+        self.assertTrue(any("kill" in p for p in s.b2_paveway_problems(
+            b2_run([(-7.28, -1.79, 6.67)], station=2, load="PAVEWA3.JT", kill=False))))
+
+class BayDoorTests(unittest.TestCase):
+    """BMB-AI: an AI release from a bay waits for the doors and the doors close after."""
+
+    def run_of(self, release_bay="1.00", opened=0.2, shut=3.0):
+        return s.Run([
+            ("setup", {"aircraft": "F117"}),
+            ("BAY", {"t": str(opened), "state": "open", "bay": "0.95"}),
+            ("RELEASE", {"t": "1.0", "bay": release_bay}),
+            ("BAY", {"t": str(shut), "state": "shut", "bay": "0.05"}),
+        ])
+
+    def test_a_release_with_the_doors_open_passes(self):
+        self.assertEqual(s.bay_door_problems(self.run_of(), "x"), [])
+
+    def test_a_release_with_the_doors_shut_fails(self):
+        self.assertTrue(any("doors at 0.00" in p for p in s.bay_door_problems(self.run_of("0.00"), "x")))
+
+    def test_doors_that_open_after_the_release_fail(self):
+        self.assertTrue(any("after the first release" in p for p in s.bay_door_problems(self.run_of(opened=1.5), "x")))
+
+    def test_doors_that_never_shut_or_shut_too_soon_fail(self):
+        never = s.Run([line for line in self.run_of().lines if line[1].get("state") != "shut"])
+        self.assertTrue(any("never closed" in p for p in s.bay_door_problems(never, "x")))
+        self.assertTrue(any("shut 0.2 s" in p for p in s.bay_door_problems(self.run_of(shut=1.2), "x")))
+
+
+class B52Tests(unittest.TestCase):
+    """The B-52 strike checks (slice B52-9)."""
+
+    def stick(self, cells=None, **kwargs):
+        cells = s.b52_row3_cells(8) if cells is None else cells
+        out = b2_run(cells, station=2, **kwargs).replace("aircraft=B2", "aircraft=B52")
+        return out
+
+    def pylon(self, count=6, bay=False, **kwargs):
+        cells = []
+        for n in range(count):
+            out_ft = s.B52_BEAM_OUT_FT[n // 2 % 3]
+            cells.append(((-1.0 if n % 2 == 0 else 1.0) * out_ft, 2.43, s.B52_PYLON_FORWARD))
+        out = b2_run(cells, station=1, **kwargs).replace("aircraft=B2", "aircraft=B52")
+        if not bay:
+            out = "\n".join(line for line in out.splitlines() if "BAY t=" not in line).replace("bay=1.00", "bay=0.00")
+        return out
+
+    def test_the_rows_first_places_are_the_right_ones(self):
+        cells = s.b52_row3_cells(9)
+        self.assertEqual([c[0] for c in cells[:4]], [-1.95, 1.95, -0.65, 0.65])
+        self.assertEqual({c[2] for c in cells}, {13.87})
+        self.assertEqual([round(c[1], 2) for c in cells[::4]], [-5.29, -3.98, -2.67])
+
+    def test_a_full_stick_from_the_forward_row_passes(self):
+        self.assertEqual(s.b52_stick_problems(self.stick()), [])
+        quick = self.stick().replace("PROFILE t=0.000 name=none", "ROLE t=0.000 plane=1 role=strike\nai-strike: PROFILE t=0.000 name=none")
+        self.assertEqual(s.b52_quick_wing_problems(quick), [])
+        self.assertTrue(any("role" in p for p in s.b52_quick_wing_problems(self.stick())))
+
+    def test_a_short_stick_a_wrong_cell_a_shut_door_or_the_wrong_row_fails(self):
+        cells = s.b52_row3_cells(8)
+        self.assertTrue(any("stick of 8" in p for p in s.b52_stick_problems(self.stick(cells[:2]))))
+        self.assertTrue(any("one place" in p for p in s.b52_stick_problems(self.stick([cells[0]] * 8))))
+        wrong = [(c[0] + 3.0, c[1], c[2]) for c in cells]
+        self.assertTrue(any("row's place" in p for p in s.b52_stick_problems(self.stick(wrong))))
+        shut = self.stick().replace("bay=1.00", "bay=0.00")
+        self.assertTrue(any("doors at 0.00" in p for p in s.b52_stick_problems(shut)))
+        other_row = b2_run(cells, station=3).replace("aircraft=B2", "aircraft=B52")
+        self.assertTrue(any("forward bay row" in p for p in s.b52_stick_problems(other_row)))
+        self.assertTrue(any("B52" in p for p in s.b52_stick_problems(b2_run(cells, station=2))))
+
+    def test_the_pylon_stick_alternates_the_beams_with_the_doors_shut(self):
+        self.assertEqual(s.b52_pylon_problems(self.pylon()), [])
+        self.assertTrue(any("doors moved" in p for p in s.b52_pylon_problems(self.pylon(bay=True))))
+        self.assertTrue(any("stick of 6" in p for p in s.b52_pylon_problems(self.pylon(count=2))))
+        swapped = self.pylon().replace("right=-15.96", "right=15.96", 1)
+        self.assertTrue(any("beam's place" in p or "one place" in p for p in s.b52_pylon_problems(swapped)))
+
+    def test_the_harpoon_run_wants_one_a_wing_and_the_ship_destroyed(self):
+        def harpoon(kill=True, rights=(-17.33, 17.33), bay=False):
+            lines = [
+                "ai-strike: setup aircraft=B52 load=AGM84E.JT station=1 count=2 rounds=2 target=0x50000003 name=Krivak "
+                "target_at=1,2,3 hp=500 skill=1 profile=none handback=none order=none mode=none",
+                "ai-strike: PROFILE t=0.000 name=none requested=none note=chosen",
+                "ai-strike: start t=0.000 plane=0 range_ft=91140 alt_ft=20000 speed_kt=450",
+            ]
+            for n, right in enumerate(rights, 1):
+                lines.append(f"ai-strike: ORIGIN t=0.017 n={n} station=1 right={right} up=2.32 forward=10.33")
+                lines.append(f"ai-strike: RELEASE t=0.017 n={n} weapon=AGM84E.JT station=1 alt_ft=20000 speed_kt=449 "
+                             f"range_ft=91127 pass={n} aim_ft=0 inside=yes lead_ft=0 dive_deg=0 bay={'1.00' if bay else '0.00'}")
+            for n in range(1, len(rights) + 1):
+                lines.append(f"ai-strike: IMPACT t=29.333 n={n} miss_ft=96.3 at=1,2,3")
+            if kill:
+                lines.append("ai-strike: KILL t=29.333 victim=0x50000003 category=0x2000 target=yes")
+            lines.append("ai-strike: summary t=60.000 ran_s=60.0 profile=level releases=2 impacts=2 kills=1 egress=no "
+                         "lost=no activity=Attacking target_hp=0/500 closest_ft=1889 store_rounds_left=0")
+            lines.append("ai-strike: done")
+            return "\n".join(lines)
+
+        self.assertEqual(s.b52_antiship_problems(harpoon()), [])
+        self.assertTrue(any("not destroyed" in p for p in s.b52_antiship_problems(harpoon(kill=False))))
+        self.assertTrue(any("one a wing" in p for p in s.b52_antiship_problems(harpoon(rights=(-17.33, -17.33)))))
+        self.assertTrue(any("doors moved" in p for p in s.b52_antiship_problems(harpoon(bay=True))))
+
+
+class Tu160Tests(unittest.TestCase):
+    """The Tu-160 strike checks (slice T160-9)."""
+
+    def aft(self, **kwargs):
+        cells = [(c, 0.72, f) for f in s.TU160_AFT_ROWS for c in s.TU160_AFT_COLUMNS][:6]
+        return b2_run(cells, station=1, **kwargs).replace("aircraft=B2", "aircraft=Tu160")
+
+    def as16(self, target="0x50000003", hp="0/500", kills=1, rights=(-1.59, -1.59), bay="1.00", range_ft=27509):
+        lines = [
+            f"ai-strike: setup aircraft=Tu160 load=AS16.JT station=0 count=6 rounds=6 target={target} name=Krivak "
+            "target_at=1,2,3 hp=500 skill=1 profile=none handback=none order=none mode=none",
+            "ai-strike: PROFILE t=0.000 name=none requested=none note=chosen",
+            "ai-strike: start t=0.000 plane=0 range_ft=91140 alt_ft=20000 speed_kt=450",
+            "ai-strike: BAY t=92.008 state=open bay=0.96",
+        ]
+        for n, right in enumerate(rights, 1):
+            lines.append(f"ai-strike: ORIGIN t=92.850 n={n} station=0 right={right} up=-1.09 forward=38.61")
+            lines.append(f"ai-strike: RELEASE t=92.850 n={n} weapon=AS16.JT station=0 alt_ft=20000 speed_kt=366 "
+                         f"range_ft={range_ft} pass=1 aim_ft=0 inside=yes lead_ft=0 dive_deg=-0 bay={bay}")
+        lines.append("ai-strike: BAY t=94.800 state=shut bay=0.04")
+        for n in range(len(rights)):
+            lines.append(f"ai-strike: IMPACT t=109.025 n={n + 1} miss_ft=47.3 at=1,2,3")
+        if kills:
+            lines.append(f"ai-strike: KILL t=109.025 victim={target} category=0x2000 target=yes")
+        lines.append(f"ai-strike: summary t=115.000 ran_s=115.0 profile=level releases={len(rights)} impacts={len(rights)} kills={kills} "
+                     f"egress=no lost=no activity=Defending target_hp={hp} closest_ft=14198 store_rounds_left=5 min_agl_ft=19142")
+        lines.append("ai-strike: done")
+        return "\n".join(lines)
+
+    def test_the_scenarios_exist(self):
+        names = {sc.name for sc in s.scenarios()}
+        for name in ("ai-strike-tu160-stick", "ai-strike-tu160-stick-12nm", "ai-strike-tu160-stick-12nm-factory", "ai-strike-tu160-aft", "ai-strike-tu160-quick-wing",
+                     "ai-strike-tu160-as16-tank", "ai-strike-tu160-antiship"):
+            self.assertIn(name, names)
+            self.assertTrue(bs.family_matches("ai-strike", name))
+
+    def test_the_aft_row_wants_its_own_places_and_station(self):
+        self.assertEqual(s.tu160_aft_problems(self.aft()), [])
+        self.assertTrue(any("row 1" in p for p in s.tu160_aft_problems(self.aft().replace("station=1 right", "station=0 right"))))
+        wrong = self.aft().replace("up=0.72", "up=-1.95", 1)
+        self.assertTrue(any("grid's place" in p for p in s.tu160_aft_problems(wrong)))
+
+    def test_the_as16_shot_wants_the_missiles_the_ship_needs_a_stand_off_range_and_a_kill(self):
+        # Since FOLLOW-THROUGH (2026-12-27): two AS-16, what the Krivak needs, and it is destroyed.
+        self.assertEqual(s.tu160_antiship_problems(self.as16()), [])
+        self.assertTrue(any("unhurt" in p for p in s.tu160_antiship_problems(self.as16(hp="500/500", kills=0))))
+        self.assertTrue(any("not destroyed" in p for p in s.tu160_antiship_problems(self.as16(hp="150/500", kills=0))))
+        self.assertTrue(any("want 2 AS16.JT" in p for p in s.tu160_antiship_problems(self.as16(rights=(-1.59,)))))
+        self.assertTrue(any("want 2 AS16.JT" in p for p in s.tu160_antiship_problems(self.as16(rights=(-1.59,) * 3))))
+        self.assertTrue(any("stand-off" in p for p in s.tu160_antiship_problems(self.as16(range_ft=9000))))
+        self.assertTrue(any("doors" in p for p in s.tu160_antiship_problems(self.as16(bay="0.20"))))
+        tank = self.as16(target="0x50000001", hp="0/200", kills=1, rights=(-1.59,))
+        self.assertEqual(s.tu160_as16_tank_problems(tank), [])
+        alive = self.as16(target="0x50000001", hp="1/200", kills=0, rights=(-1.59,))
+        self.assertTrue(any("not destroyed" in p for p in s.tu160_as16_tank_problems(alive)))
+
+
+def f111_run(station, *, bay=False, releases=1, kill=True, laser=False, load="MK82.JT", cell=None, alt=5001,
+             profile="level", lost=False):
+    """An AI F-111F run on the Ukraine column: `releases` bombs from `station`'s cell (F111-9)."""
+    weapon, right, up, forward = s.F111_CELLS[station]
+    right, up, forward = cell or (right, up, forward)
+    weapon = load if load != "MK82.JT" else weapon
+    out = [
+        f"ai-strike: setup aircraft=F111 load={weapon} station={station} count=2 rounds=2 target=0x50000001 name=T-90 "
+        "target_at=1,2,3 hp=200 skill=1 profile=none handback=none order=none mode=none",
+        "ai-strike: PROFILE t=0.000 name=none requested=none note=chosen",
+        "ai-strike: start t=0.000 plane=0 range_ft=24304 alt_ft=5000 speed_kt=450",
+        f"ai-strike: PROFILE t=0.008 name={profile}",
+    ]
+    if laser:
+        out.append("ai-strike: LASER t=0.025 plane=0 state=Lasing mask=none range_ft=24798")
+    if bay:
+        out.append("ai-strike: BAY t=15.708 state=open bay=0.96")
+    for n in range(1, releases + 1):
+        out.append(f"ai-strike: ORIGIN t=16.225 n={n} station={station} right={right:.2f} up={up:.2f} forward={forward:.2f}")
+        out.append(f"ai-strike: RELEASE t=16.225 n={n} weapon={weapon} station={station} alt_ft={alt} speed_kt=394 "
+                   f"range_ft=12210 pass=1 aim_ft=154 inside=yes lead_ft=900 dive_deg=-0 "
+                   f"guided={'Guiding' if laser else 'Unguided'} spot_owner={0 if laser else 255} "
+                   f"bay={'1.00' if bay else '0.00'}")
+    if bay:
+        out.append("ai-strike: BAY t=18.175 state=shut bay=0.04")
+    out.append("ai-strike: IMPACT t=34.183 n=1 miss_ft=100.0 at=1,2,3")
+    if kill:
+        out.append("ai-strike: KILL t=34.183 victim=0x50000001 category=0x0400 target=yes")
+    if lost:
+        out.append("ai-strike: LOST t=40.000 reason=destroyed crashed=yes")
+    else:
+        out.append("ai-strike: EGRESS t=40.983 range_ft=6589 alt_ft=7480")
+    out.append(
+        f"ai-strike: summary t=60.992 ran_s=61.0 profile=level releases={releases} impacts=1 kills={1 if kill else 0} "
+        f"egress={'no' if lost else 'yes'} lost={'yes' if lost else 'no'} activity=Attacking target_hp=0/200 closest_ft=508 "
+        "store_rounds_left=1"
+    )
+    out.append("ai-strike: done")
+    return "\n".join(out)
+
+
+class F111Tests(unittest.TestCase):
+    """The F-111F strike checks (slice F111-9)."""
+
+    def test_the_cells_are_the_held_wings(self):
+        # The inner row 5 and the outer row 7 are the human's own held cells at 650 knots (a2g-release-origin-f111).
+        self.assertEqual(s.F111_CELLS[0][1:], (-8.41, -0.50, 2.22))
+        self.assertEqual(s.F111_CELLS[2][1:], (-15.28, -0.35, -0.08))
+
+    def test_each_station_flies_from_its_cell(self):
+        self.assertEqual(s.f111_laser_problems(f111_run(0, laser=True, load="GBU28.JT")), [])
+        three = "\n".join(f111_run(station) for station in (1, 2, 3))
+        self.assertEqual(s.f111_pylon_problems(three), [])
+        self.assertEqual(s.f111_bay_problems(f111_run(4, bay=True)), [])
+
+    def test_a_wing_not_held_a_second_bomb_a_moved_door_or_a_lost_aircraft_fails(self):
+        free = f111_run(2, cell=(-15.28, -0.35, -1.20))
+        self.assertTrue(any("held wing's cell" in p for p in s.f111_cell_problems(s.parse_runs(free)[0], "x", 2)))
+        two = f111_run(2, releases=2)
+        problems = s.f111_run_problems(s.parse_runs(two)[0], "x", 2, bay=False)
+        self.assertTrue(any("Attack class" in p for p in problems), problems)
+        doors = f111_run(2).replace("bay=0.00", "bay=1.00")
+        self.assertTrue(any("doors moved" in p for p in s.f111_run_problems(s.parse_runs(doors)[0], "x", 2, bay=False)))
+        shut = f111_run(4, bay=True).replace("bay=1.00", "bay=0.00")
+        self.assertTrue(any("doors at 0.00" in p for p in s.f111_bay_problems(shut)))
+        lost = f111_run(2, lost=True)
+        self.assertTrue(any("lost" in p for p in s.f111_run_problems(s.parse_runs(lost)[0], "x", 2, bay=False)))
+        low = f111_run(2, alt=800)
+        self.assertTrue(any("level pass" in p for p in s.f111_run_problems(s.parse_runs(low)[0], "x", 2, bay=False)))
+
+    def test_a_laser_bomb_wants_the_pod_to_lase_and_the_tank_to_die(self):
+        text = f111_run(0, laser=True, load="GBU28.JT")
+        self.assertTrue(any("never lased" in p for p in s.f111_laser_problems(text.replace("state=Lasing", "state=Ready"))))
+        self.assertTrue(any("killed nothing" in p for p in s.f111_laser_problems(f111_run(0, laser=True, load="GBU28.JT", kill=False))))
+        self.assertTrue(any("Unguided" in p or "guiding" in p for p in s.f111_laser_problems(f111_run(0, load="GBU28.JT"))))
+
+    def test_the_wrong_row_fails(self):
+        self.assertTrue(any("from station" in p for p in s.f111_laser_problems(f111_run(1, laser=True, load="GBU28.JT"))))
+
+    def test_the_harpoon_run_wants_one_a_wing_and_the_ship_destroyed(self):
+        def harpoon(kill=True, rights=(-15.28, 15.28), bay=False):
+            lines = [
+                "ai-strike: setup aircraft=F111 load=AGM84E.JT station=2 count=2 rounds=2 target=0x50000003 name=Krivak "
+                "target_at=1,2,3 hp=500 skill=1 profile=none handback=none order=none mode=none",
+                "ai-strike: PROFILE t=0.000 name=none requested=none note=chosen",
+                "ai-strike: start t=0.000 plane=0 range_ft=91140 alt_ft=20000 speed_kt=450",
+            ]
+            for n, right in enumerate(rights, 1):
+                lines.append(f"ai-strike: ORIGIN t=0.017 n={n} station=2 right={right} up=-0.46 forward=-0.08")
+                lines.append(f"ai-strike: RELEASE t=0.017 n={n} weapon=AGM84E.JT station=2 alt_ft=20000 speed_kt=449 "
+                             f"range_ft=91127 pass={n} aim_ft=0 inside=yes lead_ft=0 dive_deg=0 bay={'1.00' if bay else '0.00'}")
+            for n in range(1, len(rights) + 1):
+                lines.append(f"ai-strike: IMPACT t=29.333 n={n} miss_ft=96.3 at=1,2,3")
+            if kill:
+                lines.append("ai-strike: KILL t=29.333 victim=0x50000003 category=0x2000 target=yes")
+            lines.append("ai-strike: summary t=60.000 ran_s=60.0 profile=straight releases=2 impacts=2 kills=1 egress=no "
+                         "lost=no activity=Attacking target_hp=0/500 closest_ft=1889 store_rounds_left=0")
+            lines.append("ai-strike: done")
+            return "\n".join(lines)
+
+        self.assertEqual(s.f111_antiship_problems(harpoon()), [])
+        self.assertTrue(any("not destroyed" in p for p in s.f111_antiship_problems(harpoon(kill=False))))
+        self.assertTrue(any("one a wing" in p for p in s.f111_antiship_problems(harpoon(rights=(-15.28, -15.28)))))
+        self.assertTrue(any("doors moved" in p for p in s.f111_antiship_problems(harpoon(bay=True))))
+
+    def test_the_quick_wing_flies_the_six_pack_in_the_laydown(self):
+        lines = [
+            "ai-strike: setup aircraft=F111 load=GBU28.JT station=0 count=2 rounds=2 target=0x50000001 name=T-90 "
+            "target_at=1,2,3 hp=200 skill=1 profile=none handback=none order=none mode=none",
+            "ai-strike: PROFILE t=0.000 name=none requested=none note=quick-wing",
+            "ai-strike: ROLE t=0.000 plane=1 role=strike",
+            "ai-strike: start t=0.000 plane=1 range_ft=45322 alt_ft=5000 speed_kt=450",
+            "ai-strike: PROFILE t=0.008 name=laydown",
+        ]
+        for n in range(1, 7):
+            lines.append(f"ai-strike: RELEASE t=26.283 n={n} weapon=MK82P.JT station=1 alt_ft=1308 speed_kt=483 "
+                         "range_ft=4911 pass=1 aim_ft=152 inside=yes lead_ft=430 dive_deg=5 bay=0.00")
+        for n in range(1, 7):
+            lines.append(f"ai-strike: IMPACT t=34.283 n={n} miss_ft=300.0 at=1,2,3")
+        lines += [
+            "ai-strike: KILL t=34.450 victim=0x50000001 category=0x0400 target=yes",
+            "ai-strike: EGRESS t=40.367 range_ft=6679 alt_ft=2781",
+            "ai-strike: summary t=60.375 ran_s=60.4 profile=laydown releases=6 impacts=6 kills=1 egress=yes lost=no "
+            "activity=Attacking target_hp=0/200 closest_ft=599 store_rounds_left=1",
+            "ai-strike: done",
+        ]
+        text = "\n".join(lines)
+        self.assertEqual(s.f111_quick_wing_problems(text), [])
+        self.assertTrue(any("role" in p for p in s.f111_quick_wing_problems(text.replace("role=strike", "role=cap"))))
+        self.assertTrue(any("six MK82P" in p for p in s.f111_quick_wing_problems(text.replace("station=1", "station=3", 1))))
+        self.assertTrue(any("laydown" in p for p in s.f111_quick_wing_problems(text.replace("name=laydown", "name=level"))))
+
+    def test_the_maverick_run_wants_the_outer_cell_and_the_kill(self):
+        out = f111_run(2, load="AGM65G.JT", cell=(-16.13, -0.40, -0.08))
+        self.assertEqual(s.f111_maverick_problems(out), [])
+        self.assertTrue(any("held cell" in p for p in s.f111_maverick_problems(f111_run(2, load="AGM65G.JT"))))
+        self.assertTrue(any("not destroyed" in p for p in s.f111_maverick_problems(f111_run(2, load="AGM65G.JT", cell=(-16.13, -0.40, -0.08), kill=False))))
+
+    def test_the_scenarios_exist(self):
+        names = {sc.name for sc in s.scenarios()}
+        for name in ("ai-strike-f111-laser", "ai-strike-f111-pylon", "ai-strike-f111-bay", "ai-strike-f111-maverick",
+                     "ai-strike-f111-antiship", "ai-strike-f111-quick-wing"):
+            self.assertIn(name, names)
+
+
+class Tu26Tests(unittest.TestCase):
+    """The Tu-26 strike checks (slice T26-9)."""
+
+    def pylon(self, count=6, bay=False, outs=(11.33, 12.02, 10.64), **kwargs):
+        cells = [((-1.0 if n % 2 == 0 else 1.0) * outs[n // 2 % 3], -4.12, 4.33) for n in range(count)]
+        out = b2_run(cells, station=2, **kwargs).replace("aircraft=B2", "aircraft=Tu26")
+        if not bay:
+            out = "\n".join(line for line in out.splitlines() if "BAY t=" not in line).replace("bay=1.00", "bay=0.00")
+        return out
+
+    def test_a_glove_stick_alternates_the_gloves_with_the_doors_shut(self):
+        self.assertEqual(s.tu26_pylon_problems(self.pylon()), [])
+        self.assertTrue(any("doors moved" in p for p in s.tu26_pylon_problems(self.pylon(bay=True))))
+        self.assertTrue(any("want 6" in p for p in s.tu26_pylon_problems(self.pylon(count=2))))
+        self.assertTrue(any("want left" in p for p in s.tu26_pylon_problems(self.pylon(outs=(-11.33, 12.02, 10.64)))))
+        self.assertTrue(any("ft out, want" in p for p in s.tu26_pylon_problems(self.pylon(outs=(11.33, 14.0, 10.64)))))
+        self.assertTrue(any("Tu26" in p for p in s.tu26_pylon_problems(b2_run([(-11.33, -4.12, 4.33)] * 6, station=2))))
+
+    def test_the_quick_wing_flies_the_bay_stick_with_the_strike_role(self):
+        cells = s.TU26_MK82_CELLS
+        stick = b2_run(cells, station=4).replace("aircraft=B2", "aircraft=Tu26")
+        self.assertEqual(s.tu26_stick_problems(stick), [])
+        quick = stick.replace("PROFILE t=0.000 name=none", "ROLE t=0.000 plane=1 role=strike\nai-strike: PROFILE t=0.000 name=none")
+        self.assertEqual(s.tu26_quick_wing_problems(quick), [])
+        self.assertTrue(any("role" in p for p in s.tu26_quick_wing_problems(stick)))
+
+    def test_the_harpoon_run_wants_one_a_glove_and_the_ship_destroyed(self):
+        def harpoon(kill=True, rights=(-11.33, 11.33), bay=False):
+            lines = [
+                "ai-strike: setup aircraft=Tu26 load=AGM84E.JT station=2 count=2 rounds=2 target=0x50000003 name=Krivak "
+                "target_at=1,2,3 hp=500 skill=1 profile=none handback=none order=none mode=none",
+                "ai-strike: PROFILE t=0.000 name=none requested=none note=chosen",
+                "ai-strike: start t=0.000 plane=0 range_ft=91140 alt_ft=20000 speed_kt=450",
+            ]
+            for n, right in enumerate(rights, 1):
+                lines.append(f"ai-strike: ORIGIN t=0.017 n={n} station=2 right={right} up=-4.23 forward=4.33")
+                lines.append(f"ai-strike: RELEASE t=0.017 n={n} weapon=AGM84E.JT station=2 alt_ft=20000 speed_kt=449 "
+                             f"range_ft=91127 pass={n} aim_ft=0 inside=yes lead_ft=0 dive_deg=0 bay={'1.00' if bay else '0.00'}")
+            for n in range(1, len(rights) + 1):
+                lines.append(f"ai-strike: IMPACT t=29.333 n={n} miss_ft=96.3 at=1,2,3")
+            if kill:
+                lines.append("ai-strike: KILL t=29.333 victim=0x50000003 category=0x2000 target=yes")
+            lines.append("ai-strike: summary t=60.000 ran_s=60.0 profile=level releases=2 impacts=2 kills=1 egress=no "
+                         "lost=no activity=Attacking target_hp=0/500 closest_ft=1889 store_rounds_left=0")
+            lines.append("ai-strike: done")
+            return "\n".join(lines)
+
+        self.assertEqual(s.tu26_antiship_problems(harpoon()), [])
+        self.assertTrue(any("not destroyed" in p for p in s.tu26_antiship_problems(harpoon(kill=False))))
+        self.assertTrue(any("want left" in p or "want right" in p for p in s.tu26_antiship_problems(harpoon(rights=(-11.33, -11.33)))))
+        self.assertTrue(any("doors moved" in p for p in s.tu26_antiship_problems(harpoon(bay=True))))
+
+    def test_the_scenarios_exist(self):
+        names = {sc.name for sc in s.scenarios()}
+        for name in ("ai-strike-tu26-stick", "ai-strike-tu26-pylon", "ai-strike-tu26-quick-wing", "ai-strike-tu26-antiship"):
+            self.assertIn(name, names)
+
+
+class Tu95Tests(unittest.TestCase):
+    """The Tu-95 strike checks (slice T95-9)."""
+
+    def stick(self, cells=None, **kwargs):
+        cells = s.tu95_bay_cells(6) if cells is None else cells
+        return b2_run(cells, station=3, **kwargs).replace("aircraft=B2", "aircraft=Tu95")
+
+    def test_the_bay_rows_first_places_are_the_right_ones(self):
+        cells = s.tu95_bay_cells(6)
+        self.assertEqual([c[0] for c in cells], [-1.95, 1.95, -0.65, 0.65, -1.95, 1.95])
+        self.assertEqual([c[2] for c in cells], [16.19] * 4 + [8.64] * 2)
+        self.assertEqual({c[1] for c in cells}, {-2.98})
+
+    def test_a_full_bay_stick_passes_and_a_quick_wing_wants_the_strike_role(self):
+        self.assertEqual(s.tu95_stick_problems(self.stick()), [])
+        quick = self.stick().replace("PROFILE t=0.000 name=none", "ROLE t=0.000 plane=1 role=strike\nai-strike: PROFILE t=0.000 name=none")
+        self.assertEqual(s.tu95_quick_wing_problems(quick), [])
+        self.assertTrue(any("role" in p for p in s.tu95_quick_wing_problems(self.stick())))
+
+    def test_a_short_stick_a_wrong_cell_a_shut_door_or_the_wrong_row_fails(self):
+        cells = s.tu95_bay_cells(6)
+        self.assertTrue(any("stick of 6" in p for p in s.tu95_stick_problems(self.stick(cells[:2]))))
+        self.assertTrue(any("one place" in p for p in s.tu95_stick_problems(self.stick([cells[0]] * 6))))
+        wrong = [(c[0] + 3.0, c[1], c[2]) for c in cells]
+        self.assertTrue(any("row's place" in p for p in s.tu95_stick_problems(self.stick(wrong))))
+        shut = self.stick().replace("bay=1.00", "bay=0.00")
+        self.assertTrue(any("doors at 0.00" in p for p in s.tu95_stick_problems(shut)))
+        other_row = b2_run(cells, station=4).replace("aircraft=B2", "aircraft=Tu95")
+        self.assertTrue(any("bay row (3)" in p for p in s.tu95_stick_problems(other_row)))
+        self.assertTrue(any("Tu95" in p for p in s.tu95_stick_problems(b2_run(cells, station=3))))
+
+    def test_the_antiship_runs_want_a_radar_missile_pick_a_stand_off_release_and_a_hit(self):
+        # Since FOLLOW-THROUGH (2026-12-27): two AS-16 (what the Krivak needs) and the Krivak destroyed.
+        def run(station="3", aircraft="Tu95", release=True, bay=None, lost=False, kind="RadarAgm", hp="0/500",
+                range_ft=27488, cell=None, impacts=2, rounds=2):
+            bay = station == "3" if bay is None and aircraft == "Tu95" else bool(bay)
+            cell = cell or {"3": (-1.59, -2.12, 8.64), "4": (-12.00, -0.58, 9.00)}.get(station, (-6.33, -4.91, 9.67))
+            lines = [
+                f"ai-strike: setup aircraft={aircraft} load=AS16.JT station={station} count=2 rounds=2 "
+                "target=0x50000003 name=Krivak target_at=1,2,3 hp=500 skill=1 profile=none handback=none "
+                "order=none mode=none",
+                "ai-strike: PROFILE t=0.000 name=none requested=none note=chosen",
+                "ai-strike: start t=0.000 plane=0 range_ft=91140 alt_ft=20000 speed_kt=450",
+                f"ai-strike: SELECTION t=0.008 target=0x50000003 station={station} kind={kind} side=2 class=0x2000 name=Krivak",
+            ]
+            if bay:
+                lines.append("ai-strike: BAY t=107.492 state=open bay=0.96")
+            for n in range(rounds if release else 0):
+                lines.append(f"ai-strike: ORIGIN t=108.375 n={n + 1} station={station} right={cell[0]} up={cell[1]} forward={cell[2]}")
+                lines.append(f"ai-strike: RELEASE t=108.375 n={n + 1} weapon=AS16.JT station={station} alt_ft=20000 speed_kt=279 "
+                             f"range_ft={range_ft} pass=1 aim_ft=0 inside=yes lead_ft=0 dive_deg=-0 bay={'1.00' if bay else '0.00'}")
+            if bay:
+                lines.append("ai-strike: BAY t=110.325 state=shut bay=0.04")
+            for n in range(impacts):
+                lines.append(f"ai-strike: IMPACT t=124.867 n={n + 1} miss_ft=47.7 at=1,2,3")
+            kills = int(hp.startswith("0/"))
+            if kills:
+                lines.append("ai-strike: KILL t=124.867 victim=0x50000003 category=0x2000 target=yes")
+            if lost:
+                lines.append("ai-strike: LOST t=130.000 reason=destroyed crashed=yes")
+            lines.append(f"ai-strike: summary t=135.000 ran_s=135.0 profile=level releases={rounds if release else 0} impacts={impacts} "
+                         f"kills={kills} egress=no lost={'yes' if lost else 'no'} activity=Defending target_hp={hp} closest_ft=13507 "
+                         "store_rounds_left=1")
+            lines.append("ai-strike: done")
+            return "\n".join(lines)
+
+        check1, check2 = s.tu95_antiship_problems("3"), s.tu95_antiship_problems("4")
+        self.assertEqual(check1(run()), [])
+        self.assertEqual(check2(run("4")), [])
+        self.assertTrue(any("releases []" in p for p in check1(run(release=False, impacts=0))))
+        self.assertTrue(any("never opened" in p for p in check1(run(bay=False)) ))
+        self.assertTrue(any("bay door moved" in p for p in check2(run("4", bay=True))))
+        self.assertTrue(any("was lost" in p for p in check1(run(lost=True))))
+        self.assertTrue(any("RadarAgm" in p for p in check1(run(kind="Bomb"))))
+        self.assertTrue(any("station 4" in p for p in check2(run("3"))))
+        self.assertTrue(any("stand-off" in p for p in check1(run(range_ft=9000))))
+        self.assertTrue(any("unhurt" in p for p in check1(run(hp="500/500"))))
+        self.assertTrue(any("not destroyed" in p for p in check1(run(hp="150/500"))))
+        self.assertTrue(any("want 2 AS16.JT" in p for p in check1(run(rounds=1, impacts=1, hp="150/500"))))
+        self.assertTrue(any("cell is" in p for p in check1(run(cell=(0.0, 0.0, 0.0)))))
+        # The Tu-26's own AS-16 (intake row, no doors).
+        self.assertEqual(s.tu26_as16_problems(run("1", aircraft="Tu26", cell=(-6.33, -4.91, 9.67))), [])
+        self.assertTrue(any("Tu26" in p for p in s.tu26_as16_problems(run("1", aircraft="Tu95", cell=(-6.33, -4.91, 9.67)))))
+        names = {sc.name for sc in s.scenarios()}
+        for name in ("ai-strike-tu95-antiship", "ai-strike-tu95-antiship-beams", "ai-strike-tu26-as16"):
+            self.assertIn(name, names)
+
+
+def su34_run(weapon="MK82.JT", station=1, cell=(-4.50, -3.46, 6.15), alt=5004, miss=420.5, guided=False,
+             spot_owner="0", bay=False, egress=True, lost=False, kill=False, role=None, kind="Bomb", count=1,
+             rights=None, victim="0x50000001", aircraft="Su34", target="0x50000001", hp="170/200"):
+    """One Su-34 driver run in the driver's own format (slice SU34-9)."""
+    out = [
+        f"ai-strike: setup aircraft={aircraft} load={weapon} station={station} count=4 rounds=4 target={target} "
+        "name=T-90 target_at=1,2,3 hp=200 skill=1 profile=none handback=none order=none mode=none",
+        "ai-strike: PROFILE t=0.000 name=none requested=none note=chosen",
+        "ai-strike: start t=0.000 plane=0 range_ft=24304 alt_ft=5000 speed_kt=450",
+    ]
+    if role:
+        out.append(f"ai-strike: ROLE t=0.000 plane=1 role={role}")
+    out.append("ai-strike: PROFILE t=0.008 name=level")
+    out.append(f"ai-strike: SELECTION t=0.008 target={target} station={station} kind={kind} side=2 class=0x0400 name=T-90")
+    if bay:
+        out.append("ai-strike: BAY t=15.000 state=open bay=0.95")
+    for n in range(1, count + 1):
+        right, up, forward = cell
+        if rights:
+            right = rights[n - 1]
+        out.append(f"ai-strike: ORIGIN t=16.050 n={n} station={station} right={right:.2f} up={up:.2f} forward={forward:.2f}")
+        extra = f" guided=Guiding spot_owner={spot_owner}" if guided else ""
+        out.append(f"ai-strike: RELEASE t=16.050 n={n} weapon={weapon} station={station} alt_ft={alt} speed_kt=402 "
+                   f"range_ft=12442 pass={n} aim_ft=154 inside=yes lead_ft=902 dive_deg=-0{extra} bay={'0.95' if bay else '0.00'}")
+    for n in range(1, count + 1):
+        out.append(f"ai-strike: IMPACT t=34.592 n={n} miss_ft={miss} at=1,2,3")
+    if kill:
+        out.append(f"ai-strike: KILL t=34.592 victim={victim} category=0x0400 target=yes")
+    if egress:
+        out.append("ai-strike: EGRESS t=39.667 range_ft=6580 alt_ft=7512")
+    if lost:
+        out.append("ai-strike: LOST t=45.000 reason=destroyed crashed=yes")
+    out.append(
+        f"ai-strike: summary t=59.675 ran_s=59.7 profile=level releases={count} impacts={count} kills={1 if kill else 0} "
+        f"egress={'yes' if egress else 'no'} lost={'yes' if lost else 'no'} activity=Attacking target_hp={hp} "
+        "closest_ft=499 store_rounds_left=3 min_agl_ft=5000"
+    )
+    out.append("ai-strike: done")
+    return "\n".join(out)
+
+
+class Su34Tests(unittest.TestCase):
+    """The Su-34 strike checks (slice SU34-9)."""
+
+    def bombs(self, **second):
+        return su34_run(station=1, cell=s.SU34_MK82_CELLS[1]) + "\n" + su34_run(
+            **{"station": 2, "cell": s.SU34_MK82_CELLS[2], **second}
+        )
+
+    def test_a_mk82_from_each_row_leaves_the_cell_a_humans_first_press_leaves_from(self):
+        self.assertEqual(s.su34_bombs_problems(self.bombs()), [])
+        self.assertTrue(any("first press" in p for p in s.su34_bombs_problems(self.bombs(cell=(-17.0, -1.78, -3.40)))))
+        self.assertTrue(any("bay door" in p for p in s.su34_bombs_problems(self.bombs(bay=True))))
+        self.assertTrue(any("EGRESS" in p for p in s.su34_bombs_problems(self.bombs(egress=False))))
+        self.assertTrue(any("500" in p or "at most" in p for p in s.su34_bombs_problems(self.bombs(alt=7000))))
+        self.assertTrue(any("Su34" in p or "Su-34" in p for p in s.su34_bombs_problems(self.bombs(aircraft="B52"))))
+        self.assertTrue(any("2 run" in p or "runs" in p for p in s.su34_bombs_problems(su34_run())))
+
+    def default_run(self, **kwargs):
+        args = dict(weapon="AS14.JT", station=1, cell=(-4.50, -2.05, 8.90), alt=5000, miss=0.5, guided=True, kind="Laser",
+                    kill=True, hp="0/200")
+        args.update(kwargs)
+        return su34_run(**args)
+
+    def test_the_default_load_run_wants_a_guided_laser_store_on_its_own_spot(self):
+        self.assertEqual(s.su34_default_problems(self.default_run()), [])
+        self.assertTrue(any("own" in p for p in s.su34_default_problems(self.default_run(spot_owner="1"))))
+        self.assertTrue(any("laser" in p for p in s.su34_default_problems(self.default_run(kind="Bomb"))))
+        self.assertTrue(any("want an AS-14" in p for p in s.su34_default_problems(self.default_run(weapon="MK82.JT"))))
+        self.assertTrue(any("unhurt" in p for p in s.su34_default_problems(self.default_run(hp="200/200"))))
+        self.assertTrue(any("ft from the target" in p for p in s.su34_default_problems(self.default_run(miss=900.0))))
+        self.assertTrue(any("lost" in p for p in s.su34_default_problems(self.default_run(lost=True))))
+
+    def test_the_quick_wing_run_wants_the_strike_role_and_the_default_as14(self):
+        run = self.default_run(role="strike", miss=49.7, spot_owner="1")
+        self.assertEqual(s.su34_quick_wing_problems(run), [])
+        self.assertTrue(any("role" in p for p in s.su34_quick_wing_problems(self.default_run(spot_owner="1"))))
+        self.assertTrue(any("role cap" in p for p in s.su34_quick_wing_problems(run.replace("role=strike", "role=cap"))))
+        self.assertTrue(any("wing's own" in p for p in s.su34_quick_wing_problems(self.default_run(role="strike", spot_owner="0"))))
+        self.assertTrue(any("destroyed nothing" in p for p in s.su34_quick_wing_problems(
+            self.default_run(role="strike", spot_owner="1", kill=False))))
+
+    def harpoons(self, **kwargs):
+        args = dict(weapon="AGM84E.JT", station=2, cell=(-18.0, -1.89, -3.40), rights=(-18.0, 18.0), count=2, miss=166.4,
+                    kill=True, victim=s.KRIVAK_ID, target=s.KRIVAK_ID, kind="Seeker", egress=False, alt=5000, hp="0/500")
+        args.update(kwargs)
+        return su34_run(**args)
+
+    def test_the_harpoon_run_wants_one_a_wing_and_the_ship_destroyed(self):
+        self.assertEqual(s.su34_antiship_problems(self.harpoons()), [])
+        self.assertTrue(any("not destroyed" in p for p in s.su34_antiship_problems(self.harpoons(kill=False))))
+        self.assertTrue(any("one a wing" in p for p in s.su34_antiship_problems(self.harpoons(rights=(-18.0, -18.0)))))
+        self.assertTrue(any("bay door" in p for p in s.su34_antiship_problems(self.harpoons(bay=True))))
+        self.assertTrue(any("pylon's cell" in p for p in s.su34_antiship_problems(self.harpoons(cell=(-18.0, -1.0, -3.40)))))
+        self.assertTrue(any("lost" in p for p in s.su34_antiship_problems(self.harpoons(lost=True))))
+        self.assertTrue(any("two AGM84E" in p for p in s.su34_antiship_problems(self.harpoons(station=1))))
+
+
+class StealthRingTests(unittest.TestCase):
+    """SAM-3 (2026-11-16): AI stealth aircraft size the threat rings by their own signature."""
+
+    @staticmethod
+    def run_text(aircraft, *, release=True, kill=True, lost=False, plan=None, near=None, doors=None,
+                 site="SA-6", ring=None, ecm=False, threat=None, shot=None):
+        lines = [f"ai-strike: setup aircraft={aircraft} load=AGM65G.JT station=0 count=1 rounds=1",
+                 f"ai-strike: SITE id=0x5000000f name={site} class=SAM hp=100 target_ft=4000 start_ft=89064"]
+        if threat is not None:
+            t, decision, ring_id = threat
+            lines.append(f"ai-strike: THREAT t={t} decision={decision} target=0x50000001 ring={ring_id} "
+                         "words=\"target defended, RTB\"")
+        if shot is not None:
+            lines.append(f"ai-strike: SHOT t={shot} site=0x5000000f range_ft=65483 known=yes")
+        if ecm:
+            lines.append("ai-strike: ECM t=0.000 failed=yes")
+        if ring is not None:
+            clean, planned, jammer = ring
+            lines.append(f"ai-strike: SITERING t=30.250 id=0x5000000f name={site} clean_ft={clean} "
+                         f"ring_ft={planned} jammer={jammer}")
+        if plan is not None:
+            lines.append(f"ai-strike: PLAN t=30.250 range_ft={plan} seconds=16.0 advance_ft=4000")
+        for sam in doors or ():
+            lines.append(f"ai-strike: BAY t=92.0 state=open bay=0.96 sam_ft={sam}")
+        if release:
+            lines.append("ai-strike: RELEASE t=93.0 n=1 weapon=AGM65G.JT station=0 range_ft=28289 bay=1.00")
+        if kill:
+            lines.append("ai-strike: KILL t=110.0 victim=0x50000001 category=0x0400 target=yes")
+        if lost:
+            lines.append("ai-strike: LOST t=95.0 reason=destroyed crashed=yes")
+        if near is not None:
+            lines.append(f"ai-strike: SITEPASS id=0x5000000f name={site} closest_ft={near}")
+        lines.append("ai-strike: summary t=120.0 ran_s=120.0")
+        lines.append("ai-strike: done")
+        return "\n".join(lines) + "\n"
+
+    def sa6_output(self, b2_near=28649, f117_near=21000, controls_release=False, plan_for_b52=False,
+                   b52_lost=False, threat=(35.258, "threat_home", "0x5000000f"), shot=40.25):
+        # Update SA6-ABORT (2026-12-19): the B-52 and F-15E call the target defended before the SA-6's
+        # first launch; the B-52 comes home, the F-15E may be lost.
+        return (
+            self.run_text("B2", plan=28461, near=b2_near, doors=[31000], ring=(18000, 10537, "yes"))
+            + self.run_text("F117", near=f117_near, ring=(18000, 18000, "no"))
+            + self.run_text("B52", release=controls_release, kill=False, lost=b52_lost, near=35603,
+                            plan=30000 if plan_for_b52 else None, threat=threat, shot=shot)
+            + self.run_text("F15E", release=False, kill=False, lost=True, near=45764, threat=threat, shot=shot)
+        )
+
+    def test_the_full_size_pair_call_the_target_defended_before_the_first_launch(self):
+        # SA6-ABORT (2026-12-19).
+        problems = s.stealth_sa6_problems(self.sa6_output(threat=None))
+        self.assertIn("B-52: no threat call, want 'target defended, RTB' on the SA-6", problems)
+        self.assertIn("F-15E: no threat call, want 'target defended, RTB' on the SA-6", problems)
+        late = s.stealth_sa6_problems(self.sa6_output(shot=30.0))
+        self.assertTrue(any("after the SA-6's first launch" in p for p in late))
+        wrong = s.stealth_sa6_problems(self.sa6_output(threat=(35.258, "threat_retarget", "0x5000000f")))
+        self.assertTrue(any("want threat_home" in p for p in wrong))
+        other = s.stealth_sa6_problems(self.sa6_output(threat=(35.258, "threat_home", "0x50000009")))
+        self.assertTrue(any("want threat_home on the SA-6" in p for p in other))
+        self.assertIn("B-52: lost after it aborted", s.stealth_sa6_problems(self.sa6_output(b52_lost=True)))
+
+    def test_the_stealth_pair_release_and_live_while_the_controls_cannot_plan(self):
+        self.assertEqual(s.stealth_sa6_problems(self.sa6_output()), [])
+
+    def test_a_b2_inside_its_own_ring_or_with_its_doors_open_inside_the_open_bay_ring_fails(self):
+        # Update RADAR-MERGE (2026-11-17): the B-2 plans with its jammed rings, 10,537 and 12,456 ft.
+        self.assertTrue(any("ring it plans with" in p for p in s.stealth_sa6_problems(self.sa6_output(b2_near=9000))))
+        out = self.sa6_output().replace("sam_ft=31000", "sam_ft=12000")
+        self.assertTrue(any("opened its doors" in p for p in s.stealth_sa6_problems(out)))
+
+    def test_the_b2_plans_with_its_jammer_and_the_f117_without(self):
+        # RADAR-MERGE (2026-11-17).
+        out = self.sa6_output().replace("ring_ft=10537 jammer=yes", "ring_ft=18000 jammer=no")
+        self.assertTrue(any("B-2: SA-6 ring" in p for p in s.stealth_sa6_problems(out)))
+        out = self.sa6_output().replace("name=SA-6 clean_ft=18000 ring_ft=18000", "name=SA-6 clean_ft=18000 ring_ft=10537")
+        self.assertTrue(any("F-117: SA-6 ring" in p for p in s.stealth_sa6_problems(out)))
+        out = self.sa6_output().replace("ai-strike: SITERING t=30.250 id=0x5000000f name=SA-6 clean_ft=18000 ring_ft=10537 jammer=yes\n", "")
+        self.assertIn("B-2: no SITERING line for the SA-6", s.stealth_sa6_problems(out))
+
+    def test_a_full_size_aircraft_that_plans_or_releases_under_the_whole_ring_fails(self):
+        self.assertTrue(any("full-size" in p for p in s.stealth_sa6_problems(self.sa6_output(plan_for_b52=True))))
+        self.assertTrue(any("released" in p for p in s.stealth_sa6_problems(self.sa6_output(controls_release=True))))
+
+    def test_a_stealth_aircraft_that_is_lost_or_a_f117_inside_its_ring_fails(self):
+        # Since FOLLOW-THROUGH (2026-12-27) the F-117 watches its round from outside the ring it plans with
+        # (before, it flew its exit on over the site).
+        out = self.sa6_output().replace("name=SA-6 closest_ft=21000", "name=SA-6 closest_ft=9000")
+        self.assertTrue(any("F-117" in p for p in s.stealth_sa6_problems(out)))
+        self.assertEqual(s.stealth_sa6_problems(self.run_text("B2")), ["expected four strike runs, got 1"])
+
+    def test_the_bay_scenario_wants_the_doors_outside_the_open_bay_ring(self):
+        # Update RADAR-MERGE (2026-11-17): the run starts with the ECM failed, so the clean rings.
+        bay = dict(ring=(18000, 18000, "no"), ecm=True)
+        good = self.run_text("B2", plan=34500, near=20416, doors=[28167], **bay)
+        self.assertEqual(s.stealth_bay_problems(good), [])
+        self.assertTrue(any("open-bay ring" in p for p in s.stealth_bay_problems(
+            self.run_text("B2", plan=34500, near=20416, doors=[21000], **bay))))
+        self.assertTrue(any("29,500" in p for p in s.stealth_bay_problems(
+            self.run_text("B2", plan=28289, near=20416, doors=[28167], **bay))))
+        self.assertTrue(any("lost" in p for p in s.stealth_bay_problems(
+            self.run_text("B2", plan=34500, near=20416, doors=[28167], lost=True, **bay))))
+        self.assertTrue(any("ECM failed" in p for p in s.stealth_bay_problems(
+            self.run_text("B2", plan=34500, near=20416, doors=[28167], ring=(18000, 10537, "yes")))))
+
+    def test_the_jammer_rings_scenario_wants_the_b1b_held_in_and_the_f15e_whole(self):
+        # RADAR-MERGE (2026-11-17).
+        def out(b1b, f15e):
+            return (self.run_text("B1b", release=False, kill=False, ring=b1b)
+                    + self.run_text("F15E", release=False, kill=False, ring=f15e))
+        good = out((69500, 55996, "yes"), (69500, 69500, "yes"))
+        self.assertEqual(s.jammer_ring_problems(good), [])
+        self.assertTrue(any("B-1B" in p for p in s.jammer_ring_problems(out((69500, 69500, "yes"), (69500, 69500, "yes")))))
+        self.assertTrue(any("F-15E" in p for p in s.jammer_ring_problems(out((69500, 55996, "yes"), (69500, 60000, "yes")))))
+        self.assertTrue(any("without its jammer" in p for p in s.jammer_ring_problems(
+            out((69500, 55996, "no"), (69500, 69500, "yes")))))
+        self.assertEqual(s.jammer_ring_problems(self.run_text("B1b")), ["expected two strike runs, got 1"])
+
+    def test_the_control_stands_off_the_full_size_ring(self):
+        good = self.run_text("F15E", plan=29495, near=25021, site="2S6")
+        self.assertEqual(s.stealth_control_problems(good), [])
+        self.assertTrue(any("full-size" in p for p in s.stealth_control_problems(
+            self.run_text("F15E", plan=20000, near=25021, site="2S6"))))
+        self.assertTrue(any("reach" in p for p in s.stealth_control_problems(
+            self.run_text("F15E", plan=29495, near=20000, site="2S6"))))
+
+    def test_the_scenarios_exist(self):
+        names = {sc.name for sc in s.scenarios()}
+        for name in ("ai-strike-stealth-sa6", "ai-strike-stealth-b2-bay", "ai-strike-stealth-control-2s6",
+                     "ai-strike-jammer-rings"):
+            self.assertIn(name, names)
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class B1BTests(unittest.TestCase):
+    """The B-1B strike checks (slices B1B-6 and B1B-9)."""
+
+    def cells(self, bay=0, count=8):
+        forward = s.B1B_BAYS[bay][0]
+        return [(s.B2_COLUMNS[n % 4], -0.62 + 1.3 * (n // 4), forward) for n in range(count)]
+
+    def stick(self, bay=0, cells=None, **kwargs):
+        cells = self.cells(bay) if cells is None else cells
+        out = b2_run(cells, station=bay, **kwargs).replace("aircraft=B2", "aircraft=B1b")
+        return out.replace("note=chosen", "note=chosen\nai-strike: PROFILE t=0.008 name=level", 1)
+
+    def test_a_full_stick_from_each_bay_passes(self):
+        self.assertEqual(s.b1b_stick_problems(self.stick(0)), [])
+        self.assertEqual(s.b1b_bay_row_problems(1, "mid")(self.stick(1)), [])
+        self.assertEqual(s.b1b_bay_row_problems(2, "aft")(self.stick(2)), [])
+
+    def test_the_quick_wing_wants_the_strike_role(self):
+        quick = self.stick().replace("PROFILE t=0.000 name=none", "ROLE t=0.000 plane=1 role=strike\nai-strike: PROFILE t=0.000 name=none")
+        self.assertEqual(s.b1b_quick_wing_problems(quick), [])
+        self.assertTrue(any("role" in p for p in s.b1b_quick_wing_problems(self.stick())))
+
+    def test_a_short_stick_a_wrong_bay_a_shut_door_or_a_dive_fails(self):
+        cells = self.cells(0)
+        self.assertTrue(any("stick of 8" in p for p in s.b1b_stick_problems(self.stick(cells=cells[:2]))))
+        self.assertTrue(any("one place" in p for p in s.b1b_stick_problems(self.stick(cells=[cells[0]] * 8))))
+        wrong = [(c[0] + 3.0, c[1], c[2]) for c in cells]
+        self.assertTrue(any("grid's place" in p for p in s.b1b_stick_problems(self.stick(cells=wrong))))
+        shut = self.stick().replace("bay=1.00", "bay=0.00")
+        self.assertTrue(any("doors at 0.00" in p for p in s.b1b_stick_problems(shut)))
+        self.assertTrue(any("bay row 2" in p for p in s.b1b_bay_row_problems(2, "aft")(self.stick(1))))
+        self.assertTrue(any("B1b" in p for p in s.b1b_stick_problems(b2_run(cells, station=0))))
+        dive = self.stick().replace("name=level", "name=dive")
+        self.assertTrue(any("Heavy" in p for p in s.b1b_stick_problems(dive)))
 
 
 class ManeuverTests(unittest.TestCase):
@@ -1234,3 +2112,242 @@ class ManeuverTests(unittest.TestCase):
                      "ai-strike-rockets-dive", "ai-strike-snakeye", "ai-strike-heavy-level",
                      "ai-strike-offset", "ai-strike-lead-dive", "ai-strike-lead-level"):
             self.assertIn(name, names)
+
+
+class FlatTurnTests(unittest.TestCase):
+    """Flat rudder turns (2026-12-21): the last 20 s before a level run's release."""
+
+    @staticmethod
+    def output(bank, yaw, passes="1"):
+        steers = [
+            f"ai-strike: STEER t={t:.3f} heading=0.00 track=0.00 asked=0.10 bank={bank:.2f} roll=0.000 "
+            f"yaw={yaw:.3f} kt=400.0 activity=Attacking cue=-100,-50"
+            for t in (5.0, 30.0, 45.0)
+        ]
+        lines = run(2, "level", named="level", releases=[50.0], extra=steers).split("\n")
+        return "\n".join(line.replace("pass=1", f"pass={passes}") for line in lines)
+
+    def test_a_flat_correction_passes(self):
+        self.assertEqual(s.flat_turn_problems(self.output(0.3, 0.2)), [])
+
+    def test_a_banked_correction_or_no_pedal_fails(self):
+        self.assertTrue(any("banked" in p for p in s.flat_turn_problems(self.output(12.0, 0.2))))
+        self.assertTrue(any("pedal" in p for p in s.flat_turn_problems(self.output(0.3, 0.0))))
+        self.assertTrue(any("first pass" in p for p in s.flat_turn_problems(self.output(0.3, 0.2, "2"))))
+
+    def test_the_scenario_exists(self):
+        self.assertIn("ai-strike-flat-rudder", {sc.name for sc in s.scenarios()})
+
+
+class LightRudderTests(unittest.TestCase):
+    """Light rudder (2026-12-21): a gun run's tracking and a straight rocket run's last seconds."""
+
+    @staticmethod
+    def output(bank, yaw, passes="1", hp="120/150"):
+        steers = [
+            f"ai-strike: STEER t={t:.3f} heading=0.00 track=0.00 asked=0.10 bank={b:.2f} roll=0.000 "
+            f"yaw={yaw:.3f} kt=300.0 activity=Attacking cue=none"
+            for t, b in ((30.0, bank), (40.0, -bank), (45.0, bank))
+        ]
+        lines = run(2, "strafe", named="strafe", releases=[41.0, 46.0], extra=steers, hp=hp).split("\n")
+        return "\n".join(line.replace("pass=1", f"pass={passes}") for line in lines)
+
+    def test_a_steady_tracking_on_the_pedal_passes(self):
+        self.assertEqual(s.light_rudder_problems(gun=True)(self.output(1.0, 0.1)), [])
+        self.assertEqual(s.light_rudder_problems(gun=False)(self.output(1.0, 0.1)), [])
+
+    def test_a_weave_no_pedal_no_first_pass_or_an_unhurt_target_fails(self):
+        gun = s.light_rudder_problems(gun=True)
+        self.assertTrue(any("banked" in p for p in gun(self.output(8.0, 0.1))))
+        self.assertTrue(any("swung" in p for p in gun(self.output(8.0, 0.1))))
+        self.assertTrue(any("pedal" in p for p in gun(self.output(1.0, 0.0))))
+        self.assertTrue(any("first pass" in p for p in gun(self.output(1.0, 0.1, "2"))))
+        self.assertTrue(any("unhurt" in p for p in gun(self.output(1.0, 0.1, hp="150/150"))))
+        # A rocket run is held to its own bank in its last seconds.
+        rockets = s.light_rudder_problems(gun=False)
+        self.assertTrue(any("banked" in p for p in rockets(self.output(4.0, 0.1))))
+        self.assertTrue(any("pedal" in p for p in rockets(self.output(1.0, 0.0))))
+
+    def test_the_scenarios_exist(self):
+        names = {sc.name for sc in s.scenarios()}
+        self.assertIn("ai-strike-rudder-strafe", names)
+        self.assertIn("ai-strike-rudder-rockets", names)
+
+
+class StickMissTests(unittest.TestCase):
+    """A stick's later bombs may land as much farther on as the aircraft flew between releases (2026-12-21)."""
+
+    @staticmethod
+    def output():
+        lines = run(2, "level", named="level", releases=[10.0, 10.25], impacts=[(30.0, 100.0), (30.3, 600.0)],
+                    egress=40.0).split("\n")
+        out, n = [], 0
+        for line in lines:
+            if "RELEASE" in line:
+                n += 1
+                line = line.replace("range_ft=13000", f"range_ft={13000 - 300 * (n - 1)}")
+            out.append(line)
+        return "\n".join(out)
+
+    def test_the_stick_allowance_covers_a_later_bomb(self):
+        want = [dict(label="r", profile="level", skill=2, miss=s.MISS_FT_MAX[2])]
+        self.assertTrue(any("600.0" in p for p in s.strike_problems(self.output(), want)))
+        stick = [dict(want[0], stick=True)]
+        self.assertFalse(any("from the target" in p for p in s.strike_problems(self.output(), stick)))
+
+
+class FollowThroughTests(unittest.TestCase):
+    """FOLLOW-THROUGH (0.2.3, John 2026-12-27): the salvo, the watch and the wing's way home."""
+
+    @staticmethod
+    def quick(targets, releases, kills, home=0.6, mate_home=0.6):
+        out = [
+            SETUP.format(skill=1, profile="none"),
+            "ai-strike: PROFILE t=0.000 name=none requested=none note=quick-wing",
+            "ai-strike: start t=0.000 plane=1 range_ft=45322 alt_ft=5000 speed_kt=450",
+        ]
+        for n, (t, target) in enumerate(zip(releases, targets), 1):
+            out.append(f"ai-strike: TARGET t={t - 0.001:.3f} target={target} phase=Attack")
+            out.append(f"ai-strike: RELEASE t={t:.3f} n={n} weapon=AGM84E.JT station=1 alt_ft=5000 speed_kt=267")
+        out.append(f"ai-strike: MATE t={mate_home:.3f} plane=2 phase=Home")
+        out.append(f"ai-strike: PHASE t={home:.3f} name=Home")
+        out += [f"ai-strike: KILL t={t:.3f} victim=0x5000000{n} category=0x0100 target=no" for n, t in enumerate(kills)]
+        out.append(
+            f"ai-strike: summary t=40.000 ran_s=40.0 profile=level releases={len(releases)} impacts=0 kills={len(kills)} "
+            "egress=no lost=no activity=Returning to base target_hp=0/100"
+        )
+        out.append("ai-strike: done")
+        return "\n".join(out)
+
+    def test_one_round_a_factory_at_the_cadence_passes(self):
+        out = self.quick(["0x50000005", "0x50000004"], [0.017, 0.283], [18.0, 18.3])
+        self.assertEqual(s.follow_quick_problems(out), [])
+
+    def test_the_replays_salvo_is_caught(self):
+        out = self.quick(["0x50000001"] * 3, [0.10, 0.117, 0.133], [18.0])
+        problems = s.follow_quick_problems(out)
+        self.assertTrue(any("more than one round at one factory" in p for p in problems), problems)
+        self.assertTrue(any("cadence" in p for p in problems), problems)
+
+    def test_a_mate_home_apart_is_caught(self):
+        out = self.quick(["0x50000005", "0x50000004"], [0.017, 0.283], [18.0, 18.3], home=0.6, mate_home=9.0)
+        self.assertTrue(any("not together" in p for p in s.follow_quick_problems(out)))
+
+
+def strike_run(events, releases=0, impacts=0, kills=0, profile="popup"):
+    """One driver run: setup, start, the given `(t, line)` events in order, the summary and done."""
+    out = [SETUP.format(skill=1, profile="none"),
+           f"ai-strike: PROFILE t=0.000 name={profile} requested=none note=chosen",
+           "ai-strike: start t=0.000 plane=0 range_ft=24304 alt_ft=1500 speed_kt=120"]
+    out += [line.format(t=f"{t:.3f}") for t, line in events]
+    if not releases:
+        out.append("ai-strike: no release")
+    out.append(f"ai-strike: summary t=300.000 ran_s=300.0 profile={profile} releases={releases} impacts={impacts} "
+               f"kills={kills} egress=no lost=no activity=In formation target_hp=0/200")
+    out.append("ai-strike: done")
+    return "\n".join(out)
+
+
+REL = "ai-strike: RELEASE t={t} n=1 weapon=X.JT station=1 alt_ft=1500 speed_kt=120"
+IMP = "ai-strike: IMPACT t={t} n=1 miss_ft=7.5 at=1,2,3"
+KIL = "ai-strike: KILL t={t} victim=0x50000001 category=0x0400 target=yes"
+HOME = "ai-strike: ACTIVITY t={t} name=In formation"
+
+
+def phase(name):
+    return "ai-strike: PHASE t={t} name=" + name
+
+
+class HeliFollowThroughTests(unittest.TestCase):
+    """HELICOPTER FOLLOW-THROUGH (0.2.3, John 2026-12-27): `ai-strike-heli-follow`."""
+
+    AT2 = strike_run([(0.008, phase("Attack")), (57.4, REL), (72.5, phase("Exit")), (72.5, IMP),
+                      (162.7, HOME)], releases=1, impacts=1)
+    MAV = strike_run([(0.008, phase("Attack")), (57.4, REL), (57.7, phase("Exit")), (63.7, IMP), (63.7, KIL),
+                      (122.5, phase("TurnBack")), (134.2, HOME)], releases=1, impacts=1, kills=1)
+
+    def test_guided_to_impact_and_home_from_the_exit_passes(self):
+        self.assertEqual(s.heli_follow_problems(self.AT2 + "\n" + self.MAV), [])
+
+    def test_a_turn_back_winchester_is_caught(self):
+        at2 = strike_run([(0.008, phase("Attack")), (57.4, REL), (72.5, phase("Exit")), (72.5, IMP),
+                          (162.7, phase("TurnBack")), (173.9, HOME)], releases=1, impacts=1)
+        problems = s.heli_follow_problems(at2 + "\n" + self.MAV)
+        self.assertTrue(any("turned back winchester" in p for p in problems), problems)
+
+    def test_an_exit_before_the_at2_lands_is_caught(self):
+        at2 = strike_run([(0.008, phase("Attack")), (57.4, REL), (58.0, phase("Exit")), (72.5, IMP),
+                          (162.7, HOME)], releases=1, impacts=1)
+        self.assertTrue(any("not guided" in p for p in s.heli_follow_problems(at2 + "\n" + self.MAV)))
+
+    def test_a_second_round_at_a_destroyed_target_is_caught(self):
+        rel2 = REL.replace("n=1", "n=2")
+        mav = strike_run([(0.008, phase("Attack")), (57.4, REL), (57.7, rel2), (58.0, phase("Exit")), (63.7, IMP),
+                          (63.7, KIL), (134.2, HOME)], releases=2, impacts=1, kills=1)
+        problems = s.heli_follow_problems(self.AT2 + "\n" + mav)
+        self.assertTrue(any("2 releases" in p for p in problems), problems)
+
+
+class SamCheckTests(unittest.TestCase):
+    """The SAM check (0.2.3, John 2026-12-27): `ai-strike-b52-defended-mk82`."""
+
+    SITE = "ai-strike: SITE id=0x5000000f name=SA-6 class=SAM hp=100 target_ft=4000 start_ft=125520"
+    CALL = 'ai-strike: THREAT t={t} decision=threat_home target=0x50000001 ring=0x5000000f words="target defended, RTB"'
+    SHOT = "ai-strike: SHOT t={t} site=0x5000000f range_ft=62635 known=yes"
+
+    def b52(self, events, releases=0):
+        out = strike_run(events, releases=releases, profile="level")
+        return out.replace("ai-strike: start", self.SITE + "\nai-strike: start", 1)
+
+    def test_the_abort_before_the_first_launch_passes(self):
+        out = self.b52([(0.008, phase("Attack")), (91.0, phase("Exit")), (91.0, self.CALL), (96.0, self.SHOT)])
+        self.assertEqual(s.b52_defended_mk82_problems(out), [])
+
+    def test_pressing_on_is_caught(self):
+        out = self.b52([(0.008, phase("Attack")), (96.0, self.SHOT), (140.0, REL)], releases=1)
+        problems = s.b52_defended_mk82_problems(out)
+        self.assertTrue(any("no threat call" in p for p in problems), problems)
+        self.assertTrue(any("released under the SA-6" in p for p in problems), problems)
+
+    def test_an_abort_after_the_launch_is_caught(self):
+        out = self.b52([(0.008, phase("Attack")), (96.0, self.SHOT), (97.0, self.CALL)])
+        self.assertTrue(any("after the first launch" in p for p in s.b52_defended_mk82_problems(out)))
+
+    S6 = "ai-strike: SITE id=0x5000000b name=2S6 class=SAM hp=100 target_ft=6827 start_ft=80634"
+    S6_CALL = 'ai-strike: THREAT t={t} decision=threat_home target=0x50000001 ring=0x5000000b words="target defended, RTB"'
+    PLAN = "ai-strike: PLAN t={t} range_ft=35000 seconds=20.6 advance_ft=9559"
+    MAV_REL = "ai-strike: RELEASE t={t} n=1 weapon=AGM65G.JT station=1 alt_ft=20054 speed_kt=371 range_ft=33491"
+
+    SHOT_2S6 = "ai-strike: SHOT t={t} site=0x5000000b range_ft=20000 known=yes"
+    MK82_REL = "ai-strike: RELEASE t={t} n=1 weapon=MK82.JT station=2 alt_ft=20054 speed_kt=363 range_ft=21931"
+
+    def trio(self, mav_events, high_events, low_events, low_pass=50962, low_releases=0):
+        def one(events, near, n, kills):
+            out = strike_run(events, releases=n, impacts=n, kills=kills, profile="level")
+            out = out.replace("ai-strike: start", self.S6 + "\nai-strike: start", 1)
+            return out.replace("ai-strike: summary",
+                               f"ai-strike: SITEPASS id=0x5000000b name=2S6 closest_ft={near}\nai-strike: summary", 1)
+        return (one(mav_events, 24956, 1, 1) + "\n" + one(high_events, 3544, 1, 0) + "\n"
+                + one(low_events, low_pass, low_releases, 0))
+
+    MAV = [(50.25, PLAN), (72.5, MAV_REL), (90.0, IMP), (90.5, KIL)]
+
+    def test_the_b52_trio_passes(self):
+        out = self.trio(self.MAV, [(90.1, self.MK82_REL), (120.0, IMP)],
+                        [(51.758, phase("Exit")), (51.758, self.S6_CALL)])
+        self.assertEqual(s.b52_2s6_problems(out), [])
+
+    def test_the_low_b52_bombing_inside_the_2s6_ring_is_caught(self):
+        out = self.trio(self.MAV, [(90.1, self.MK82_REL), (120.0, IMP)],
+                        [(90.1, self.MK82_REL), (120.0, IMP)], low_pass=3544, low_releases=1)
+        problems = s.b52_2s6_problems(out)
+        self.assertTrue(any("low: released under the 2S6" in p for p in problems), problems)
+        self.assertTrue(any("inside its 23600 ft ring" in p for p in problems), problems)
+
+    def test_the_high_b52_aborting_or_fired_at_is_caught(self):
+        out = self.trio(self.MAV, [(50.0, phase("Exit")), (50.0, self.S6_CALL), (60.0, self.SHOT_2S6)],
+                        [(51.758, phase("Exit")), (51.758, self.S6_CALL)])
+        problems = s.b52_2s6_problems(out)
+        self.assertTrue(any("high: no release" in p for p in problems), problems)
+        self.assertTrue(any("high: called the target defended" in p for p in problems), problems)
+        self.assertTrue(any("fired at it" in p for p in problems), problems)

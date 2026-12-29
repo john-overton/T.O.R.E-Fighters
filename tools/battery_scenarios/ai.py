@@ -9,15 +9,15 @@ open ground hazards and radio lines that repeat. See docs/testing/lane-ai.md.
 """
 from __future__ import annotations
 
+import dataclasses
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 from typing import Callable, Optional
 
-from battery import ROOT, Scenario, Step
+from battery import ROOT, Scenario, Step, clone_profile
 
 from battery_scenarios import _ai_fuzz
 from battery_scenarios._debrief import kill_hit_problems
@@ -52,6 +52,12 @@ HIT_REACTION_CODES = frozenset(
 EVENT = re.compile(r"^t=(\d+) \(([\d.]+)s\) (?:destroyed: (\S+ \d-\d)|(\S+ \d-\d) pilot ejected)", re.M)
 HAZARDS = re.compile(r"^AI probe liftoff gaps: \[(.*?)\] hazards_open=(\d+)", re.M)
 PHASES = re.compile(r"^AI probe phases: (\S+ \d-\d): (.*)$", re.M)
+# A conventional landing's touchdown (2026-12-21): the last airborne tick of Friendly 1-2's final.
+WHEELS_ON = re.compile(
+    r"^t=\d+ \([\d.]+s\) WHEELS ON Friendly 1-2 heading_deg=(-?[\d.]+) track_deg=-?[\d.]+ "
+    r"drift_deg=-?[\d.]+ side_fps=(-?[\d.]+) ",
+    re.M,
+)
 # The AI probe's line for a wing whose human leader was lost (John's decision
 # of 2026-09-30, docs/spec/ai.md "Mission of opportunity after a lost human leader").
 OPPORTUNITY_HOME = re.compile(r"^t=\d+ \([\d.]+s\) mission of opportunity: (\S+ \d-\d) leads, returning to base \((.*)\)$", re.M)
@@ -159,8 +165,10 @@ def probe_problems(
 # Kimpo (NSK 9) that heading runs north into North Korea: the theater
 # layout's own Redfor SA-6 and ZSU-23 stand 71 nm up it and shot the player
 # down at 631 s (first SA-6 launch 570 s at 8.6 nm, checked 2026-10-20). The
-# wingman has rolled out by 485 s, so the probe ends at 540 s.
-LAND_PAIR_TICKS = {"NSK": 64800}
+# wingman has rolled out by 485 s, so the probe ends at 540 s. Since the traffic
+# pattern (2026-12-27) the wingman reaches its final at 484 s and rolls out at
+# about 550 s, so the probe ends at 600 s, still before the player is hit.
+LAND_PAIR_TICKS = {"NSK": 72000}
 
 THRESHOLD = re.compile(r"^t=\d+ \(([\d.]+)s\) THRESHOLD (\S+ \d-\d+) wheels=(-?\d+) ft", re.M)
 # An AI final crossing the threshold this low is landing short, this high
@@ -274,6 +282,229 @@ def radio_problems(output: str) -> list[str]:
 
 def checker(**kw) -> Callable[[str], list[str]]:
     return lambda output: probe_problems(output, **kw)
+
+
+B2_ACTOR = re.compile(r"^actor=(\d+) (\S+ [\d-]+) B2 activity=.+? alive=\w+ rounds=(\d+) ", re.M)
+STORES_LINE = re.compile(r"^AI stores: actor=(\d+) .*? stations=\[(.*)\]$", re.M)
+SHOT_AT_STATION = re.compile(r"^AI probe attack: .* missiles=(\d+) gun_bursts=(\d+) gun_rounds=(\d+) ", re.M)
+
+
+def tail_guns_fired_problems(output: str) -> list[str]:
+    """`ai-b52-vs-su27-2v2`, `ai-tu26-vs-su27-2v2`, `ai-tu95-vs-su27-2v2` (2026-12-19, the bomber gunners): the
+    probe's usual checks, and the bombers' turret gunners fired at the Su-27s, every round inside the arcs. Before
+    the gunners picked their own targets the tail guns never fired a round in these fights."""
+    problems = probe_problems(output)
+    m = SLEWED_GUNS.search(output)
+    if m is None or int(m.group(1)) == 0:
+        problems.append("the tail guns never fired a round at the Su-27s")
+    elif int(m.group(3)) > 0:
+        problems.append(f"{m.group(3)} tail-gun rounds left outside the arcs or at a target outside them")
+    return problems
+
+
+def b52_gun_fight_problems(output: str) -> list[str]:
+    """`ai-b52-quick-mission-2v2` (slice B52-9): the probe's usual checks, every B-52 still holds all twelve
+    Harpoons (a surface missile is refused against an aircraft, so nothing fires one), and the tail guns did
+    shoot (the fight has shots in it)."""
+    problems = probe_problems(output)
+    lines = STORES_LINE.findall(output)
+    if len(lines) < 3:
+        problems.append(f"{len(lines)} AI stores lines, want one per B-52")
+    for actor, stations in lines:
+        if "AGM-84E x12" not in stations:
+            problems.append(f"actor {actor} lost Harpoons: {stations}")
+    total = SHOTS.search(output)
+    if total is None or int(total.group(1)) == 0:
+        problems.append("no shot in an all-B-52 fight: the tail guns never fired")
+    return problems
+
+
+# F111-9 (2026-11-16): the F-111F's standard load, as the probe prints it: the inner pair's GBU-28, the retarded
+# Mk 82 six-packs, the four AGM-65G, the empty bay row (the Pave Tack is a pod, not a store) and the two empty AIM-9M
+# rails. No air-to-air store is aboard (the rails start empty and the probe has no flag to load them), no gun.
+F111_STANDARD_STORES = "GBU-28 x2, MK-82HDP6 x2, AGM-65 x4, MK-82HDP6 x2, MK-82 x0, AIM-9M x0, AIM-9M x0"
+
+
+def f111_unarmed_problems(output: str, *, wings: int, shots: int | None = None) -> list[str]:
+    """`ai-f111-*` (F111-9): the probe's usual checks, every F-111F still holds its whole standard load at the end
+    (it never fired or dropped anything: no air-to-air store, no gun) and, with `shots`, the whole fight's shot count
+    is exactly that."""
+    problems = probe_problems(output)
+    ours = [stations for _, stations in STORES_LINE.findall(output) if "GBU-28" in stations]
+    if len(ours) < wings:
+        problems.append(f"{len(ours)} F-111F stores lines, want {wings}")
+    for stations in ours:
+        if stations != F111_STANDARD_STORES:
+            problems.append(f"an F-111F's stores changed: {stations}")
+    total = SHOTS.search(output)
+    if shots is not None:
+        if total is None:
+            problems.append("no 'AI probe totals' line")
+        elif int(total.group(1)) != shots:
+            problems.append(f"{total.group(1)} shots in the fight, want {shots}")
+    return problems
+
+
+def tu26_gun_fight_problems(output: str) -> list[str]:
+    """`ai-tu26-quick-mission-2v2` (slice T26-9): the probe's usual checks, every Tu-26 still holds all six
+    AS-16 (a surface radar missile is refused against an aircraft, so nothing fires one), and the tail guns
+    engaged: the fight has shots in it and at least one Tu-26 spent rounds of its 2,000 (since B21, 2026-12-19, no
+    hit is required: no bomber chases another)."""
+    problems = probe_problems(output)
+    lines = STORES_LINE.findall(output)
+    if len(lines) < 3:
+        problems.append(f"{len(lines)} AI stores lines, want one per Tu-26")
+    for actor, stations in lines:
+        if stations.count("AS-16 x2") != 3:
+            problems.append(f"actor {actor} lost AS-16: {stations}")
+    total = SHOTS.search(output)
+    if total is None or int(total.group(1)) == 0:
+        problems.append("no shot in an all-Tu-26 fight: the tail guns never fired")
+    # Update B21 (2026-12-19): bombers fly retail B.AI, which never attacks or chases an aircraft, and a Tu-26 is
+    # no fighter, so nobody evades either: the guns fire, but a hit is no longer required.
+    spent = [2006 - int(m.group(1)) for m in re.finditer(r"^actor=\d+ \S+ [\d-]+ Tu26 .*? rounds=(\d+) ", output, re.M)]
+    if not spent or max(spent) <= 0:
+        problems.append(f"no Tu-26 spent a round of its 2,006 (spent {spent})")
+    return problems
+
+
+def tu95_gun_fight_problems(output: str) -> list[str]:
+    """`ai-tu95-quick-mission-2v2` (slice T95-9): the probe's usual checks, every Tu-95 still holds all
+    sixteen AS-16 (a surface missile is refused against an aircraft, so nothing fires one: six in the
+    bay row and ten on the beams), and the tail guns did shoot (the fight has shots in it)."""
+    problems = probe_problems(output)
+    lines = STORES_LINE.findall(output)
+    if len(lines) < 3:
+        problems.append(f"{len(lines)} AI stores lines, want one per Tu-95")
+    for actor, stations in lines:
+        if "AS-16 x6" not in stations or "AS-16 x10" not in stations:
+            problems.append(f"actor {actor} lost AS-16: {stations}")
+    total = SHOTS.search(output)
+    if total is None or int(total.group(1)) == 0:
+        problems.append("no shot in an all-Tu-95 fight: the tail guns never fired")
+    return problems
+
+
+def su34_air_fight_problems(output: str) -> list[str]:
+    """`ai-su34-quick-mission-2v2` (slice SU34-9): the probe's usual checks, the Su-34s shot (the fight has
+    shots in it) and at least one of them let an AA-11 go from its wingtip rails (a Su-34 starts with two); an
+    air-to-ground store (AS-14, AT-12) is not on the air-to-air list, so no actor holds more of either than the
+    four of the default load."""
+    problems = probe_problems(output)
+    lines = STORES_LINE.findall(output)
+    if len(lines) < 3:
+        problems.append(f"{len(lines)} AI stores lines, want one per Su-34")
+    for actor, stations in lines:
+        for store in ("AS-14", "AT-12"):
+            m = re.search(rf"{store} x(\d+)", stations)
+            if m and int(m.group(1)) > 4:
+                problems.append(f"actor {actor} holds {m.group(1)} {store}, the default load has 4")
+    if not any(m.group(1) != "2" for _, stations in lines for m in re.finditer(r"AA-11 x(\d+)", stations)):
+        problems.append("no Su-34 fired an AA-11: every wingtip pair is still whole")
+    total = SHOTS.search(output)
+    if total is None or int(total.group(1)) == 0:
+        problems.append("no shot in an all-Su-34 fight: neither the gun nor the AA-11s fired")
+    return problems
+
+
+def b2_no_air_to_air_checker() -> Callable[[str], list[str]]:
+    """The B-2 wing in a fight (slice B2-9): the probe's usual checks, and the B-2s carry no gun (rounds=0) and
+    nothing but Mk 82 and GBU-27 on their stations, so they fire no air-to-air shot; the player's own run
+    (also a B-2) fires no missile or gun burst either."""
+    base = checker()
+
+    def check(output: str) -> list[str]:
+        problems = base(output)
+        ids = {m.group(1) for m in B2_ACTOR.finditer(output)}
+        if not ids:
+            problems.append("no B-2 actor in the probe")
+        for m in B2_ACTOR.finditer(output):
+            if int(m.group(3)) != 0:
+                problems.append(f"{m.group(2)} (B-2) holds {m.group(3)} gun rounds")
+        for m in STORES_LINE.finditer(output):
+            if m.group(1) in ids:
+                names = re.findall(r"([A-Z0-9-]+) x\d+", m.group(2))
+                other = [n for n in names if n not in ("MK-82", "GBU-27")]
+                if other:
+                    problems.append(f"B-2 actor {m.group(1)} carries {other}")
+        shots = SHOT_AT_STATION.search(output)
+        if shots and (int(shots.group(1)), int(shots.group(2)), int(shots.group(3))) != (0, 0, 0):
+            problems.append(f"the B-2 player fired {shots.groups()} (missiles, gun bursts, gun rounds)")
+        return problems
+
+    return check
+
+
+B1B_ACTOR = re.compile(r"^actor=(\d+) (\S+ [\d-]+) B1b activity=.*? alive=\w+ rounds=(\d+) ", re.M)
+
+
+def b1b_no_air_to_air_checker(nobody_shoots: bool = True) -> Callable[[str], list[str]]:
+    """The B-1B wing in a fight (slice B1B-9): the probe's usual checks, and the B-1Bs hold nothing but Mk 82 bombs
+    (the default load's 12 seven-packs, `MK-82AIR7`, on their three bay rows: the actor's `rounds` is the store
+    count, a gun would add its own rounds) and no gun, so no shot is fired; the player's own run (also a B-1B)
+    fires no missile or gun burst either. With `nobody_shoots` (an all-B-1B fight) the probe's whole shot total
+    is zero and every actor still holds its 12 store rounds; against Su-27s the shots are theirs and a B-1B
+    they shoot down has none left, so only the B-1B player's own shots are held at zero."""
+    base = checker()
+
+    def check(output: str) -> list[str]:
+        problems = base(output)
+        ids = {m.group(1) for m in B1B_ACTOR.finditer(output)}
+        if not ids:
+            problems.append("no B-1B actor in the probe")
+        for m in B1B_ACTOR.finditer(output):
+            if nobody_shoots and int(m.group(3)) != 12:
+                problems.append(f"{m.group(2)} (B-1B) holds {m.group(3)} store rounds, want its 12 seven-packs")
+        totals = SHOTS.search(output)
+        if nobody_shoots and (totals is None or int(totals.group(1)) != 0):
+            problems.append("a shot was fired in an all-B-1B fight: no gun, no air-to-air store")
+        for m in STORES_LINE.finditer(output):
+            if m.group(1) in ids:
+                names = re.findall(r"([A-Z0-9-]+) x\d+", m.group(2))
+                other = [n for n in names if n not in ("MK-82AIR7", "MK-82")]
+                if other:
+                    problems.append(f"B-1B actor {m.group(1)} carries {other}")
+                if len(names) != 3:
+                    problems.append(f"B-1B actor {m.group(1)} holds {len(names)} bay rows, want 3")
+        shots = SHOT_AT_STATION.search(output)
+        if shots and (int(shots.group(1)), int(shots.group(2)), int(shots.group(3))) != (0, 0, 0):
+            problems.append(f"the B-1B player fired {shots.groups()} (missiles, gun bursts, gun rounds)")
+        return problems
+
+    return check
+
+
+TU160_ACTOR = re.compile(r"^actor=(\d+) (\S+ [\d-]+) Tu160 activity=.+? alive=\w+ rounds=(\d+) ", re.M)
+
+
+def tu160_no_air_to_air_checker() -> Callable[[str], list[str]]:
+    """The Tu-160 wing in a fight (slice T160-9): the probe's usual checks, and the Tu-160s carry no gun (rounds=0)
+    and nothing but AS-16 and Mk 82 on their stations: the AS-16 is an active radar surface missile, refused
+    against an aircraft, so no Tu-160 fires an air-to-air shot, and the player's own run (also a Tu-160)
+    fires no missile or gun burst either."""
+    base = checker()
+
+    def check(output: str) -> list[str]:
+        problems = base(output)
+        ids = {m.group(1) for m in TU160_ACTOR.finditer(output)}
+        if not ids:
+            problems.append("no Tu-160 actor in the probe")
+        for m in TU160_ACTOR.finditer(output):
+            # `rounds` counts every store round: the twelve AS-16 and no gun.
+            if int(m.group(3)) > 12:
+                problems.append(f"{m.group(2)} (Tu-160) holds {m.group(3)} rounds, more than its twelve AS-16: a gun?")
+        for m in STORES_LINE.finditer(output):
+            if m.group(1) in ids:
+                names = re.findall(r"([A-Z0-9-]+) x\d+", m.group(2))
+                other = [n for n in names if n not in ("AS-16", "MK-82")]
+                if other:
+                    problems.append(f"Tu-160 actor {m.group(1)} carries {other}")
+        shots = SHOT_AT_STATION.search(output)
+        if shots and (int(shots.group(1)), int(shots.group(2)), int(shots.group(3))) != (0, 0, 0):
+            problems.append(f"the Tu-160 player fired {shots.groups()} (missiles, gun bursts, gun rounds)")
+        return problems
+
+    return check
 
 
 DATALINK_LINE = re.compile(r"^t=(\d+) data link: (member|lock|unlock) plane=(\d+)(?: radar=(true|false)| target=(\d+))$", re.M)
@@ -590,6 +821,22 @@ def lost_lead_route_checker(output: str) -> list[str]:
     return problems
 
 
+def fresh_profile(dest: Path) -> None:
+    """A fresh copy of the battery profile at `dest` for a repeat run. With shared caches
+    ($TORE_BATTERY_SHARED_CACHES=1) the terrain caches are linked, as in every scenario's own
+    copy, rather than copied: they can be tens of gigabytes and would not fit in /tmp."""
+    profile = Path(os.environ.get("TORE_BATTERY_PROFILE", ROOT / ".local" / "bugbash-data"))
+    clone_profile(profile, dest, os.environ.get("TORE_BATTERY_SHARED_CACHES") == "1")
+
+
+def scratch(prefix: str) -> tempfile.TemporaryDirectory:
+    """A temporary folder for repeat runs, on the battery's data root (a RAM disk) when it has one."""
+    root = os.environ.get("TORE_BATTERY_DATA_ROOT")
+    if root:
+        os.makedirs(root, exist_ok=True)
+    return tempfile.TemporaryDirectory(prefix=prefix, dir=root or None)
+
+
 def rerun_same(args: list[str]) -> Callable[[str], list[str]]:
     """Determinism: run the same probe again on a fresh profile copy and compare."""
 
@@ -599,12 +846,10 @@ def rerun_same(args: list[str]) -> Callable[[str], list[str]]:
 
     def check(output: str) -> list[str]:
         problems = probe_problems(output)
-        profile = Path(os.environ.get("TORE_BATTERY_PROFILE", ROOT / ".local" / "bugbash-data"))
         binary = os.environ.get("TORE_BATTERY_BIN", str(ROOT / "target" / "debug" / "tore-app"))
-        with tempfile.TemporaryDirectory(prefix="bb-ai-det-") as tmp:
+        with scratch("bb-ai-det-") as tmp:
             data = Path(tmp) / "data"
-            if subprocess.run(["cp", "-a", "--reflink=auto", str(profile), str(data)]).returncode != 0:
-                shutil.copytree(profile, data)
+            fresh_profile(data)
             env = dict(os.environ, TORE_DATA_DIR=str(data), TORE_NO_ERROR_DIALOG="1")
             again = subprocess.run([binary, *args], env=env, capture_output=True, text=True, errors="replace", timeout=900)
         a, b = strip(output), strip(again.stdout + again.stderr)
@@ -624,14 +869,12 @@ def recordings_match(args: list[str]) -> Callable[[str], list[str]]:
 
     def check(output: str) -> list[str]:
         problems = probe_problems(output)
-        profile = Path(os.environ.get("TORE_BATTERY_PROFILE", ROOT / ".local" / "bugbash-data"))
         binary = os.environ.get("TORE_BATTERY_BIN", str(ROOT / "target" / "debug" / "tore-app"))
-        with tempfile.TemporaryDirectory(prefix="bb-ai-rec-") as tmp:
+        with scratch("bb-ai-rec-") as tmp:
             paths = []
             for n in range(2):
                 data = Path(tmp) / f"data{n}"
-                if subprocess.run(["cp", "-a", "--reflink=auto", str(profile), str(data)]).returncode != 0:
-                    shutil.copytree(profile, data)
+                fresh_profile(data)
                 path = Path(tmp) / f"run{n}.tore-replay"
                 env = dict(os.environ, TORE_DATA_DIR=str(data), TORE_NO_ERROR_DIALOG="1")
                 subprocess.run([binary, *args, "--record-mission", str(path)], env=env, capture_output=True, timeout=900)
@@ -868,7 +1111,153 @@ def vertical_scenarios() -> list[Scenario]:
     return out
 
 
-def probe(name: str, args: list[str], *, ticks: int = 7200, timeout: float = 900, check=None, expect=None, outputs=None, notes: str = "") -> Scenario:
+# F117-9 (2026-11-15): the F-117A carries two GBU-27 and nothing that can hit an aircraft (no gun, no
+# air-to-air missile, no radar), so the AI never engages a fighter: its two stores are still in
+# the bays at the end of every fight, whoever it flew against and whether or not it was shot down.
+F117_ACTOR = re.compile(r"^actor=\d+ (\S+ \d-\d) F117 activity=(.*?) alive=(true|false) rounds=(\d+)", re.M)
+F117_ROUNDS = 2
+SHOTS = re.compile(r"^AI probe totals: .*? shots=(\d+) dropped=(\d+)", re.M)
+
+
+def f117_unarmed_problems(output: str, *, shots: int | None = None) -> list[str]:
+    """The usual checks, plus: every F-117 still carries both GBU-27 and never engaged. With `shots`
+    the whole fight's shot count (the F-117s' enemies included) is exactly that."""
+    problems = probe_problems(output)
+    actors = F117_ACTOR.findall(output)
+    if not actors:
+        problems.append("no F-117 in the actor list")
+    for label, activity, alive, rounds in actors:
+        if int(rounds) != F117_ROUNDS:
+            problems.append(f"{label} F117 ({activity}) has {rounds} rounds left, want {F117_ROUNDS}: it fired")
+    total = SHOTS.search(output)
+    if shots is not None:
+        if total is None:
+            problems.append("no 'AI probe totals' line")
+        elif int(total.group(1)) != shots:
+            problems.append(f"{total.group(1)} shots in the fight, want {shots}")
+    return problems
+
+
+# BMB-AI (2026-11-16): the heavy bombers and the F-117 fly the airfield sequences. The probe prints
+# each phase change with the aircraft's speed: the Rollout line is the touchdown.
+ROLLOUT_KT = re.compile(r"^t=\d+ \([\d.]+s\) \S+ \d-\d \S+: phase=Rollout activity=\"[^\"]*\" alive=true agl=-?\d+ kt=(\d+) ", re.M)
+
+
+def touchdown_problems(output: str, max_kt: int) -> list[str]:
+    """The AI touched down at `max_kt` or slower. Before BMB-AI the F-117 and the B-2 held their clean
+    minimum, 224 kt, all the way down because the flaps never came down (docs/spec/ai-airfield.md)."""
+    m = ROLLOUT_KT.search(output)
+    if not m:
+        return ["no Rollout line: the aircraft never touched down"]
+    if int(m.group(1)) > max_kt:
+        return [f"touched down at {m.group(1)} kt, want {max_kt} kt or slower"]
+    return []
+
+
+def heavy_cycle(max_touchdown_kt: int, *, taxi_in: bool = True) -> Callable[[str], list[str]]:
+    """A full cycle at a 12,000 ft field (takeoff, climb-out, land order, approach, final, rollout,
+    taxi, park), all on the pavement, touching down no faster than `max_touchdown_kt`. Without
+    `taxi_in` the check ends at the rollout and allows the taxi-in to leave the pavement (the B-52 before
+    B52-9, whose taxi-in swung 30 ft off a taxiway corner; every aircraft now stays on it)."""
+
+    def check(output: str) -> list[str]:
+        problems = checker(
+            ground=True, need_takeoff=True, need_landing=True,
+            allow_anomalies=() if taxi_in else ("off the pavement",),
+        )(output)
+        if taxi_in:
+            m = re.search(r"^AI probe pavement: ground_samples=(\d+) off_pavement=(\d+)$", output, re.M)
+            if not m:
+                problems.append("no 'AI probe pavement' line")
+            elif int(m.group(1)) == 0 or int(m.group(2)) > 0:
+                problems.append(f"pavement: {m.group(0)}")
+            if "Parked@" not in output:
+                problems.append("never parked")
+        return problems + touchdown_problems(output, max_touchdown_kt)
+
+    return check
+
+
+def heavy_takeoff(output: str) -> list[str]:
+    """A takeoff and climb-out that the aircraft survives: it leaves the ground, goes through its
+    climb-out into free flight and is still flying at the end (an undamaged aircraft that flew
+    into the ground is a problem the probe checks itself)."""
+    problems = checker(ground=True, need_takeoff=True, player_flies=True)(output)
+    if not re.search(r"^AI probe phases: \S+ \d-\d: .*Airborne@", output, re.M):
+        problems.append("never completed its climb-out (no Airborne phase)")
+    return problems
+
+
+def heavy_landing(max_touchdown_kt: int, *, pavement: bool = True) -> Callable[[str], list[str]]:
+    """An airborne aircraft sent home lands, rolls out, clears the runway and parks, touching down
+    no faster than `max_touchdown_kt`; with `pavement` it stays on the pavement all the way."""
+
+    def check(output: str) -> list[str]:
+        problems = checker(allow_anomalies=() if pavement else ("off the pavement",))(output)
+        if "Parked@" not in output:
+            problems.append("never parked")
+        m = re.search(r"^AI probe pavement: ground_samples=(\d+) off_pavement=(\d+)$", output, re.M)
+        if pavement and (not m or int(m.group(2)) > 0):
+            problems.append(f"pavement: {m.group(0) if m else 'no line'}")
+        return problems + touchdown_problems(output, max_touchdown_kt)
+
+    return check
+
+
+def pattern_heavy_landing(min_pattern_agl_ft: int, max_touchdown_kt: int,
+                          min_left_ft: int = 0) -> Callable[[str], list[str]]:
+    """The replay case (the traffic pattern, B10 and B11, 2026-12-27): Friendly 1-2 never flies its
+    pattern under `min_pattern_agl_ft` over the ground before the base, never goes around, touches
+    down no faster than `max_touchdown_kt`, stops with at least `min_left_ft` of runway still ahead
+    of it, and parks (the probe's `AI probe landing:` line)."""
+
+    def check(output: str) -> list[str]:
+        problems = heavy_landing(max_touchdown_kt)(output)
+        m = re.search(r"^AI probe landing: Friendly 1-2 \S+ (.*)$", output, re.M)
+        if not m:
+            return problems + ["no AI probe landing line for Friendly 1-2"]
+        fields = dict(f.split("=", 1) for f in m.group(1).split() if "=" in f)
+        def number(key: str) -> Optional[float]:
+            try:
+                return float(fields.get(key, "-"))
+            except ValueError:
+                return None
+        lowest, left, rounds = number("lowest_agl_pattern"), number("runway_left_ft"), number("go_arounds")
+        if lowest is None or lowest < min_pattern_agl_ft:
+            problems.append(f"flew its pattern {lowest} ft over the ground, want {min_pattern_agl_ft} or more")
+        if rounds != 0:
+            problems.append(f"went around {rounds} times")
+        if left is None or left < min_left_ft:
+            problems.append(f"runway left at the stop: {left}, want {min_left_ft} or more")
+        return problems
+
+    return check
+
+
+def crosswind_landing(max_heading_deg: float, max_side_fps: float) -> Callable[[str], list[str]]:
+    """A crosswind landing (the landing's rudder, 2026-12-21): the probe's own checks, no go-around,
+    and Friendly 1-2's wheels touching within `max_heading_deg` of the runway's course and
+    `max_side_fps` of sideways speed (its `WHEELS ON` line, the last airborne tick)."""
+
+    def check(output: str) -> list[str]:
+        problems = checker()(output)
+        if "GO-AROUND" in output:
+            problems.append("went around")
+        m = WHEELS_ON.search(output)
+        if not m:
+            return problems + ["no WHEELS ON line for Friendly 1-2"]
+        heading, side = float(m.group(1)), float(m.group(2))
+        if abs(heading) > max_heading_deg:
+            problems.append(f"the wheels touched {heading} degrees off the runway, want {max_heading_deg} or less")
+        if abs(side) > max_side_fps:
+            problems.append(f"the wheels touched at {side} ft/s sideways, want {max_side_fps} or less")
+        return problems
+
+    return check
+
+
+def probe(name: str, args: list[str], *, ticks: int = 7200, timeout: float = 900, check=None, expect=None, outputs=None, notes: str = "",
+          env: Optional[dict[str, str]] = None) -> Scenario:
     return Scenario(
         name=f"ai-{name}",
         lane="ai",
@@ -878,6 +1267,7 @@ def probe(name: str, args: list[str], *, ticks: int = 7200, timeout: float = 900
         check=check or checker(),
         outputs=outputs or [],
         notes=notes,
+        env=env or {},
     )
 
 
@@ -1204,10 +1594,13 @@ def scenarios() -> list[Scenario]:
     # 9c2. Assignments reach the AI (stage G3b): the first wingman has no
     # sensors of its own, so the player's lock puts the bandit in the picture
     # and the wingman takes the order on a flightmate's track, flies after it
-    # and never fires on what only the link holds.
-    out.append(probe("datalink-order-link", ["--probe-wing-size", "2", "--separation", "50", "--probe-blind-wing",
+    # and never fires on what only the link holds. Update RADAR-MERGE (2026-11-17): 20 nm, was 50. Since
+    # SAM-2 the enemy F/A-18D jams inside the player's radar ring, and the player's radar burns through
+    # its jammer only from about 36 nm nose-on, so a lock from 50 nm no longer takes; 1,400 ticks
+    # (was 2,400), so the run ends before the other pairs, now 20 nm apart, lock and fire (tick 1,441).
+    out.append(probe("datalink-order-link", ["--probe-wing-size", "2", "--separation", "20", "--probe-blind-wing",
                                              "--probe-player-lock", "100:4",
-                                             "--probe-wing-order", "400:engage-my-target@1"], ticks=2400,
+                                             "--probe-wing-order", "400:engage-my-target@1"], ticks=1400,
                      expect=[r"data link: assign plane=1 target=4 by=0 order=EngageMyTarget",
                              r'order=EngageMyTarget reply="Engage my target: 1 applied, 0 rejected'],
                      check=datalink_order_link_check(wingman=1, target=4, lead=0)))
@@ -1543,6 +1936,161 @@ def scenarios() -> list[Scenario]:
                 "--probe-wing-only", "--probe-pavement"],
                 ticks=264000, timeout=2400, check=on_pavement(size-1),
                 notes="Two/four aircraft at merged Southampton or Spassk Dalniy, including the old second-half ID."))
+    # F117-9 (2026-11-15): the F-117A takes off from Southampton, climbs out, takes the land order and
+    # lands and parks on the pavement (no off-pavement tick). It lands at the AI's minimum level
+    # speed, about 224 kt (an F/A-18D's is 142 kt: the F-117 has no flap to lower that minimum);
+    # the check does not bound the speed (reported in docs/formats/aircraft-variety.md).
+    out.append(probe("merged-airfield-f117-wing2", [
+        "--theater", "FRA", "--ground-start", "14",
+        "--aircraft", "f117", "--probe-friendly-aircraft", "f117",
+        "--probe-wing-size", "2", "--maneuver", "takeoff",
+        "--probe-wing-order", "12000:land-selected", "--separation", "200",
+        "--probe-wing-only", "--probe-pavement"],
+        # 2026-12-27: 1,250 s for the traffic pattern, and 215 kt: B9 lifted the final's 173 kt cap, so the
+        # F-117 flies its own 1.1 times its minimum (192 kt at 7,000 lb) and touches down at 207 kt at full
+        # fuel (195 at base 9d4ae9bf).
+        ticks=150000, timeout=1800, check=heavy_cycle(215),
+        notes="An AI F-117A at Southampton: takeoff, climb-out, land order, approach, final, rollout, "
+              "taxi clear and park, all on the pavement, touching down at 215 kt or slower (BMB-AI: 196 kt "
+              "at full fuel, 223 before; the flaps now come down; 207 kt since B9 lifted the 173 kt cap)."))
+    # BMB-AI (2026-11-16): the B-2 and the B-52 fly the same full cycle at a 12,000 ft field at their
+    # full takeoff weights, and every one of the three flies the pieces at the field lengths of the
+    # retail missions (docs/spec/ai-airfield.md, "Heavy bombers"). The land order comes after the
+    # climb-out (a B-2 is airborne at 205 s, a B-52 at 200 s).
+    # B1B-8 (2026-11-16): the B-1B joins them (airborne at 211 s, touches down at 168 kt at the default
+    # load, parks on the pavement; its flaps-up minimum is over 190.5 kt at full fuel).
+    # F111-9 (2026-11-16): the F-111F joins them (airborne at about 115 s at the 12,000 ft field).
+    # The Tu-95 (T95-9, 2026-11-16) flies it too, land order after its climb-out (airborne at about 150 s).
+    # 2026-12-27: the traffic pattern adds 150 to 250 s and the taxi in at Southampton takes about 450 s, so
+    # the heavies run 1,800 s; the F-111F's bound is 190 kt since B9 lifted the final's 173 kt cap (184 kt;
+    # base 9d4ae9bf touched down under the cap).
+    for aircraft, order, ticks, kt, pavement in (("b2", 30000, 216000, 175, True), ("b52", 36000, 216000, 175, True), ("b1b", 30000, 216000, 175, True),
+                                                  ("f111", 18000, 216000, 190, True),
+                                                  ("tu26", 30000, 216000, 175, True),
+                                                  ("tu95", 36000, 216000, 175, True)):
+        out.append(probe(f"merged-airfield-{aircraft}-wing2", [
+            "--theater", "FRA", "--ground-start", "14",
+            "--aircraft", aircraft, "--probe-friendly-aircraft", aircraft,
+            "--probe-wing-size", "2", "--maneuver", "takeoff",
+            "--probe-wing-order", f"{order}:land-selected", "--separation", "200",
+            "--probe-wing-only", "--probe-pavement", *(["--probe-fuel", "70000"] if aircraft == "tu26" else [])],
+            ticks=ticks, timeout=3000,
+            check=heavy_cycle(kt, taxi_in=pavement),
+            notes=f"An AI {aircraft.upper()} at Southampton at its full weight: it taxis, takes off, climbs out with its "
+                  "flaps down until it can raise them, lands on the order at 175 kt or slower and parks, all on the "
+                  "pavement (B52-9: the B-52's taxi-in used to leave it for six seconds at a corner)."
+                  + (" The Tu-26 starts with 70,000 lb of fuel (213,700 lb): the AI lands it with 75,000 lb of fuel and "
+                     "less, not above (80,000 lb sinks short on the approach; the shared heavy limit, T26-9)."
+                     if aircraft == "tu26" else "")))
+    # T160-9 (2026-11-16): the Tu-160 flies the same full cycle at Southampton. It is no longer in the BMB-AI heavy class
+    # (flaps-up minimum 151 kt after T160-8), so none of the heavy laws apply to it. It takes off with 100,000 lb of fuel
+    # (`--probe-fuel` takes at most that; about 374,000 lb gross, near its 341,710 lb landing weight) and takes the land
+    # order at 167 s: at its full takeoff weight (about 570,000 lb with the default load) the AI cannot land it (it
+    # undershoots the runway by 10,800 ft at 228 kt and crashes at 806 s; the AI has no fuel shedding, BMB-AI item 3).
+    out.append(probe("merged-airfield-tu160-wing2", [
+        "--theater", "FRA", "--ground-start", "14",
+        "--aircraft", "tu160", "--probe-friendly-aircraft", "tu160",
+        "--probe-wing-size", "2", "--maneuver", "takeoff", "--probe-fuel", "100000",
+        "--probe-wing-order", "20000:land-selected", "--separation", "200",
+        "--probe-wing-only", "--probe-pavement"],
+        ticks=150000, timeout=3000,
+        check=heavy_cycle(125, taxi_in=True),
+        notes="An AI Tu-160 at Southampton with 100,000 lb of fuel: it taxis, takes off, climbs out, lands on the order at "
+              "125 kt or slower and parks, all on the pavement (T160-9). At its full takeoff weight it crashes on the "
+              "approach (open)."))
+    # SU34-9 (2026-11-16): the Su-34 flies the same full cycle at the same 12,000 ft field at its default load
+    # (83,091 lb). It is no heavy (its flaps-up minimum is far under the heavy class's 190.5 kt, so no BMB-AI or
+    # B52-9 law engages and no airfield code changed): the scenario records that the fighter-bomber's own
+    # takeoff, climb-out, approach, touchdown, rollout, taxi and parking all stay on the pavement (it touches
+    # down at about 132 kt; the bound is 140).
+    out.append(probe("merged-airfield-su34-wing2", [
+        "--theater", "FRA", "--ground-start", "14",
+        "--aircraft", "su34", "--probe-friendly-aircraft", "su34",
+        "--probe-wing-size", "2", "--maneuver", "takeoff",
+        "--probe-wing-order", "12000:land-selected", "--separation", "200",
+        "--probe-wing-only", "--probe-pavement"],
+        ticks=150000, timeout=1800,  # 2026-12-27: 1,250 s for the traffic pattern
+        check=heavy_cycle(140),
+        notes="An AI Su-34 at Southampton at its default load: it taxis, takes off, climbs out, lands on the order "
+              "at 140 kt or slower and parks, all on the pavement. No heavy law engages (SU34-9)."))
+    # Takeoff alone: the B-2 and B-52 from Athens (GRE 1, 12,000 ft; at their full weights they need about
+    # 7,200 ft and the scripted player's own B-2 runs off the end of Mikonos' 7,246 ft), the F-117 from
+    # Mikonos (GRE 2, 7,246 ft). Each leaves the ground, climbs out and flies on.
+    # The F-111F (F111-8, 2026-11-16) joins them at its 99,999 lb default load: its flaps-up minimum there
+    # is about 234 kt, above the 190.5 kt line, so the flaps-down climb-out wait applies to it as well.
+    # SU34-8 (2026-11-16): the Su-34 flies the same takeoff from Athens at its default load (83,091 lb). Its
+    # flaps-up minimum is far under the heavy-class threshold (190.5 kt), so no heavy law engages; the
+    # scenario records that it takes off and climbs out cleanly at its default ground-start weight.
+    for aircraft, field in (("b2", 1), ("b52", 1), ("f117", 2), ("b1b", 1), ("tu160", 1), ("f111", 1),
+                            ("tu26", 1), ("tu95", 1), ("su34", 1)):
+        out.append(probe(f"heavy-takeoff-{aircraft}-gre-a{field}", [
+            "--theater", "GRE", "--ground-start", str(field),
+            "--aircraft", aircraft, "--probe-friendly-aircraft", aircraft,
+            "--probe-wing-size", "2", "--maneuver", "takeoff", "--separation", "200", "--probe-wing-only"],
+            ticks=42000, timeout=1800, check=heavy_takeoff,
+            notes="BMB-AI: the heavy takeoff (flaps and gear kept until the speed is there) at its full weight."))
+    # Landing at Simferopol (UKR 2, 5,532 ft, the Ukraine's default field), sent home from the air, at a
+    # landing weight: B-2 60,000 lb of fuel, B-52 80,000 lb, F-117 7,000 lb, B-1B 80,000 lb (B1B-8). T160-8
+    # (2026-11-16): the Tu-160 with 67,000 lb, which is its maximum landing weight (`TU160.INF`, 341,710 lb:
+    # 242,500 empty plus the 31,747 lb of default load); it enters the rollout at 103 kt and parks on the
+    # pavement. Its takeoff from Athens (the full 600,532 lb) climbs out and flies on. Neither needs the BMB-AI
+    # heavy flaps law (its flaps-up minimum is 151 kt at the takeoff weight, under 190.5 kt).
+    # The F-111F lands with 16,000 lb of fuel and its default stores (about 87,600 lb gross, F111-8).
+    # (T95-8, 2026-11-16) touches down at 121 kt and parks at 603 s, 3 s past the 600 s the others get, so it
+    # runs 90,000 ticks. T95-9 (2026-11-16): its taxi-in had 11 s off the pavement at two anchors (it rolled on
+    # past an anchor with its weak brakes and steered back for it); a heavy now holds the leg's course while it
+    # stops, so it parks at 600 s with 0 ticks off the pavement and the check demands the pavement.
+    for aircraft, fuel, kt in (("b2", 60000, 150), ("b52", 80000, 145), ("f117", 7000, 190), ("b1b", 80000, 175),
+                               ("tu160", 67000, 125), ("f111", 16000, 175), ("tu26", 70000, 175),
+                               ("tu95", 60000, 150), ("su34", 26000, 135)):
+        out.append(probe(f"heavy-land-{aircraft}-ukr-a2", [
+            "--theater", "UKR", "--aircraft", aircraft, "--probe-friendly-aircraft", aircraft,
+            "--probe-wing-size", "2", "--probe-wing-order", "600:bug-out", "--probe-fuel", str(fuel),
+            "--separation", "200", "--probe-wing-only", "--probe-pavement"],
+            # 2026-12-27: the traffic pattern is longer than the gates, and the B-52 and B-1B at 80,000 lb
+            # now hold and dump fuel for about 240 s until they can stop on 5,532 ft (B10, B11): 1,250 s.
+            # Later the same day (the stopping distance measured): those two land without holding, and
+            # the Tu-26 (215 s) and Tu-95 (420 s) hold; the Tu-95 parks at about 1,470 s: 1,800 s.
+            ticks=216000 if aircraft == "tu95" else 150000, timeout=2400,
+            check=heavy_landing(kt),
+            notes=f"BMB-AI: an airborne {aircraft.upper()} sent home lands at Simferopol (5,532 ft) at {kt} kt or slower "
+                  f"with {fuel} lb of fuel, rolls out, clears and parks, on the pavement all the way (the B-52's "
+                  "touchdown used to be 140 ft left of the runway's edge: B52-9)."))
+    # The replay case (the traffic pattern, B10 and B11; opinionated, John 2026-12-27: "The B-52 in the last
+    # replay from a few days ago almost crashes into the ground"): a B-52 with all its fuel (283,926 lb)
+    # over Simferopol (5,532 ft) is ordered home. Too heavy to stop there, with no longer runway in reach,
+    # it holds 20 nm out at 12,000 ft and dumps fuel down to the weight it can stop at, then flies the
+    # pattern at its 25 degree bank and lands with runway to spare. The 850 ft floor is over the ground:
+    # on its base the ground rises about 350 to 430 ft over the field, where it flies about 1,300 ft over
+    # the runway (874 ft over the ground in the default wind, 893 calm; fitted, agent). Before: 61 degrees
+    # of bank, 394 ft, and 1,242 ft off the runway's end.
+    out.append(probe("pattern-b52-full-ukr-a2", [
+        "--theater", "UKR", "--aircraft", "b52", "--probe-friendly-aircraft", "b52",
+        "--probe-wing-size", "2", "--probe-wing-order", "600:bug-out", "--probe-fuel", "284000",
+        "--separation", "200", "--probe-wing-only", "--probe-pavement"],
+        # 2026-12-27, the stopping distance measured: it now lands heavier (about 124,000 lb of fuel,
+        # 39,000 before) and so faster (131 to 132 kt, 113 before) with 200 to 400 ft left, as its
+        # distance now plans: 140 kt, and at least 100 ft left.
+        ticks=2400 * 120, timeout=5400, check=pattern_heavy_landing(850, 140, 100),
+        notes="The replay case: a full B-52 sent home holds and dumps fuel until it can stop, then flies the "
+              "pattern and lands at Simferopol with runway left (2026-12-27)."))
+    # The landing's rudder in a crosswind (opinionated, T.O.R.E, John, 2026-12-21; the law and the limits
+    # are fitted, agent): wind from 090 at 20 ft/s straight across Simferopol's runway (course about 360).
+    # The final crabs into the wind and, over the last 2 s before the wheels, the rudder turns the nose
+    # onto the runway (the decrab), so the wheels meet it within 2 degrees and well under the crosswind's
+    # side speed. Before it the F/A-18 touched down 5.7 degrees crabbed at 20 ft/s sideways and the
+    # B-52 went around 460 ft off the centre line, still banked in its line-up. See [`crosswind_landing`].
+    # 2026-12-27: the traffic pattern is longer than the gates and the B-52 at 80,000 lb holds and dumps fuel
+    # first (B10, B11), so the probes run 400 and 1,000 s.
+    for aircraft, fuel, ticks in (("f18", 4000, 48000), ("b52", 80000, 120000)):
+        out.append(probe(f"land-crosswind-{aircraft}-ukr-a2", [
+            "--theater", "UKR", "--aircraft", aircraft, "--probe-friendly-aircraft", aircraft,
+            "--probe-wing-size", "2", "--probe-wing-order", "600:bug-out", "--probe-fuel", str(fuel),
+            "--separation", "200", "--probe-wing-only", "--probe-pavement"],
+            ticks=ticks, timeout=1800, check=crosswind_landing(2.0, 12.0), expect=[r"WHEELS ON Friendly 1-2 "],
+            env={"TORE_WIND": "90,20"},
+            notes=f"The landing's rudder (2026-12-21): an {aircraft.upper()} sent home lands at Simferopol across a "
+                  "20 ft/s crosswind and decrabs before the wheels touch."))
     # An enemy ground start in single player (slice CL-R): Enemy Wing 1 parks
     # at Kharkiv (UKR 6, a Redfor field) while the player's wing leaves Odesa;
     # the AI pair must start on the ground and be flying at the end.
@@ -1715,11 +2263,376 @@ def scenarios() -> list[Scenario]:
                          check=fuzz_checker(seed, args, ticks),
                          notes=f"fuzz seed {seed}: {info}"))
 
+    # 13c. The MiG-25 in a mission (slice M25-9): every wing the MiG-25, the
+    # player's own included, 2 v 2 with the fight script, so the new M25.PT
+    # identity flies a mission with its own MIG27R.SEE radar, AA-6 and AA-2
+    # default load and its six stations. The roster probe flies it against
+    # itself at every skill; this one has it shoot and be shot at.
+    out.append(probe("mig25-quick-mission-2v2", fight(2, 2, "--aircraft", "mig25",
+                                                       "--probe-friendly-aircraft", "mig25",
+                                                       "--probe-enemy-aircraft", "mig25",
+                                                       "--separation", "5", *attack), ticks=7200,
+                     notes="All MiG-25: the player's wing and the enemy wing fly the new "
+                           "M25.PT identity (MIG27R.SEE radar, AA-6 and AA-2 default load) in a "
+                           "2 v 2 fight."))
+
+    # 13d. The F-16A in a mission (slice F16A-7): every wing the F-16A, the
+    # player's own included, 2 v 2 with the fight script, so the new F16.PT
+    # identity flies a mission with its own F18R.SEE radar, F18.ECM jammer and
+    # its five-station default load (M61, F150 tank, two AGM-65G, two AIM-120,
+    # four AIM-9M). The roster probe flies it against itself at every skill;
+    # this one has it shoot and be shot at. It shares F16.SH, F16C.HUD and the
+    # F18R.SEE radar with the F-16C but is never aliased to it.
+    out.append(probe("f16a-quick-mission-2v2", fight(2, 2, "--aircraft", "f16a",
+                                                       "--probe-friendly-aircraft", "f16a",
+                                                       "--probe-enemy-aircraft", "f16a",
+                                                       "--separation", "5", *attack), ticks=7200,
+                     notes="All F-16A: the player's wing and the enemy wing fly the new "
+                           "F16.PT identity (F18R.SEE radar, M61, F150 tank, AGM-65G, AIM-120 "
+                           "and AIM-9M default load) in a 2 v 2 fight."))
+
+    # 13e. The MiG-31 in a mission (slice M31-9): every wing the MiG-31, the
+    # player's own included, 2 v 2 with the fight script, so the new MIG31.PT
+    # identity flies a mission with its own reviewed MIG31R.SEE radar, reviewed
+    # MIG31.ECM jammer, the Yak-141 HUD and cockpit, and its AA-9 and AA-8
+    # default load on the opinionated tunnel/wing station table. It is never
+    # aliased to another MiG. The roster probe flies it against itself at every
+    # skill; this one has it shoot and be shot at.
+    out.append(probe("mig31-quick-mission-2v2", fight(2, 2, "--aircraft", "mig31",
+                                                       "--probe-friendly-aircraft", "mig31",
+                                                       "--probe-enemy-aircraft", "mig31",
+                                                       "--separation", "5", *attack), ticks=7200,
+                     notes="All MiG-31: the player's wing and the enemy wing fly the new "
+                           "MIG31.PT identity (MIG31R.SEE radar, MIG31.ECM jammer, AA-9 and "
+                           "AA-8 default load) in a 2 v 2 fight."))
+
+    # 13f. The Mirage 2000 in a mission (slice M2K-9): every wing the Mirage 2000, the
+    # player's own included, 2 v 2 with the fight script, so the M2000.PT identity flies a
+    # mission with its single M53-P2 engine (a TORE override of the retail two), the F18R.SEE
+    # radar, F18.ECM jammer, the Rafale HUD and cockpit by name, and its DEFA gun, Super 530D,
+    # Magic 2 and AS-15 default load. It is never aliased to the Rafale or M2000E.PT. The
+    # roster probe flies it against itself at every skill; this one has it shoot and be shot at.
+    out.append(probe("m2000-quick-mission-2v2", fight(2, 2, "--aircraft", "m2000",
+                                                       "--probe-friendly-aircraft", "m2000",
+                                                       "--probe-enemy-aircraft", "m2000",
+                                                       "--separation", "5", *attack), ticks=7200,
+                     notes="All Mirage 2000: the player's wing and the enemy wing fly the "
+                           "M2000.PT identity (one M53-P2, F18R.SEE radar, F18.ECM jammer, "
+                           "Super 530D, Magic 2 and AS-15 default load) in a 2 v 2 fight."))
+
+    # 13g. The F-15E in a mission (slice F15E-9): every wing the F-15E, the player's own
+    # included, 2 v 2 with the fight script, so the F15E.PT identity flies a mission with its
+    # two engines, the F15R.SEE radar, F15.ECM jammer, AV8IR.SEE and PAVESPK.SEE sensor rows, the
+    # Harrier HUD by name, its M61 and its Mk 82 and AIM-120 default load. It is never aliased to
+    # the F-15C. The roster probe flies it against itself at every skill; this one has it shoot
+    # and be shot at.
+    out.append(probe("f15e-quick-mission-2v2", fight(2, 2, "--aircraft", "f15e",
+                                                      "--probe-friendly-aircraft", "f15e",
+                                                      "--probe-enemy-aircraft", "f15e",
+                                                      "--separation", "5", *attack), ticks=7200,
+                     notes="All F-15E: the player's wing and the enemy wing fly the F15E.PT "
+                           "identity (two engines, F15R.SEE radar, F15.ECM jammer, M61, Mk 82 "
+                           "and AIM-120 default load) in a 2 v 2 fight."))
+
+    # 13g. The Saab Gripen in a mission (slice GRI-9): every wing the Gripen, the player's own
+    # included, 2 v 2 with the fight script, so the GRIPEN.PT identity flies a mission with its
+    # single RM12 engine, the F18R.SEE radar, F18.ECM jammer and AAS38.SEE infrared sensor, its
+    # own GRIPEN.HUD and ~GRI cockpit, and its BK 27 gun, AIM-120, AIM-9M and AGM-65G default
+    # load. The roster probe flies it against itself at every skill; this one has it shoot and
+    # be shot at.
+    out.append(probe("gripen-quick-mission-2v2", fight(2, 2, "--aircraft", "gripen",
+                                                       "--probe-friendly-aircraft", "gripen",
+                                                       "--probe-enemy-aircraft", "gripen",
+                                                       "--separation", "5", *attack), ticks=7200,
+                     notes="All Gripen: the player's wing and the enemy wing fly the "
+                           "GRIPEN.PT identity (one RM12, F18R.SEE radar, F18.ECM jammer, "
+                           "BK 27, AIM-120, AIM-9M and AGM-65G default load) in a 2 v 2 fight."))
+
+    # 13g. The F-5E Tiger in a mission (slice F5E-9): every wing the F-5E, the player's own
+    # included, 2 v 2 with the fight script, so the F5E.PT identity flies a mission with its two
+    # J85 engines, the F104R.SEE radar stand-in, the F104.ECM dispenser, the X-29 HUD and cockpit
+    # by name, and its M61 gun, F150 tank and wingtip AIM-9B default load (empty wing pair). It is
+    # never aliased to F5EE.PT or F5EV.PT. The roster probe flies it against itself at every
+    # skill; this one has it shoot and be shot at.
+    out.append(probe("f5e-quick-mission-2v2", fight(2, 2, "--aircraft", "f5e",
+                                                     "--probe-friendly-aircraft", "f5e",
+                                                     "--probe-enemy-aircraft", "f5e",
+                                                     "--separation", "5", *attack), ticks=7200,
+                     notes="All F-5E: the player's wing and the enemy wing fly the "
+                           "F5E.PT identity (two J85, F104R.SEE radar, F104.ECM, M61, F150 "
+                           "tank, wingtip AIM-9B default load) in a 2 v 2 fight."))
+
+    # 13m. The Mirage F1 in a mission (slice MF1-9): every wing the Mirage F1, the player's own
+    # included, 2 v 2 with the fight script, so the MF1.PT identity flies a mission with its single
+    # Atar 9K-50 (TORE's real-thrust correction of the record), the F18R.SEE radar and AV8.ECM
+    # jammer, the Rafale HUD and cockpit by name, and its DEFA gun, R550 Magic and F250 tank
+    # default load (stations question open with John, MF1-5). It is never aliased to the Mirage
+    # 2000 or the Rafale. The roster probe flies it against itself at every skill; this one has it
+    # shoot and be shot at.
+    out.append(probe("mf1-quick-mission-2v2", fight(2, 2, "--aircraft", "mf1",
+                                                     "--probe-friendly-aircraft", "mf1",
+                                                     "--probe-enemy-aircraft", "mf1",
+                                                     "--separation", "5", *attack), ticks=7200,
+                     notes="All Mirage F1: the player's wing and the enemy wing fly the "
+                           "MF1.PT identity (one Atar 9K-50, F18R.SEE radar, AV8.ECM jammer, "
+                           "DEFA gun, R550 Magic and F250 tank default load) in a 2 v 2 fight."))
+
+    # 13h. The Tornado IDS in a mission (slice TOR-9): every wing the Tornado, the player's own
+    # included, 2 v 2 with the fight script, so the TOR.PT identity flies a mission with its two
+    # RB199 engines, the F18R.SEE radar, the MIG31.ECM jammer, the Eurofighter HUD and cockpit by
+    # name, and its BK27 gun, tank and laser-bomb default load (no AIM-9: B5-2 retired row 8). It is
+    # never aliased to the parked Su-24 (SU24.PT). The roster probe flies it against itself at every
+    # skill; this one has it shoot and be shot at.
+    out.append(probe("tornado-quick-mission-2v2", fight(2, 2, "--aircraft", "tornado",
+                                                         "--probe-friendly-aircraft", "tornado",
+                                                         "--probe-enemy-aircraft", "tornado",
+                                                         "--separation", "5", *attack), ticks=7200,
+                     notes="All Tornado: the player's wing and the enemy wing fly the "
+                           "TOR.PT identity (two RB199, F18R.SEE radar, MIG31.ECM, BK27, "
+                           "tank and laser-bomb default load) in a 2 v 2 fight."))
+
+    # 13i. The two Tornado versions (slice TOR-13, John 2026-11-12): the Clean version (key
+    # `tornadoc`, the TOR.PT record with no jammer, chaff, flares or outer pods) flies a mission
+    # in every wing, and against the Combat version (BOZ-107 and Sky Shadow on the outer pylons,
+    # chaff and flares leaving the BOZ), so both identities share one fight and neither is the
+    # other's alias.
+    out.append(probe("tornadoc-quick-mission-2v2", fight(2, 2, "--aircraft", "tornadoc",
+                                                          "--probe-friendly-aircraft", "tornadoc",
+                                                          "--probe-enemy-aircraft", "tornadoc",
+                                                          "--separation", "5", *attack), ticks=7200,
+                     notes="All Tornado IDS (Clean): the player's wing and the enemy wing fly "
+                           "the TOR.PT record with no jammer, chaff or flares and no outer pods "
+                           "in a 2 v 2 fight."))
+    out.append(probe("tornadoc-vs-tornado-quick-mission-2v2", fight(2, 2, "--aircraft", "tornadoc",
+                                                                     "--probe-friendly-aircraft", "tornadoc",
+                                                                     "--probe-enemy-aircraft", "tornado",
+                                                                     "--separation", "5", *attack),
+                     ticks=7200,
+                     notes="Tornado IDS (Clean) against Tornado IDS (Combat) in a 2 v 2 fight: "
+                           "the Combat version's chaff and flares leave its BOZ-107."))
+
+    # 13j. The F-117A (slice F117-9): it has two GBU-27 and nothing for an aircraft, so no F-117
+    # engages anyone. All F-117 in a 2 v 2 fight (the player's own included): no shot is fired and
+    # the stores are untouched. Then against F-16Cs, which do shoot: the F-117s fire nothing, whether
+    # or not the F-16Cs bring them down.
+    out.append(Scenario(
+        name="ai-f117-quick-mission-2v2", lane="ai",
+        args=["--ai-probe-ticks", "7200", *fight(2, 2, "--aircraft", "f117",
+                                                 "--probe-friendly-aircraft", "f117",
+                                                 "--probe-enemy-aircraft", "f117",
+                                                 "--separation", "5", *attack), "--no-audio"],
+        timeout=900, expect=[r"AI probe totals:"],
+        check=lambda output: f117_unarmed_problems(output, shots=0),
+        notes="All F-117A: the player's wing and the enemy wing fly the F117.PT identity (two F404, no "
+              "radar, no gun, two GBU-27 in the bays) in a 2 v 2 fight: nobody engages, no shot, both "
+              "bombs still in every bay."))
+    out.append(Scenario(
+        name="ai-f117-vs-f16c-2v2", lane="ai",
+        args=["--ai-probe-ticks", "7200", *fight(2, 2, "--aircraft", "f117",
+                                                 "--probe-friendly-aircraft", "f117",
+                                                 "--probe-enemy-aircraft", "f16c",
+                                                 "--separation", "5", *attack), "--no-audio"],
+        timeout=900, expect=[r"AI probe totals:"],
+        check=lambda output: f117_unarmed_problems(output),
+        notes="F-117A against F-16C in a 2 v 2 fight: the F-16Cs fire (and may bring an F-117 down), "
+              "the F-117s fire nothing and keep both GBU-27 whatever happens."))
+
+    # 13j. The B-2 Spirit in a mission (slice B2-9, 2026-11-15): the strike class is Heavy (BMB-A1) with
+    # no override, the record has no air-to-air store and no gun, the Load Ordnance default is 64 Mk 82
+    # in the two bays. Against its own kind nobody can shoot; against Su-27s it must not fire anything
+    # (no air-to-air engagement) and does what a bomber does, which is fly. The strike itself is
+    # `ai-strike-b2-*` (ai_strike.py). The return to base is not registered: the AI B-2 does not land
+    # (docs/formats/aircraft-variety.md, "B-2 ordnance, missions, multiplayer and replay").
+    out.append(probe("b2-quick-mission-2v2", fight(2, 2, "--aircraft", "b2",
+                                                    "--probe-friendly-aircraft", "b2",
+                                                    "--probe-enemy-aircraft", "b2",
+                                                    "--separation", "5", *attack), ticks=7200,
+                     notes="All B-2: the player's wing and the enemy wing fly the B2.PT identity (four F118 "
+                           "class engines, bay Mk 82 default load, no gun, no air-to-air store) in a 2 v 2."))
+    out.append(probe("b2-vs-su27-2v2", fight(2, 2, "--aircraft", "b2",
+                                              "--probe-friendly-aircraft", "b2",
+                                              "--probe-enemy-aircraft", "su27",
+                                              "--separation", "5", *attack), ticks=7200,
+                     check=b2_no_air_to_air_checker(),
+                     notes="The B-2 wing against Su-27s: the B-2s fire nothing (no air-to-air store, no gun)."))
+    # 13k. The B-52 Stratofortress in a mission (slice B52-9, 2026-11-16): the strike class is Heavy by the
+    # rule, the record's tail gun is a slewed mount (it fires astern, with BMB-AI's aim error), and the pylon
+    # Harpoons are refused against an aircraft. In an all-B-52 fight the tail guns are the only weapons: the
+    # probe's usual checks (no crash into the ground, no stall) must hold and the guns must have been used.
+    # The strike itself is `ai-strike-b52-*` (ai_strike.py).
+    out.append(probe("b52-quick-mission-2v2", fight(2, 2, "--aircraft", "b52",
+                                                    "--probe-friendly-aircraft", "b52",
+                                                    "--probe-enemy-aircraft", "b52",
+                                                    "--separation", "5", *attack), ticks=7200,
+                     check=b52_gun_fight_problems,
+                     notes="All B-52: the player's wing and the enemy wing fly the B52.PT identity (eight engines "
+                           "as four, tail gun, 12 Harpoons on the pylons, an empty bay) in a 2 v 2. The Harpoons "
+                           "are refused against aircraft; the tail guns do the shooting."))
+    out.append(probe("b52-vs-su27-2v2", fight(2, 2, "--aircraft", "b52",
+                                              "--probe-friendly-aircraft", "b52",
+                                              "--probe-enemy-aircraft", "su27",
+                                              "--separation", "5", *attack), ticks=7200,
+                     check=tail_guns_fired_problems,
+                     notes="The B-52 wing against Su-27s: the probe's usual checks hold for the B-52s and the "
+                           "Su-27s, whoever wins, and the tail gunners fire at the Su-27s inside their arcs."))
+    # 13l. The B-1B Lancer in a mission (slice B1B-9, 2026-11-16): the strike class is Heavy by the rule
+    # (maximum takeoff 477,000 lb), the record has no gun and no air-to-air store, and the Load Ordnance default
+    # is the three bays' seven-packs (12 packs, 42,000 lb). Against its own kind and against Su-27s the B-1Bs
+    # fire nothing. The strike itself is `ai-strike-b1b-*` (ai_strike.py).
+    out.append(probe("b1b-quick-mission-2v2", fight(2, 2, "--aircraft", "b1b",
+                                                     "--probe-friendly-aircraft", "b1b",
+                                                     "--probe-enemy-aircraft", "b1b",
+                                                     "--separation", "5", *attack), ticks=7200,
+                     check=b1b_no_air_to_air_checker(),
+                     notes="All B-1B: the player's wing and the enemy wing fly the B1.PT identity (four F101 class "
+                           "engines, the swing wing, three bay rows of Mk 82 seven-packs, no gun, no air-to-air "
+                           "store) in a 2 v 2. Nobody can shoot."))
+    out.append(probe("b1b-vs-su27-2v2", fight(2, 2, "--aircraft", "b1b",
+                                               "--probe-friendly-aircraft", "b1b",
+                                               "--probe-enemy-aircraft", "su27",
+                                               "--separation", "5", *attack), ticks=7200,
+                     check=b1b_no_air_to_air_checker(nobody_shoots=False),
+                     notes="The B-1B wing against Su-27s: the B-1Bs fire nothing (no air-to-air store, no gun)."))
+    # 13l. The Tu-160 Blackjack in a mission (slice T160-9, 2026-11-16): the strike class is Heavy, the record has no
+    # gun and no air-to-air store, and the AS-16 is refused against an aircraft, so a Tu-160 wing fires nothing in a
+    # fight and the probe's usual checks (no crash into the ground, no stall) must hold. The strike itself is
+    # `ai-strike-tu160-*` (ai_strike.py).
+    out.append(probe("tu160-quick-mission-2v2", fight(2, 2, "--aircraft", "tu160",
+                                                      "--probe-friendly-aircraft", "tu160",
+                                                      "--probe-enemy-aircraft", "tu160",
+                                                      "--separation", "5", *attack), ticks=7200,
+                     check=tu160_no_air_to_air_checker(),
+                     notes="All Tu-160: the player's wing and the enemy wing fly the TU160.PT identity (four NK-32 "
+                           "class engines, twelve AS-16 in two bay rows, no gun, no air-to-air store) in a 2 v 2."))
+    out.append(probe("tu160-vs-su27-2v2", fight(2, 2, "--aircraft", "tu160",
+                                                "--probe-friendly-aircraft", "tu160",
+                                                "--probe-enemy-aircraft", "su27",
+                                                "--separation", "5", *attack), ticks=7200,
+                     check=tu160_no_air_to_air_checker(),
+                     notes="The Tu-160 wing against Su-27s: the Tu-160s fire nothing (no gun, the AS-16 refused "
+                           "against aircraft)."))
+    # 13l. The F-111F Aardvark in a mission (slice F111-9, 2026-11-16): the strike class is Attack (BMB-B1's override).
+    # Its standard load has no air-to-air store (the two AIM-9M rails start empty, there is no gun), so against its
+    # own kind nobody can shoot and against Su-27s it fires nothing and keeps its whole load, whoever wins.
+    # The strike itself is `ai-strike-f111-*` (ai_strike.py).
+    out.append(probe("f111-quick-mission-2v2", fight(2, 2, "--aircraft", "f111",
+                                                     "--probe-friendly-aircraft", "f111",
+                                                     "--probe-enemy-aircraft", "f111",
+                                                     "--separation", "5", *attack), ticks=7200,
+                     check=lambda output: f111_unarmed_problems(output, wings=3, shots=0),
+                     notes="All F-111F: the player's wing and the enemy wing fly the F111.PT identity (two TF30 class "
+                           "engines, the swing wing held at 26 degrees by the outer stores, no gun, no air-to-air "
+                           "store) in a 2 v 2: nobody engages, no shot, every load whole."))
+    out.append(probe("f111-vs-su27-2v2", fight(2, 2, "--aircraft", "f111",
+                                               "--probe-friendly-aircraft", "f111",
+                                               "--probe-enemy-aircraft", "su27",
+                                               "--separation", "5", *attack), ticks=7200,
+                     check=lambda output: f111_unarmed_problems(output, wings=1),
+                     notes="The F-111F wing against Su-27s: the Su-27s fire (and may bring an F-111F down), the "
+                           "F-111Fs fire nothing and keep their whole load."))
+    # 13l. The Tu-26 Backfire-C in a mission (slice T26-9, 2026-11-16): the strike class is Heavy by the rule,
+    # the record's tail gun is the B-52's slewed mount (it fires astern with BMB-AI's aim error), and the
+    # AS-16 rows are surface radar missiles, refused against an aircraft. In an all-Tu-26 fight the tail
+    # guns are the only weapons: the probe's usual checks must hold and the guns must have fired (B21, 2026-12-19:
+    # bombers no longer chase each other, so a hit is not required).
+    # The strike itself is `ai-strike-tu26-*` (ai_strike.py).
+    out.append(probe("tu26-quick-mission-2v2", fight(2, 2, "--aircraft", "tu26",
+                                                     "--probe-friendly-aircraft", "tu26",
+                                                     "--probe-enemy-aircraft", "tu26",
+                                                     "--separation", "5", *attack), ticks=7200,
+                     check=tu26_gun_fight_problems,
+                     notes="All Tu-26: the player's wing and the enemy wing fly the TU26.PT identity (two NK-25 "
+                           "class engines, swing wing, tail gun, six AS-16 on the pylons, an empty bay) in a 2 v 2. "
+                           "The AS-16 rows are refused against aircraft; the tail guns do the shooting."))
+    out.append(probe("tu26-vs-su27-2v2", fight(2, 2, "--aircraft", "tu26",
+                                               "--probe-friendly-aircraft", "tu26",
+                                               "--probe-enemy-aircraft", "su27",
+                                               "--separation", "5", *attack), ticks=7200,
+                     check=tail_guns_fired_problems,
+                     notes="The Tu-26 wing against Su-27s: the probe's usual checks hold for the Tu-26s and the "
+                           "Su-27s, whoever wins, and the tail gunners fire at the Su-27s inside their arcs."))
+    # 13l. The Tu-95 Bear-H in a mission (slice T95-9, 2026-11-16): the strike class is Heavy by the rule, the
+    # record's tail turret is a slewed mount (it fires astern, with BMB-AI's aim error), and its AS-16 are
+    # refused against an aircraft. In an all-Tu-95 fight the tail guns are the only weapons: the probe's usual
+    # checks must hold and the guns must have been used. The strike is `ai-strike-tu95-*` (ai_strike.py).
+    out.append(probe("tu95-quick-mission-2v2", fight(2, 2, "--aircraft", "tu95",
+                                                     "--probe-friendly-aircraft", "tu95",
+                                                     "--probe-enemy-aircraft", "tu95",
+                                                     "--separation", "5", *attack), ticks=7200,
+                     check=tu95_gun_fight_problems,
+                     notes="All Tu-95: the player's wing and the enemy wing fly the TU95.PT identity (four turboprops, "
+                           "tail turret, six AS-16 in the bay and ten on the beams) in a 2 v 2. The AS-16 are refused "
+                           "against aircraft; the tail guns do the shooting."))
+    # SAM-2 (2026-11-16): live jammers. Enemy B-52s 20 nm from the player's F/A-18D are inside its radar's
+    # ring, so they jam and its scope shows their strobes; at 75 nm they are beyond the warning receiver and
+    # stay quiet; the Tu-95's TU95.ECM has no radar-deception mode, so a Tu-95 never jams.
+    out.append(probe("b52-jammer-strobe", fight(1, 2, "--probe-enemy-aircraft", "b52", "--separation", "20"),
+                     ticks=3600, expect=[r"^AI probe jammer: actor=\d+ first_on_tick=\d+ ticks_on=\d+$",
+                                         r"^AI probe strobes: first_tick=\d+ most=[1-9]"],
+                     notes="Two enemy B-52s 20 nm out: each jams within the first review, and the player's scope "
+                           "carries their bearing strobes."))
+    for name, enemy, nm, why in (
+        ("b52-jammer-far", "b52", "75",
+         "The same B-52s 75 nm out, beyond the 50 nm warning receiver: no jamming, no strobe."),
+        ("tu95-jammer-silent", "tu95", "20",
+         "Tu-95s 20 nm out: TU95.ECM has no radar-deception mode, so they never jam."),
+    ):
+        quiet = probe(name, fight(1, 2, "--probe-enemy-aircraft", enemy, "--separation", nm), ticks=3600, notes=why)
+        quiet.forbid = [r"^AI probe jammer:", r"^AI probe strobes:"]
+        out.append(quiet)
+    out.append(probe("tu95-vs-su27-2v2", fight(2, 2, "--aircraft", "tu95",
+                                               "--probe-friendly-aircraft", "tu95",
+                                               "--probe-enemy-aircraft", "su27",
+                                               "--separation", "5", *attack), ticks=7200,
+                     check=tail_guns_fired_problems,
+                     notes="The Tu-95 wing against Su-27s: the probe's usual checks hold for the Tu-95s and the "
+                           "Su-27s, whoever wins, and the turret gunners fire at the Su-27s inside their arcs."))
+    # 13l. The Su-34 Platypus in a mission (slice SU34-9, 2026-11-16): a fighter-bomber (strike class Fighter by the
+    # rule) with the GSh-301, two AA-11 on the wingtip rails and AS-14 and AT-12 that are not on the air-to-air
+    # list. In an all-Su-34 fight the gun and the AA-11 are the only weapons it uses on an aircraft: the probe's
+    # usual checks must hold, the Su-34s must shoot and an AA-11 must leave a tip rail. The strike itself is
+    # `ai-strike-su34-*` (ai_strike.py).
+    out.append(probe("su34-quick-mission-2v2", fight(2, 2, "--aircraft", "su34",
+                                                     "--probe-friendly-aircraft", "su34",
+                                                     "--probe-enemy-aircraft", "su34",
+                                                     "--separation", "5", *attack), ticks=7200,
+                     check=su34_air_fight_problems,
+                     notes="All Su-34: the player's wing and the enemy wing fly the SU34.PT identity (two AL-31F, "
+                           "SU27R.SEE radar, GSh-301, two AA-11 on the tips, AS-14 and AT-12 on the pylons) in a "
+                           "2 v 2. The ground-attack stores stay on; the gun and the AA-11s do the shooting."))
+    out.append(probe("su34-vs-su27-2v2", fight(2, 2, "--aircraft", "su34",
+                                               "--probe-friendly-aircraft", "su34",
+                                               "--probe-enemy-aircraft", "su27",
+                                               "--separation", "5", *attack), ticks=7200,
+                     notes="The Su-34 wing against Su-27s: the probe's usual checks hold for the Su-34s and the "
+                           "Su-27s, whoever wins."))
     # 14. The fixed acceptance probes.
     out.append(Scenario(name="ai-roster-probe", lane="ai", args=["--ai-roster-probe-ticks", "3600", "--no-audio"], timeout=1800))
+    # The fighter matrix (2026-12-19): the F-22A, F-22N and F/A-XX against every fighter and attack aircraft
+    # (`AircraftId::probe_group`, a reviewed test grouping), 3,744 cases. The bombers and the support types
+    # (airliners, transports, AWACS, the AC-130) left it for their own sets below.
     out.append(Scenario(name="ai-probe-matrix", lane="ai",
                         args=["--probe-matrix", "{work}/matrix", "--ai-probe-ticks", "360", "--separation", "1", "--no-audio"],
-                        timeout=3600, check=matrix_problems))
+                        timeout=3600, check=matrix_problems,
+                        notes=f"The fighter matrix: {FIGHTER_MATRIX_CASES:,} cases, 3 s each, no anomaly at all."))
+    # Fighters intercepting bombers and support types (2026-12-19, John: "Bombers should definitely get their own
+    # tests"): the same three player aircraft and their AI wingmen against a pair of each, head, side and rear, the
+    # novice and the ace, both flight adapters, 10 s from 1 nm.
+    for group, cases, notes in (
+        ("bombers", BOMBER_MATRIX_CASES,
+         "Fighters intercept each bomber (B-52, B-2, F-117, B-1B, Tu-160, Tu-26, Tu-95) from head, side and rear: "
+         "every case completes, no bomber is lost or does anything impossible in its first 3 s, and the B-52, Tu-26 "
+         "and Tu-95 tail guns fire, only inside their arcs and only at targets inside them. Known: the tail gunners "
+         "flap between Attacking and Acquiring in the rear cases (pending the tail-gun AI work)."),
+        ("support", SUPPORT_MATRIX_CASES,
+         "Fighters intercept each support type (C-130, AC-130, E-3, Il-76, E-2, 747, A310) from head, side and "
+         "rear: every case completes and none is lost or does anything impossible in its first 3 s."),
+    ):
+        out.append(Scenario(name=f"ai-probe-{group}", lane="ai",
+                            args=["--probe-matrix", "{work}/matrix", "--probe-matrix-opponents", group,
+                                  "--probe-matrix-skills", "novice,ace", "--ai-probe-ticks", str(GROUP_MATRIX_TICKS),
+                                  "--separation", "1", "--no-audio"],
+                            timeout=1800, check=group_matrix_checker(group, cases), notes=notes))
     for s in out:
         if s.name in KNOWN_FAILURES:
             s.known_failure = KNOWN_FAILURES[s.name]
@@ -1739,11 +2652,102 @@ def fuzz_checker(seed: int, args: list[str], ticks: int) -> Callable[[str], list
     return check
 
 
+# The probe matrices (`--probe-matrix`): the player's F-22A, F-22N and F/A-XX wing against each opponent of a probe
+# group, by skill, starting geometry (head, side, rear) and flight adapter (legacy, researched).
+MATRIX_PLAYERS = 3
+MATRIX_SHAPES = 3 * 2
+# The fighter and attack group (`AircraftId::probe_group`): 52 opponents at all four skills.
+FIGHTER_MATRIX_CASES = MATRIX_PLAYERS * 52 * 4 * MATRIX_SHAPES
+# The bomber and support groups: seven opponents each, at novice and ace.
+BOMBER_MATRIX_CASES = MATRIX_PLAYERS * 7 * 2 * MATRIX_SHAPES
+SUPPORT_MATRIX_CASES = MATRIX_PLAYERS * 7 * 2 * MATRIX_SHAPES
+# The group matrices fly 10 s a case; the first 3 s (the fighter matrix's whole case) are checked strictly.
+GROUP_MATRIX_TICKS = 1200
+GROUP_MATRIX_STRICT_TICKS = 360
+MATRIX_CASE = re.compile(r"^AI probe matrix: (\S+)$", re.M)
+ANOMALY_TICK = re.compile(r"^t=(\d+) \(")
+DESTROYED = re.compile(r"^t=(\d+) \([\d.]+s\) destroyed: (Enemy \d-\d)$", re.M)
+SLEWED_GUNS = re.compile(r"^AI probe slewed guns: rounds=(\d+) with_target=(\d+) out_of_arc=(\d+)$", re.M)
+# The bombers whose records carry a slewed (tail) gun, as the case names spell them.
+TAIL_GUNNERS = ("B52", "TU26", "TU95")
+
+
+@dataclasses.dataclass(frozen=True)
+class KnownMatrixAnomaly:
+    """A known anomaly in a probe matrix: allowed in the cases whose name matches `cases`, when its line (after
+    `AI probe anomaly: t=... (...s) `) matches `anomaly`. A group matrix fails once no case shows it any more, so the
+    entry is removed when the work it waits on lands."""
+    cases: str
+    anomaly: str
+    why: str
+
+
+# 2026-12-19: the Tu-26, Tu-95 and B-52 tail gunners used to switch Attacking/Acquiring every few ticks against a
+# fighter astern. The bomber pilot (B21, retail B.AI) ended it; no group has a known anomaly now.
+KNOWN_MATRIX_ANOMALIES: dict[str, tuple[KnownMatrixAnomaly, ...]] = {}
+
+
 def matrix_problems(output: str) -> list[str]:
+    """`ai-probe-matrix`: every case of the fighter matrix ran, and none printed an anomaly of any kind."""
     problems = []
-    cases = len(re.findall(r"^AI probe matrix: ", output, re.M))
-    if cases < 1008:
-        problems.append(f"probe matrix ran {cases} of 1008 cases")
+    cases = len(MATRIX_CASE.findall(output))
+    if cases != FIGHTER_MATRIX_CASES:
+        problems.append(f"probe matrix ran {cases} of {FIGHTER_MATRIX_CASES} cases")
     for line in ANOMALY.findall(output):
         problems.append(f"anomaly: {line[:200]}")
     return problems[:40]
+
+
+def matrix_case_outputs(output: str) -> list[tuple[str, str]]:
+    """Each case's name and its own output, in order."""
+    parts = MATRIX_CASE.split(output)
+    return list(zip(parts[1::2], parts[2::2]))
+
+
+def group_matrix_problems(output: str, *, cases: int, known: tuple[KnownMatrixAnomaly, ...] = ()) -> list[str]:
+    """`ai-probe-bombers`, `ai-probe-support`: fighters intercepting a group's aircraft. Every case ran and finished
+    with the probe's usual checks. In the first 3 s every anomaly fails the case unless it is a known one; after
+    that the lane's usual allowances apply (`KNOWN_ANOMALIES`), and a tail gun firing out of its arc always fails.
+    No opponent (the enemy wing) is lost in the first 3 s. Each tail gunner fired, every round inside the arcs."""
+    problems: list[str] = []
+    runs = matrix_case_outputs(output)
+    if len(runs) != cases:
+        problems.append(f"probe matrix ran {len(runs)} of {cases} cases")
+    seen = [0] * len(known)
+    rounds: dict[str, int] = {}
+    for name, body in runs:
+        found = [p for p in probe_problems(body) if not p.startswith("anomaly: ")]
+        if "no 'AI probe invariants' line (probe did not finish?)" in found:
+            problems.append(f"{name}: the case did not finish")
+            continue
+        for line in ANOMALY.findall(body):
+            tick = ANOMALY_TICK.match(line)
+            what = re.sub(r"^t=\d+ \([\d.]+s\) ", "", line)
+            matched = [i for i, k in enumerate(known) if re.search(k.cases, name) and re.search(k.anomaly, what)]
+            for i in matched:
+                seen[i] += 1
+            early = tick is not None and int(tick.group(1)) < GROUP_MATRIX_STRICT_TICKS
+            allowed = not early and any(kind in what for kind in KNOWN_ANOMALIES)
+            if not matched and not allowed:
+                found.append(f"anomaly: {line[:200]}")
+        for tick, label in DESTROYED.findall(body):
+            if int(tick) < GROUP_MATRIX_STRICT_TICKS:
+                found.append(f"{label} lost at tick {tick}, inside the first 3 s")
+        aircraft = name.split("-")[1]
+        for m in SLEWED_GUNS.finditer(body):
+            rounds[aircraft] = rounds.get(aircraft, 0) + int(m.group(1))
+            if aircraft not in TAIL_GUNNERS:
+                found.append(f"{m.group(1)} slewed-gun rounds from an aircraft with no tail gun")
+        problems.extend(f"{name}: {p}" for p in found)
+    for aircraft in sorted({name.split("-")[1] for name, _ in runs} & set(TAIL_GUNNERS)):
+        if rounds.get(aircraft, 0) == 0:
+            problems.append(f"the {aircraft} tail gun never fired in any case, so its arcs were never checked")
+    for entry, count in zip(known, seen):
+        if count == 0:
+            problems.append(f"known anomaly no longer seen, remove it from KNOWN_MATRIX_ANOMALIES: {entry.why}")
+    return problems[:40]
+
+
+def group_matrix_checker(group: str, cases: int) -> Callable[[str], list[str]]:
+    known = KNOWN_MATRIX_ANOMALIES.get(group, ())
+    return lambda output: group_matrix_problems(output, cases=cases, known=known)

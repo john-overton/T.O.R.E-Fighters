@@ -51,6 +51,11 @@
 //!   again.
 //!
 //! Defence, the safe test and going home are the fighters'.
+//!
+//! - **Follow-through** ([`follow`]; John, 2026-12-27): it sees its own
+//!   guided rounds, fires only what the target needs, watches the result,
+//!   attacks again or takes the next target, and goes home with its wing,
+//!   out of the rings it knows first.
 use super::{
     CHOICE_DISTANCE_FT, Context, Handling, Order, Pass, Phase, ROCKETS_PER_PASS, Release,
     STRAIGHT_EXIT_FT, Segment, Solution, Steer, Store, StoreKind, Strike, TURN_BACK_DEG, aim_draw,
@@ -173,6 +178,7 @@ pub(super) fn step(s: &mut Strike, cx: &Context<'_>) -> Order {
         steer: None,
         release: None,
         activity: None,
+        homeward: false,
     };
     // A helicopter flies no lasing hold (slice ST-L's hold is the fixed-wing
     // tactics'; `AiWings::can_lase` gives it no duty): a lase is dropped.
@@ -210,6 +216,11 @@ pub(super) fn step(s: &mut Strike, cx: &Context<'_>) -> Order {
     };
     if s.phase == Phase::Attack && !target_alive {
         exit(s, cx);
+    }
+    // Enough rounds already fly at the target (its wing mates'): the
+    // choice takes another target, or watches (John, 2026-12-27).
+    if s.phase == Phase::Attack && s.released == 0 && follow::covered(s, cx) {
+        choose(s, cx);
     }
     // A pass not yet fired that a ring now blocks is given up for the
     // hold-off (slice H4): it does not press an attack through a threat. A
@@ -273,16 +284,22 @@ pub(super) fn step(s: &mut Strike, cx: &Context<'_>) -> Order {
             if let Some(point) = target_at
                 && horizontal(own.position, point) >= exit_distance(s, cx)
             {
-                if !s.withdrawn {
+                if follow::follows(s, cx) && follow::winchester(s, cx) {
+                    // Winchester: home from the exit's end, not back over
+                    // the target (John, 2026-12-27).
+                    follow::go_home(s, cx);
+                } else if !s.withdrawn {
                     s.enter(Phase::TurnBack, cx.tick);
                 } else if s.safe(cx) {
                     s.withdrawn = false;
                     s.enter(Phase::TurnBack, cx.tick);
                 } else {
-                    s.enter(Phase::Home, cx.tick);
+                    follow::go_home(s, cx);
                 }
             }
         }
+        Phase::Assess => follow::step_watch(s, cx),
+        Phase::Egress => follow::step_egress(s, cx),
         _ => {}
     }
     let solution = s.solution(cx);
@@ -299,6 +316,18 @@ pub(super) fn step(s: &mut Strike, cx: &Context<'_>) -> Order {
     };
     match s.phase {
         Phase::Home | Phase::Defend | Phase::Regain | Phase::Lase => order,
+        // The watch and the egress (John, 2026-12-27), on the hold-off's
+        // circle and the exit's masked line.
+        Phase::Assess => Order {
+            steer: follow::watch_steer(s, cx),
+            activity: Some(Activity::Attacking),
+            ..order
+        },
+        Phase::Egress => Order {
+            steer: Some(follow::egress_steer(s, cx)),
+            activity: Some(Activity::ReturningToBase),
+            ..order
+        },
         Phase::HoldOff => Order {
             steer: s
                 .heli
@@ -383,12 +412,10 @@ fn cruise_altitude(s: &Strike, cx: &Context<'_>, target: Vector) -> f64 {
     }
 }
 
-/// The choice: target, store, pass and aim; or wait, or home.
-fn choose(s: &mut Strike, cx: &Context<'_>) {
-    let own = cx.own;
-    // Once it has waited out a hold-off, a target no attack outside the
-    // rings can reach is not taken (slice H4).
-    let picked = if s.heli.waited && s.forced.is_none() {
+/// The target the choice takes: once it has waited out a hold-off, a target
+/// no attack outside the rings can reach is not taken (slice H4).
+fn pick(s: &Strike, cx: &Context<'_>) -> Option<u32> {
+    if s.heli.waited && s.forced.is_none() {
         let allow = |id: u32| {
             known_position(cx.picture, id)
                 .is_some_and(|p| plan(s, cx, id, p, ahead::search_due(cx.tick)).is_some())
@@ -396,14 +423,30 @@ fn choose(s: &mut Strike, cx: &Context<'_>) {
         s.pick_target_where(cx, &allow)
     } else {
         s.pick_target(cx)
-    };
+    }
+}
+
+/// The choice: target, store, pass and aim; or wait, or home.
+fn choose(s: &mut Strike, cx: &Context<'_>) {
+    let own = cx.own;
+    let picked = pick(s, cx);
     let Some(target) = picked else {
+        // Nothing needs a round now: winchester, home; else it watches the
+        // rounds flying land (John, 2026-12-27).
+        if follow::follows(s, cx) {
+            if follow::winchester(s, cx) {
+                follow::go_home(s, cx);
+                return;
+            }
+            if let Some(watched) = follow::watched(cx) {
+                follow::enter_watch(s, cx, watched);
+                return;
+            }
+        }
         if s.heli.waited && s.forced.is_none() && s.pick_target(cx).is_some() {
             // Everything left is inside a ring: home (John, 2026-10-12).
             s.heli.decide(Decision::Home, cx.tick, s.target, None);
-            s.heli.hold = None;
-            s.enter(Phase::Home, cx.tick);
-            s.target = None;
+            follow::go_home(s, cx);
             return;
         }
         let waiting = cx
@@ -411,24 +454,18 @@ fn choose(s: &mut Strike, cx: &Context<'_>) {
             .briefed()
             .iter()
             .any(|b| b.standing && b.side != cx.side && b.kind != BriefedKind::Ordered);
-        s.enter(
-            if waiting && cx.picture.ordered().is_none() {
-                Phase::Wait
-            } else {
-                Phase::Home
-            },
-            cx.tick,
-        );
-        s.target = None;
+        if waiting && cx.picture.ordered().is_none() {
+            s.enter(Phase::Wait, cx.tick);
+            s.target = None;
+        } else {
+            follow::go_home(s, cx);
+        }
         return;
     };
     let target_at = known_position(cx.picture, target)
         .or_else(|| cx.inputs.solution.map(|sol| sol.target_position))
         .unwrap_or(own.position);
-    let threat = cx
-        .picture
-        .threats()
-        .level(cx.side, &[target_at], cx.warnings);
+    let threat = cx.picture.threat_level(cx.side, &[target_at], cx.warnings);
     let store = match s.forced_station {
         Some(station) => cx
             .inputs
@@ -439,8 +476,7 @@ fn choose(s: &mut Strike, cx: &Context<'_>) {
         None => choose_store(&cx.inputs.stores, cx.inputs.designator),
     };
     let Some(store) = store else {
-        s.enter(Phase::Home, cx.tick);
-        s.target = None;
+        follow::go_home(s, cx);
         return;
     };
     if s.target != Some(target) {
@@ -590,10 +626,7 @@ fn plan(
     search: bool,
 ) -> Option<threat::Plan> {
     let store = choose_store(&cx.inputs.stores, cx.inputs.designator);
-    let threat_level = cx
-        .picture
-        .threats()
-        .level(cx.side, &[target_at], cx.warnings);
+    let threat_level = cx.picture.threat_level(cx.side, &[target_at], cx.warnings);
     let wanted = store.is_some_and(|st| choose_pass(st.kind, threat_level) == Pass::StandOff);
     plan_with(s, cx, target, target_at, store, wanted, search)
 }
@@ -852,9 +885,7 @@ fn hold_check(s: &mut Strike, cx: &Context<'_>) {
         if s.phase == Phase::HoldOff {
             // The same target came back blocked: nothing outside the rings.
             s.heli.decide(Decision::Home, cx.tick, s.target, None);
-            s.heli.hold = None;
-            s.target = None;
-            s.enter(Phase::Home, cx.tick);
+            follow::go_home(s, cx);
         }
     }
 }
@@ -1016,6 +1047,7 @@ fn attack(s: &mut Strike, cx: &Context<'_>, target: Vector, solution: Option<Sol
         steer: None,
         release: None,
         activity: Some(Activity::Attacking),
+        homeward: false,
     };
     // A moving target is led by the rocket's time of flight, as a fighter's.
     s.lead_ft = match solution {
@@ -1081,24 +1113,35 @@ fn attack(s: &mut Strike, cx: &Context<'_>, target: Vector, solution: Option<Sol
     }
     let since = cx.tick.saturating_sub(s.since);
     let guiding = s.segment == Segment::Guide;
+    let forget = follow::fire_and_forget(s, cx, kind);
+    // The pass's own end, whatever has left.
+    let pass_over = (pass == Pass::PopUp
+        && s.segment == Segment::Final
+        && (distance < POPUP_EXIT_FT || !ahead || own.agl_ft < RUN_FLOOR_AGL_FT))
+        || (pass == Pass::StandOff && s.segment == Segment::Pull && since >= UNMASK_TICKS)
+        || (pass == Pass::StandOff && distance < STRAIGHT_EXIT_FT)
+        // A move-ahead shot not away by the end of the unmask it was
+        // planned with is given up: farther in, the advance was not
+        // judged clear.
+        || (s.segment == Segment::Pull
+            && s.heli
+                .ahead
+                .is_some_and(|plan| ahead::past_ft(&plan, own.position) > threat::ADVANCE_MARGIN_FT));
     let ended = if guiding {
         // The launcher holds the line until its round is gone (a short
         // settle covers the step before the host sees it).
-        since >= GUIDE_SETTLE_TICKS && !solution.is_some_and(|sol| sol.guided_in_flight)
+        since >= GUIDE_SETTLE_TICKS && !follow::round_flying(s, cx, solution)
+    } else if forget {
+        // A fire-and-forget pass ends once enough rounds fly at the target
+        // or none is left, judged after the store's cadence (the host sees a
+        // round the step after it leaves), or as its pass would (John,
+        // 2026-12-27).
+        (s.released > 0
+            && cx.tick >= s.next_release
+            && (follow::covered(s, cx) || s.rounds_left(cx) == 0))
+            || pass_over
     } else {
-        (s.released > 0 && !s.burst_left(cx, solution, aim))
-            || (pass == Pass::PopUp
-                && s.segment == Segment::Final
-                && (distance < POPUP_EXIT_FT || !ahead || own.agl_ft < RUN_FLOOR_AGL_FT))
-            || (pass == Pass::StandOff && s.segment == Segment::Pull && since >= UNMASK_TICKS)
-            || (pass == Pass::StandOff && distance < STRAIGHT_EXIT_FT)
-            // A move-ahead shot not away by the end of the unmask it was
-            // planned with is given up: farther in, the advance was not
-            // judged clear.
-            || (s.segment == Segment::Pull
-                && s.heli
-                    .ahead
-                    .is_some_and(|plan| ahead::past_ft(&plan, own.position) > threat::ADVANCE_MARGIN_FT))
+        (s.released > 0 && !s.burst_left(cx, solution, aim)) || pass_over
     };
     if ended {
         exit(s, cx);
@@ -1224,6 +1267,12 @@ fn attack(s: &mut Strike, cx: &Context<'_>, target: Vector, solution: Option<Sol
                         && (st.maximum_range_ft <= 0. || range <= st.maximum_range_ft)
                 })
             });
+        // The next guided round (John, 2026-12-27): none while enough fly at
+        // the target to destroy it; a store it guides leaves one a pass, and
+        // none while its round flies; a fire-and-forget one leaves at the
+        // store's cadence until enough fly.
+        let next_round = !follow::covered(s, cx)
+            && (forget || (first && !follow::round_flying(s, cx, Some(sol))));
         let fire = in_zone
             && match kind {
                 StoreKind::Rocket => {
@@ -1238,15 +1287,14 @@ fn attack(s: &mut Strike, cx: &Context<'_>, target: Vector, solution: Option<Sol
                 // firing point off the straight line is reached turning
                 // (slice H4).
                 _ if pass == Pass::StandOff => {
-                    first
+                    next_round
                         && sol.due
-                        && !sol.guided_in_flight
                         && angle_difference(own.heading_deg, bearing_deg(own.position, target))
                             .abs()
                             <= STANDOFF_NOSE_DEG
                         && ambush_shot.is_none_or(|offset| offset.is_some())
                 }
-                _ => first && sol.due && !sol.guided_in_flight,
+                _ => next_round && sol.due,
             };
         if fire && !sol.warning && s.rounds_left(cx) > 0 {
             order.release = Some(Release {
@@ -1257,7 +1305,7 @@ fn attack(s: &mut Strike, cx: &Context<'_>, target: Vector, solution: Option<Sol
             s.next_release = cx.tick
                 + s.store(cx)
                     .map_or(super::super::QUARTER_SECOND_TICKS, |st| st.cadence_ticks);
-            if guided(kind) {
+            if guided(kind) && !forget {
                 s.segment_to(Segment::Guide, cx.tick);
             }
             if let (Some(plan), Some(Some(offset_deg))) = (s.heli.ahead.as_mut(), ambush_shot) {
@@ -1267,6 +1315,9 @@ fn attack(s: &mut Strike, cx: &Context<'_>, target: Vector, solution: Option<Sol
     }
     order
 }
+
+#[path = "family_helicopter_follow.rs"]
+pub mod follow;
 
 #[cfg(test)]
 #[path = "family_helicopter_tests.rs"]

@@ -140,8 +140,15 @@ const DUD_PUFF: u8 = 15;
 const DROP_SEPARATION_T: u64 = 4;
 /// Fitted: a trigger press waits this long, 3 seconds, for the bay to open.
 const BAY_RELEASE_TICKS: u64 = 360;
+/// Fitted (BMB-AI2, 2026-11-16): the most trigger presses a closed bay holds
+/// besides the first. A press made while the doors are still opening is kept
+/// and fires, one store a tick, once they are open; the doors take about 0.8 s
+/// and a ripple tapped faster than that lost every press after the first
+/// (8 one-tick presses gave 5 releases on the B-1B and 4 of 8 at a 0.2 s gap
+/// on the B-52 and B-2). 32 is the most a bay holds.
+const BAY_PRESS_QUEUE: u16 = 32;
 /// Fitted: the bay stays open 1 second after a release so the weapon clears.
-const BAY_HOLD_TICKS: u64 = 120;
+const BAY_HOLD_TICKS: u64 = super::bays::DOORS_HOLD_TICKS;
 
 /// Exact category switch at FA 0x411470; category is not a bitmask here.
 pub fn damage_class(category: u16) -> usize {
@@ -434,8 +441,38 @@ pub struct Station {
     pub internal: bool,
     /// Its source location and pairing (B3).
     pub rack: super::hardpoints::Rack,
+    /// Where an aircraft gun points at rest and how far it swings: the
+    /// record's slew words ([`super::slew`]), read only for an aircraft gun
+    /// (not the AC-130's trained mounts, not a store). A forward gun and
+    /// every other station carry the default, the nose line.
+    pub slew: super::slew::Slew,
 }
 impl Station {
+    /// The line a round of this station leaves along, an aircraft in `body`:
+    /// the nose for every forward gun and store, the mount's rest direction
+    /// for a slewed gun ([`super::slew`]). The one place the fire direction
+    /// of an aircraft gun is read.
+    pub fn fire_direction(&self, body: Basis) -> Vector {
+        self.slew.direction(body)
+    }
+    /// The launcher as this gun sees it: its basis turned to the mount's
+    /// rest direction, and the mount's offset re-expressed in that basis so
+    /// the muzzle is the same point. A forward gun gets the launcher and
+    /// mount back unchanged. The sights and the gunnery solver read their
+    /// line from the launcher's forward, so they take this view.
+    pub fn gun_view(&self, launcher: &Launcher) -> (Launcher, Vector) {
+        let mount = self.gun_mount();
+        if !self.slew.is_slewed() {
+            return (*launcher, mount);
+        }
+        (
+            Launcher {
+                basis: self.slew.basis(launcher.basis),
+                ..*launcher
+            },
+            self.slew.mount_in_frame(launcher.basis, mount),
+        )
+    }
     /// Where the store this station releases next leaves, feet right, up
     /// and forward of the aircraft, when `units_after` whole releases remain
     /// once it has gone: where that store hangs, on its side of a paired
@@ -588,6 +625,35 @@ impl GunPod {
         })
     }
 }
+/// Whether `point` (feet right, up and forward) is inside the model: a face
+/// of it lies straight under the point (within 12 ft). A fixed pod's row
+/// there is a placeholder, not a station (John 2026-11-07).
+fn inside_airframe(model: &super::hardpoints::Underside, [right, up, forward]: Vector) -> bool {
+    model
+        .height(right, forward, up - 12., 0)
+        .is_some_and(|face| face < up - 0.1)
+}
+
+/// A fixed external pod the import keeps as retained hardware: an equipment
+/// record with weight (a laser designator, FLIR or jammer pod) on a hardpoint.
+/// Only a pod on a real station is listed: a row whose point is inside the
+/// airframe is a placeholder and is not drawn (John 2026-11-07). The drawing
+/// host turns it into a body on its station; it is never
+/// loaded or jettisoned, and its mass is already in
+/// `Configuration::fixed_external_equipment_lbs`. The records name no shape
+/// (EQ-2, 2026-11-06), so the body is the host's, not retail geometry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FixedPod {
+    /// The source hardpoint index it hangs on.
+    pub hardpoint: usize,
+    /// The record's resource name (`PAVESPK.SEE`, `ALQ167.ECM`).
+    pub record: String,
+    /// Where it hangs, feet right, up and forward of the reference point.
+    pub mount: Vector,
+    /// Its station's rack: the source location and the model's underside
+    /// over it.
+    pub rack: super::hardpoints::Rack,
+}
 #[derive(Clone, Debug)]
 pub struct Configuration {
     pub ecm: tore_formats::weapons::Countermeasures,
@@ -605,6 +671,9 @@ pub struct Configuration {
     /// How the aircraft bombs, read from its imported record
     /// ([`crate::models::strike_class`]).
     pub strike_class: StrikeClass,
+    /// The AI pilot an AI flying it uses, from the record's behaviour script
+    /// ([`crate::ai::controller::BehaviorFamily::of_aircraft`]).
+    pub behavior_family: crate::ai::controller::BehaviorFamily,
     pub stations: Vec<Station>,
     pub hit_points: i32,
     pub target_category: u16,
@@ -624,8 +693,146 @@ pub struct Configuration {
     pub sight: Option<super::sight::SightSensor>,
     /// Laser designator pods loaded on weapon stations (decision 7).
     pub designator_pods: Vec<super::sight::DesignatorPod>,
+    /// Fixed external pod equipment on hardpoints (EQ-2): drawn, never
+    /// loaded or jettisoned.
+    pub fixed_pods: Vec<FixedPod>,
+    /// A swing wing with a sweep rate ([`super::swing::SwingSpec::sweep_rate_dps`],
+    /// the F-111F's) keeps its present turn here, radians from the drawn
+    /// pose, once the host has set it ([`Self::set_wing_flight`]). `None`
+    /// before the first tick and always for an aircraft with no rate. It moves
+    /// the swivelling and carried racks, so it is checkpointed (F111-8,
+    /// 2026-11-16: SIMULATION_VERSION 12 is unreleased, no bump) and a restore
+    /// mid-sweep steps on identically; it is not on the wire.
+    pub wing_sweep: Option<f64>,
 }
 impl Configuration {
+    /// [`Self::set_wing_turn`] with the turn this aircraft's own swing spec
+    /// ([`super::swing::spec`]) gives at `speed_fps` with its flaps and gear
+    /// out (0 to 1; SWING-1): the host calls it every tick. An aircraft with
+    /// no swing wing is untouched.
+    ///
+    /// `fixed_stores` says a store hangs on one of the aircraft's fixed wing
+    /// pylons ([`Self::fixed_stores_carried`]): the F-111F's wing is held to 26
+    /// degrees or less then (F111-5, 2026-11-16).
+    ///
+    /// An aircraft whose spec has a sweep rate (the F-111F's, F111-8) moves
+    /// its wing toward that turn by one tick's worth of the rate
+    /// ([`super::swing::SwingSpec::step_turn`]); the first tick sets it there
+    /// at once. The host calls this once a
+    /// tick. Every other aircraft takes the schedule's turn the same tick, as
+    /// before.
+    pub fn set_wing_flight(&mut self, speed_fps: f64, flaps: f64, gear: f64, fixed_stores: bool) {
+        if let Some(spec) = super::swing::spec(self.aircraft) {
+            let target = spec.turn_carrying(speed_fps, flaps, gear, fixed_stores);
+            let turn = if spec.sweep_rate_dps.is_some() {
+                let turn = self.wing_sweep.map_or(target, |present| {
+                    spec.step_turn(present, target, crate::flight::DT)
+                });
+                self.wing_sweep = Some(turn);
+                turn
+            } else {
+                target
+            };
+            self.set_wing_turn(turn);
+        }
+    }
+    /// Whether a store hangs on a fixed wing pylon that holds the sweep to its
+    /// limit ([`super::swing::holds_sweep`]), given `rounds`, the live count of
+    /// station `s` (a tank counts by its quantity): the F-111F's outer pair,
+    /// rows 7 and 8. False for an aircraft with no such pylon.
+    pub fn fixed_stores_carried(&self, rounds: impl Fn(usize) -> u32) -> bool {
+        let id = self.aircraft;
+        let held = |row: usize| super::swing::holds_sweep(id, row);
+        self.hardpoint_slots
+            .iter()
+            .enumerate()
+            .any(|(row, slot)| held(row) && slot.is_some_and(|slot| rounds(slot) > 0))
+            || self
+                .tanks
+                .iter()
+                .any(|tank| tank.quantity > 0 && held(tank.hardpoint))
+    }
+    /// Turn the swivelling wing stations ([`super::swing::swivels`]) with the
+    /// swinging wing: every drawn rack on such a hardpoint is carried to where
+    /// a wing turned `turn` radians ([`super::swing::wing_turn`]) puts it,
+    /// and everything that leaves from, or hangs at, that rack follows. The
+    /// host calls this every tick with the turn its aircraft's speed and
+    /// flaps give, so every peer sees the same value; an aircraft without a
+    /// swivelling station is untouched.
+    pub fn set_wing_turn(&mut self, turn: f64) {
+        if !super::swing::has_swivel(self.aircraft) {
+            return;
+        }
+        let turn = turn as f32;
+        let id = self.aircraft;
+        // The swing wing the racks turn about, F111-3: None for the Tornado.
+        let swing = super::swing::rack_spec(id);
+        let slots = &self.hardpoint_slots;
+        for (index, station) in self.stations.iter_mut().enumerate() {
+            let row = slots.iter().position(|slot| *slot == Some(index));
+            if row.is_some_and(|row| super::swing::carries(id, row)) {
+                station.rack.turn = turn;
+                station.rack.swing = swing;
+            }
+        }
+        for tank in &mut self.tanks {
+            if super::swing::carries(id, tank.hardpoint) {
+                tank.rack.turn = turn;
+                tank.rack.swing = swing;
+            }
+        }
+        for pod in &mut self.fixed_pods {
+            if super::swing::carries(id, pod.hardpoint) {
+                pod.rack.turn = turn;
+                pod.rack.swing = swing;
+            }
+        }
+    }
+    /// Where chaff and flares leave this aircraft when it carries a dispenser
+    /// pod of its own (the Tornado IDS (Combat)'s BOZ-107, TOR-13): the
+    /// centre of the pod's aft face, feet right, up and forward of the
+    /// aircraft's reference point, with the wing's present sweep and the
+    /// pylon's swivel ([`Self::set_wing_turn`]) already in it. The pod hangs
+    /// streamwise, so the devices leave straight aft. `None` for every other
+    /// aircraft, whose devices leave from the standard point
+    /// ([`super::countermeasures::Release`]).
+    pub fn dispenser_exit(&self) -> Option<Vector> {
+        let (pod, model) = self.fixed_pods.iter().find_map(|pod| {
+            tore_formats::aircraft::stations::authored_pod(&pod.record)
+                .filter(|model| model.dispenser)
+                .map(|model| (pod, model))
+        })?;
+        let size = super::store_sizes::StoreSize::body_lugged(
+            [model.length, model.diameter],
+            model.lug_aft,
+        );
+        let place = pod.rack.side_pylons(pod.mount, 0, 1, size).pop()?;
+        // The pod's middle hangs `lug_aft` ahead of the pylon's point, and its
+        // aft face is half its length behind that (TOR-14b, 2026-11-13).
+        let [right, up, forward] = place.point;
+        Some([right, up, forward + model.lug_aft - model.length / 2.])
+    }
+    /// The release of one chaff cartridge or flare by an aircraft with this
+    /// configuration at `position` moving at `velocity` with `basis`
+    /// ([`Self::dispenser_exit`]).
+    pub fn countermeasure_release(
+        &self,
+        position: Vector,
+        velocity: Vector,
+        basis: Basis,
+    ) -> super::countermeasures::Release {
+        let Some([right, up, forward]) = self.dispenser_exit() else {
+            return super::countermeasures::Release {
+                position,
+                velocity,
+                basis,
+            };
+        };
+        let outlet = std::array::from_fn(|i| {
+            position[i] + basis.right[i] * right + basis.up[i] * up + basis.forward[i] * forward
+        });
+        super::countermeasures::Release::from_outlet(outlet, velocity, basis)
+    }
     /// The gun pod on weapon station `station`, when that station's weapon
     /// is the pod: a row that can take a pod keeps its (empty) entry while it
     /// carries something else, which is no pod.
@@ -817,12 +1024,87 @@ impl Configuration {
         let model = read(&a.shape)
             .ok()
             .and_then(|bytes| tore_formats::shape::Shape::parse(&bytes).ok())
-            .map(|shape| super::hardpoints::Underside::of(&shape, super::debris::scale(a.id)));
+            .map(|shape| {
+                // The aircraft's per-axis shape scale (M2K-2) is part of the
+                // surface the stores hang from, as it is of the drawn model.
+                let shape = shape.scaled(tore_formats::aircraft::scale::shape_axis_scale_f32(a.id));
+                super::hardpoints::Underside::of(&shape, super::debris::scale(a.id))
+            });
         // Source record `index`'s station: where the stores hang, at the
         // real aircraft's station where T.O.R.E moves it (the F-14's).
         let place = |index: usize, h: &tore_formats::aircraft::Hardpoint| {
             super::hardpoints::placed_on(a.id, index, h, model.as_ref())
         };
+        // Fixed external pod equipment (EQ-2): a designator, FLIR or jammer
+        // record is retained hardware on its hardpoint, not a station. The
+        // retail pods carry a weight and the equipment flag bit 1; the
+        // internal sensors carry neither. The records name no shape, so the
+        // drawing host makes the body.
+        let mut fixed_pods = Vec::new();
+        for (index, h) in hardpoints.iter().enumerate() {
+            let Some(name) = h
+                .store
+                .as_deref()
+                .filter(|name| name.ends_with(".SEE") || name.ends_with(".ECM"))
+            else {
+                continue;
+            };
+            let equipment = tore_formats::aircraft::Equipment::parse(name, &read(name)?)?;
+            let pod_flag = equipment
+                .fields
+                .get("flags")
+                .and_then(|f| f.number().ok())
+                .unwrap_or(0);
+            if equipment.number("weight") <= 0. || pod_flag & 1 == 0 {
+                continue;
+            }
+            let (mount, rack) = place(index, h);
+            // John 2026-11-07: a fixed pod is drawn only on a real station.
+            // A row whose point lies inside the airframe (a face of the
+            // model straight under it, the F-16C's Pave Spike at [0, 0, 50]
+            // or a row at the reference point) is a placeholder, and draws
+            // nothing. Its mass and its sensor are unchanged: neither reads
+            // this list.
+            if model
+                .as_ref()
+                .is_some_and(|model| inside_airframe(model, mount))
+            {
+                continue;
+            }
+            fixed_pods.push(FixedPod {
+                hardpoint: index,
+                record: name.to_ascii_uppercase(),
+                mount,
+                rack,
+            });
+        }
+        // The authored pods of the identity (the Tornado IDS (Combat)'s outer
+        // wing pair, TOR-13): not source rows, so no record is read; each is a
+        // lone store on its own wing's pylon, carried and drawn like a fixed
+        // pod, its mass in the fixed external equipment (the aircraft's
+        // carried mass and, through it, the shared loaded drag).
+        for pod in tore_formats::aircraft::stations::authored_pods(a.id) {
+            let row = tore_formats::aircraft::Hardpoint {
+                location: super::hardpoints::Location::Wing.byte(),
+                flags: 8,
+                position: [0, -25, 0],
+                store: None,
+                count: 1,
+                weight_class: 0,
+                slew: [0; 4],
+            };
+            let (mount, mut rack) = place(pod.row, &row);
+            rack.paired = false;
+            external_equipment_lbs = external_equipment_lbs
+                .checked_add(pod.weight_lbs)
+                .ok_or_else(|| super::invalid("external mass overflow"))?;
+            fixed_pods.push(FixedPod {
+                hardpoint: pod.row,
+                record: pod.record.to_owned(),
+                mount,
+                rack,
+            });
+        }
         let mut tanks = Vec::new();
         for (index, h) in hardpoints.iter().enumerate() {
             let default = h.store.as_deref().filter(|name| name.ends_with(".GAS"));
@@ -837,7 +1119,7 @@ impl Configuration {
                 let (mount, mut rack) = place(index, h);
                 // Replacing the Eagle's old missile row with a tank retains
                 // its under-pylon position, not the missiles' shoulder height.
-                if a.id == AircraftId::F15 && index == 5 {
+                if a.id.base() == AircraftId::F15 && index == 5 {
                     rack.location = super::hardpoints::Location::Wing.byte();
                 }
                 tanks.push(TankStation {
@@ -923,10 +1205,92 @@ impl Configuration {
                 AircraftId::F16C => {
                     ["AGM65G.JT", "AIM120.JT", "AIM9M.JT", "M61.JT"].contains(&name)
                 }
+                AircraftId::F16A => {
+                    ["AGM65G.JT", "AIM120.JT", "AIM9M.JT", "M61.JT"].contains(&name)
+                }
                 AircraftId::F104 => ["AIM7.JT", "AIM9M.JT", "M61.JT"].contains(&name),
                 AircraftId::A10 => ["AGM65G.JT", "GAU8.JT"].contains(&name),
                 AircraftId::B747 => false,
                 AircraftId::A310 => false,
+                AircraftId::Mig25 => ["AA6.JT", "AA2.JT"].contains(&name),
+                AircraftId::Mig31 => ["AA9.JT", "AA8.JT", "GSH6_30.JT"].contains(&name),
+                AircraftId::M2000 => ["DEFA.JT", "R530.JT", "R550.JT", "AS15.JT"].contains(&name),
+                // Batch 5 (B5-1): the default stores of each record that are
+                // already live. BK27.JT (the Gripen's and the Tornado's gun) is
+                // only the station's own default here: it stays out of
+                // SUPPORTED_WEAPONS and gets no other weapon work (ordnance
+                // slices own it).
+                // Update (GRI-6, 2026-11-10): the Gripen's BK27 fires as an
+                // internal gun (570 rounds, 32 a second, tracers, hits and
+                // kills); the Tornado's own slice verifies it there.
+                AircraftId::F15E => ["M61.JT", "MK82.JT", "AIM120.JT"].contains(&name),
+                AircraftId::Gripen => {
+                    ["BK27.JT", "AGM65G.JT", "AIM120.JT", "AIM9M.JT"].contains(&name)
+                }
+                AircraftId::F5E => ["M61.JT", "AIM7.JT", "AIM9B.JT"].contains(&name),
+                AircraftId::Tornado | AircraftId::TornadoClean => {
+                    ["BK27.JT", "PAVEWAY.JT", "MK82P3.JT", "AIM9M.JT"].contains(&name)
+                }
+                AircraftId::Mf1 => ["DEFA.JT", "R550.JT"].contains(&name),
+                // Bomber batch A (BMB-A1, 2026-11-15): the retail default
+                // stores. The B-52's M61 tail gun and AGM-84E rows, the
+                // B-2's Mk 82 and GBU-27 bay rows and the F-117's GBU-27.
+                AircraftId::B52 => ["M61.JT", "AGM84E.JT"].contains(&name),
+                AircraftId::B2 => ["MK82.JT", "PAVEWA3.JT"].contains(&name),
+                AircraftId::F117 => ["PAVEWA3.JT"].contains(&name),
+                // Bomber batch B (BMB-B1, 2026-11-15): the retail default
+                // stores. The B-1B's retarded Mk 82 on its three bay rows,
+                // the Tu-160's AS-16 (Kh-15) on its two bay rows and the
+                // F-111F's GBU-28, Mk 82 six-pack and Maverick.
+                AircraftId::B1b => ["MK82AIR.JT"].contains(&name),
+                AircraftId::Tu160 => ["AS16.JT"].contains(&name),
+                AircraftId::F111 => {
+                    ["GBU28.JT", "MK82P.JT", "MK82.JT", "AGM65G.JT", "AIM9M.JT"].contains(&name)
+                }
+                // Bomber batch C (BMB-C1, 2026-11-15): the retail default
+                // stores. The Tu-26's and Tu-95's 23 mm tail turret rows and
+                // AS-16 (Kh-15) rows, and the Su-34's AS-14, AT-12, AA-11
+                // and GSh-30-1 rows.
+                AircraftId::Tu26 | AircraftId::Tu95 => ["T23_1.JT", "AS16.JT"].contains(&name),
+                AircraftId::Su34 => ["AS14.JT", "AT12.JT", "AA11.JT", "GSH301.JT"].contains(&name),
+                // The variants batch (VAR-1, 2026-12-18): each default load is
+                // its base's, and the records differ only where listed. The
+                // A-7A's rows are the A-7E's (its default Mk 82 rack row 6 is
+                // in the list); the F/A-18C's rows are the F/A-18D's; the Rafale
+                // M's row 5 holds the AS-15 (the Mirage 2000's `AS15.JT` row);
+                // the Forest Su-35's rows 5 and 6 hold the FAB-1000 and FAB-500
+                // bombs the retail record names (John's decision 7).
+                AircraftId::F15j => ["AIM120.JT", "AIM9M.JT", "M61.JT"].contains(&name),
+                AircraftId::A7v => ["AGM65G.JT", "AIM9M.JT", "M61.JT", "MK82.JT"].contains(&name),
+                AircraftId::F18c => {
+                    ["M61.JT", "AIM120.JT", "AGM65G.JT", "AIM9M.JT"].contains(&name)
+                }
+                AircraftId::F16e | AircraftId::F16f => {
+                    ["AGM65G.JT", "AIM120.JT", "AIM9M.JT", "M61.JT"].contains(&name)
+                }
+                AircraftId::F31e | AircraftId::F31f | AircraftId::F31v => {
+                    ["M61.JT", "AIM120.JT", "AGM65G.JT", "AIM9X.JT"].contains(&name)
+                }
+                AircraftId::F5ee | AircraftId::F5ev => {
+                    ["M61.JT", "AIM7.JT", "AIM9B.JT"].contains(&name)
+                }
+                AircraftId::M2000e => ["DEFA.JT", "R530.JT", "R550.JT", "AS15.JT"].contains(&name),
+                AircraftId::RafaleE => {
+                    ["DEFA.JT", "AGM65G.JT", "MICA.JT", "R530.JT", "R550.JT"].contains(&name)
+                }
+                AircraftId::RafaleF => {
+                    ["DEFA.JT", "AS15.JT", "MICA.JT", "R530.JT", "R550.JT"].contains(&name)
+                }
+                AircraftId::Su35b => [
+                    "AA11B.JT",
+                    "AA12.JT",
+                    "FAB1000.JT",
+                    "FAB500.JT",
+                    "GSH301.JT",
+                ]
+                .contains(&name),
+                AircraftId::Su27v => ["AA11.JT", "AA12.JT", "GSH301.JT"].contains(&name),
+                AircraftId::Mig29v => ["AA8.JT", "GSH301.JT"].contains(&name),
             };
             if weapon.movement.acceleration > i32::MAX / 256
                 || weapon.movement.deceleration > i32::MAX / 256
@@ -941,10 +1305,19 @@ impl Configuration {
                 return Err(super::invalid("unreviewed live-fire station"));
             }
             let (mount, rack) = place(index, h);
+            // A slewed aircraft gun (the B-52's tail gun) points where its
+            // record says; the AC-130's trained mounts have their own
+            // machinery and every other station keeps the nose line.
+            let slew = if is_aircraft_gun(&weapon) && !super::gunship::has_linked_guns(a.id) {
+                super::slew::Slew::from_record(h.slew)
+            } else {
+                Default::default()
+            };
             stations.push(Station {
                 weapon,
                 mount,
                 rack,
+                slew,
                 count: h.count as u16,
                 // Source bit 8 fixes the loading slot; the reviewed SUU16 pod
                 // is still separate external hardware rather than an internal gun.
@@ -974,11 +1347,18 @@ impl Configuration {
                 // The added Eagle carrier retains an empty bomb selection,
                 // even though its laser-bomb (0x80) and SARH (0x40) bits also match
                 // missiles; Loadout::capacity applies the same bomb-only rule.
-                (a.id != AircraftId::F15
+                (a.id.base() != AircraftId::F15
                     || hardpoint != 6
                     || super::ballistics::is_bomb(weapon)
                     || super::guided::is_glide_bomb(weapon))
                     && weapon.source != "SUU16.JT"
+                    // A refused store (MF1-6: the Mirage F1's belly pair) is
+                    // never the retained selection of an empty row.
+                    && tore_formats::aircraft::stations::weapon_allowed(
+                        a.id,
+                        hardpoint,
+                        &weapon.source,
+                    )
                     && (1..32767).contains(
                         &source_station.allowed_count(super::loading::Store::weapon(weapon), false),
                     )
@@ -988,9 +1368,19 @@ impl Configuration {
                 .find(|weapon| compatible(weapon))
                 .cloned();
             if selected.is_none() {
-                let fallback = match (a.id, hardpoint) {
+                let fallback = match (a.id.base(), hardpoint) {
                     (AircraftId::Mig23, 5) => Some("AIM9M.JT"),
                     (AircraftId::Mig17, 3) | (AircraftId::F15, 6) => Some("MK82.JT"),
+                    // The Mirage F1's belly pair refuses the Magic (the only
+                    // default weapon), so its empty selection is the Mk 82.
+                    (AircraftId::Mf1, 5) => Some("MK82.JT"),
+                    // The B-52's three bay rows (BMB-A1, 2026-11-15, rows 5
+                    // and 6; B52-5 the same for row 3, which no longer holds
+                    // the Harpoons) start empty and retain an empty bomb
+                    // selection: the Harpoon and the M61 are the only
+                    // defaults and neither fits a bay row (the Harpoon is
+                    // pylon only, `aircraft_stations::B52_BAY_REFUSED`).
+                    (AircraftId::B52, 3 | 5 | 6) => Some("MK82.JT"),
                     _ => None,
                 };
                 if let Some(name) = fallback {
@@ -1007,6 +1397,7 @@ impl Configuration {
                     weapon,
                     mount,
                     rack,
+                    slew: Default::default(),
                     count: 0,
                     internal: false,
                 });
@@ -1143,6 +1534,8 @@ impl Configuration {
             sensors: profiles,
             sight,
             designator_pods: vec![],
+            fixed_pods,
+            wing_sweep: None,
             fixed_external_equipment_lbs,
             tanks,
             gun_pods,
@@ -1152,6 +1545,7 @@ impl Configuration {
             engines,
             aircraft: a.id,
             strike_class: StrikeClass::of_aircraft(a),
+            behavior_family: crate::ai::controller::BehaviorFamily::of_aircraft(a),
             stations,
             hit_points,
             target_category: a
@@ -1213,6 +1607,21 @@ impl Configuration {
             tank.quantity = quantity;
         }
         if changed {
+            self.refresh_tanks()?;
+        }
+        // The standard load's own designator pod on a bay row (the F-111F's
+        // Pave Tack, F111-5, 2026-11-16): a loaded pod, so a bomb load on the
+        // row displaces it ([`super::loadout::Loadout::refresh_equipment`]).
+        if let Some((row, record)) = tore_formats::aircraft::stations::default_bay_pod(a.id)
+            && let Some(Some(slot)) = self.hardpoint_slots.get(row).copied()
+            && self.stations.get(slot).is_some_and(|s| s.count == 0)
+            && let Ok(bytes) = read(record)
+        {
+            self.designator_pods = vec![super::sight::DesignatorPod {
+                station: slot,
+                store: super::sight::DesignatorStore::parse(record, &bytes)?,
+            }];
+            // The pod's mass joins the external equipment's.
             self.refresh_tanks()?;
         }
         Ok(self)
@@ -1711,6 +2120,9 @@ pub struct Ownship {
     /// A trigger press waiting for the weapon bay to open: the station and
     /// the tick it was pressed.
     bay_release: Option<(usize, u64)>,
+    /// The further presses of the same station that came while it waited
+    /// (BMB-AI2): each fires one store, a tick apart, when the doors are open.
+    bay_presses: u16,
     /// The bay stays open until this tick after a bay release.
     bay_hold_until: u64,
     /// The bomb or rocket sight's solution for the selected station, worked
@@ -1889,6 +2301,11 @@ pub struct Launcher {
     /// Player sensor controls, applied as an input at each step so replay
     /// reproduces channel, scope range and history changes.
     pub controls: sensors::Controls,
+    /// The gear, flaps and bay travel the flight state shows this tick
+    /// ([`crate::flight::State::deployed`]): the seat's row carries it, so
+    /// every other radar sees a lowered gear, flaps or an open bay
+    /// (docs/radar.md, "Update SAM-2 (2026-11-16)").
+    pub deployed: sensors::Deployed,
 }
 /// What one ownship is given for a combat tick: whether its trigger is held
 /// and its aircraft's launcher.
@@ -2000,7 +2417,7 @@ fn peers(rows: &[OwnRow], index: usize) -> impl Iterator<Item = &Target> + Clone
         .map(|r| &r.target)
 }
 /// What the sensors are told of a target row.
-fn observable_of(t: &Target) -> Observable {
+pub fn observable_of(t: &Target) -> Observable {
     Observable {
         id: t.id,
         position: t.position,
@@ -2019,8 +2436,16 @@ fn observable_of(t: &Target) -> Observable {
 fn view<'a>(state: &'a State, own: &'a Ownship) -> OwnshipView<'a> {
     OwnshipView { state, own }
 }
-/// An ownship as a hit-test target, from its launcher.
-fn ownship_target(own: &Ownship, launcher: Launcher) -> Target {
+/// Whether `jammer` puts radio-frequency noise on the air when it is on: a
+/// record with the radar-deception mode and a positive strength. The rule
+/// every radar, receiver and the RWR's `JAM` light share
+/// ([`sensors::passive::emitters`] reads the same two fields).
+pub fn radiates(jammer: &sensors::JammerProfile) -> bool {
+    jammer.reviewed() && jammer.radio_frequency && jammer.strength > 0.
+}
+/// An ownship as a hit-test target, from its launcher: the row every other
+/// aircraft's sensors read of it.
+pub fn ownship_target(own: &Ownship, launcher: Launcher) -> Target {
     Target {
         aircraft: Some(own.config.aircraft),
         role: TargetRole::Aircraft,
@@ -2031,12 +2456,16 @@ fn ownship_target(own: &Ownship, launcher: Launcher) -> Target {
         position: launcher.position,
         velocity: launcher.velocity,
         basis: launcher.basis,
-        // What it carries outside: the same count the RCS page and an AI's
-        // view of a human seat use.
-        configuration: sensors::Configuration::carrying(own.external_stores()),
+        // What it carries outside and how its gear, flaps and bay stand:
+        // the same values the RCS page and an AI's view of a human seat use.
+        configuration: launcher.deployed.carrying(own.external_stores()),
         signature: own.config.sensors.signature,
-        jammer: None,
-        jammer_active: false,
+        // Its jammer while installed, reviewed and undamaged, on while the
+        // switch is on and the engine runs (docs/radar.md, "Update SAM-2
+        // (2026-11-16)"). Whether it radiates is the profile's own
+        // radio-frequency flag, which every radar and receiver reads.
+        jammer: own.working_jammer().cloned(),
+        jammer_active: launcher.jammer,
         airborne: launcher.body_present,
         on_ground: false,
         radius: AIRCRAFT_RADIUS_FT,
@@ -2053,6 +2482,24 @@ fn ownship_target(own: &Ownship, launcher: Launcher) -> Target {
     }
 }
 impl Ownship {
+    /// The jammer this aircraft can switch on: its installed, reviewed ECM
+    /// record while that equipment is undamaged. `None` with no jammer, an
+    /// unreviewed record (never in [`sensors::SensorProfiles::jammer`]) or
+    /// after an ECM failure. Whether it jams radars is the profile's
+    /// radio-frequency flag and strength ([`radiates`]).
+    pub fn working_jammer(&self) -> Option<&sensors::JammerProfile> {
+        self.config
+            .sensors
+            .jammer
+            .as_ref()
+            .filter(|_| !self.ecm_failed)
+    }
+    /// Whether this aircraft's jammer radiates with the switch at `on` (the
+    /// launcher's `jammer`: the switch and the engine): what the RWR's `JAM`
+    /// light shows (docs/radar.md, "Update SAM-2 (2026-11-16)").
+    pub fn jamming(&self, on: bool) -> bool {
+        on && self.working_jammer().is_some_and(radiates)
+    }
     /// The combat state of `aircraft`, fresh from its stores and hit points.
     pub fn new(aircraft: u32, side: Side, config: Configuration, external: bool) -> Result<Self> {
         config.validate()?;
@@ -2131,6 +2578,7 @@ impl Ownship {
             gun_cadence,
             gun_key: false,
             bay_release: None,
+            bay_presses: 0,
             bay_hold_until: 0,
             delivery: None,
         })
@@ -2226,6 +2674,7 @@ impl Ownship {
     }
     pub fn release(&mut self) {
         self.bay_release = None;
+        self.bay_presses = 0;
         for t in &mut self.triggers {
             t.release();
         }
@@ -2339,6 +2788,34 @@ impl Ownship {
     pub fn start_load(&mut self) {
         self.ever_loaded = self.ammo.iter().map(|a| a & 0x7fff != 0).collect();
     }
+    /// Carry the swivelling wing stations with the swinging wing
+    /// ([`Configuration::set_wing_turn`]); the host calls it every tick.
+    pub fn set_wing_turn(&mut self, turn: f64) {
+        self.config.set_wing_turn(turn);
+    }
+    /// [`Self::set_wing_turn`] with the turn this aircraft's own swing spec
+    /// ([`super::swing::spec`]) gives at `speed_fps` with its flaps and gear
+    /// out (SWING-1).
+    pub fn set_wing_flight(&mut self, speed_fps: f64, flaps: f64, gear: f64) {
+        let held = self.wing_held();
+        self.config.set_wing_flight(speed_fps, flaps, gear, held);
+    }
+    /// The wing's present turn from the drawn pose, radians, for an aircraft
+    /// whose swing spec has a sweep rate and whose host has set it
+    /// ([`Configuration::wing_sweep`]); `None` otherwise, when the drawing
+    /// takes the schedule's turn. The presentation reads it
+    /// ([`crate::flight::State::wing_turn`]).
+    pub fn wing_turn(&self) -> Option<f64> {
+        self.config.wing_sweep
+    }
+    /// Whether this aircraft's swing wing is held to its fixed-store sweep
+    /// limit now: a store hangs on a fixed wing pylon
+    /// ([`Configuration::fixed_stores_carried`], the live counts). The
+    /// presentation reads it too ([`crate::flight::State::wing_hold`]).
+    pub fn wing_held(&self) -> bool {
+        self.config
+            .fixed_stores_carried(|station| u32::from(self.rounds(station)))
+    }
     /// Remember which stations hold something now (every tick, so a station
     /// that later runs dry is known to have been loaded).
     pub fn note_loaded(&mut self) {
@@ -2415,6 +2892,23 @@ impl Ownship {
             Some(gun) => self.selected = gun,
             None => self.armed = false,
         }
+    }
+    /// The bay station the ripple goes to after a release from station
+    /// `index`: another gridded bay station ([`super::hardpoints::Rack::grid`])
+    /// carrying the same weapon on the other side of the aircraft, with
+    /// stores left (the B-2's two bays alternate; every other aircraft has
+    /// none, so nothing else changes).
+    pub fn sister_bay(&self, index: usize) -> Option<usize> {
+        let stations = &self.config.stations;
+        let here = stations.get(index)?;
+        here.rack.grid()?;
+        (0..stations.len()).find(|&other| {
+            other != index
+                && stations[other].rack.grid().is_some()
+                && stations[other].weapon.source == here.weapon.source
+                && stations[other].mount[0] * here.mount[0] < 0.
+                && self.rounds(other) > 0
+        })
     }
     pub fn select_next(&mut self) {
         if self.ammo.is_empty() {
@@ -4018,11 +4512,8 @@ impl State {
         }
         let left = *count;
         self.note_release(
-            super::countermeasures::Release {
-                position: launcher.position,
-                velocity: launcher.velocity,
-                basis: launcher.basis,
-            },
+            own.config
+                .countermeasure_release(launcher.position, launcher.velocity, launcher.basis),
             kind,
             own.aircraft,
             Some(left),
@@ -4966,6 +5457,13 @@ impl State {
             {
                 passes.push((index, true, true));
             }
+            // A bay release from a gridded bay (the B-2's) hands the selection
+            // to the other bay, so a ripple alternates bays: the station and
+            // whether the trigger is held.
+            let mut next_bay: Option<(usize, bool)> = None;
+            // The held presses still to fire after a bay release that used
+            // one (BMB-AI2).
+            let mut requeue: Option<u16> = None;
             for (index, held, key_pass) in passes {
                 own.selected = index;
                 let selected_readiness = own.release_readiness;
@@ -5003,6 +5501,7 @@ impl State {
                     })
                 {
                     own.bay_release = None;
+                    own.bay_presses = 0;
                 }
                 // Guns and missiles retain advisory cues without inhibiting release.
                 let allowed = if grouped {
@@ -5048,13 +5547,28 @@ impl State {
                     }
                     None => polled,
                 };
-                if polled && bay_waits && own.release_readiness.player_missile_may_fire(w) {
+                // A press while one waits for the doors is held too (BMB-AI2).
+                // The waiting press shows the bay closed, which used to
+                // refuse every press behind it.
+                let waiting = own.bay_release.is_some_and(|(station, _)| station == index);
+                if polled
+                    && bay_waits
+                    && (own.release_readiness.player_missile_may_fire(w)
+                        || (waiting && own.release_readiness == Readiness::BayClosed))
+                {
+                    own.bay_presses = if waiting {
+                        (own.bay_presses + 1).min(BAY_PRESS_QUEUE)
+                    } else {
+                        0
+                    };
                     own.bay_release = Some((index, self.tick));
                     own.release_readiness = Readiness::BayClosed;
                 }
                 let bay_open = !key_pass && own.bay_release.is_some() && !bay_waits;
+                let mut held_presses = 0;
                 if bay_open {
                     own.bay_release = None;
+                    held_presses = std::mem::take(&mut own.bay_presses);
                 }
                 let due = polled || bay_open
                 // A gun repress uses the retained physical-round deadline,
@@ -5299,8 +5813,14 @@ impl State {
                     }
                 }
                 if fired {
+                    if held_presses > 0 {
+                        requeue = Some(held_presses - 1);
+                    }
                     if station.rack.location().bay() && !gun {
                         own.bay_hold_until = self.tick + BAY_HOLD_TICKS;
+                        if !key_pass && index == selected {
+                            next_bay = own.sister_bay(index).map(|bay| (bay, held));
+                        }
                     }
                     self.effect(launcher.position, EffectKind::Launch);
                     if !key_pass {
@@ -5314,6 +5834,19 @@ impl State {
                 }
             }
             own.selected = selected;
+            if let Some((bay, held)) = next_bay {
+                own.set_selection(bay + 1);
+                // The press that fired still holds the trigger: the other
+                // bay's is held too, so one press is one store.
+                own.triggers[bay].was_held = held;
+                self.choose_delivery(own, launcher);
+            }
+            // The next held press fires on the next tick, from whichever bay
+            // is selected now (a gridded bay hands over to its sister).
+            if let Some(left) = requeue {
+                own.bay_release = Some((own.selected, self.tick));
+                own.bay_presses = left;
+            }
             if grouped {
                 own.release_readiness = view(self, own).readiness(launcher);
             }
@@ -5813,7 +6346,7 @@ impl State {
                         body: super::bomb_flight::Body::of(w),
                     })
                 });
-                motion.advance(p.age + 1);
+                motion.advance_in_wind(p.age + 1, self.devices.wind);
                 p.position = motion.flight.position;
                 p.direction = unit(motion.flight.velocity);
                 p.speed_f8 = (missiles::length(motion.flight.velocity) * 256.) as i32;
@@ -7130,6 +7663,44 @@ pub fn terrain_hit(a: Vector, b: Vector, ground: &impl Fn(f64, f64) -> f64) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// John 2026-11-07: a fixed pod row inside the airframe (a face under
+    /// it) is a placeholder and is not drawn; one below the belly is a
+    /// station. A synthetic body 3 ft deep under the reference point.
+    #[test]
+    fn a_fixed_pod_row_inside_the_airframe_is_a_placeholder() {
+        let quad = |z: f32| tore_formats::shape::Face {
+            positions: vec![
+                [-12., -60., z * 3.],
+                [12., -60., z * 3.],
+                [12., 60., z * 3.],
+                [-12., 60., z * 3.],
+            ],
+            colors: vec![1; 4],
+            fog: Default::default(),
+            uv: Vec::new(),
+            texture: String::new(),
+            subtype: 0x20,
+            normal: None,
+            address: 0,
+        };
+        let model = super::super::hardpoints::Underside::of(
+            &tore_formats::shape::Shape {
+                lines: Vec::new(),
+                faces: vec![quad(-3.), quad(2.)],
+                billboards: Vec::new(),
+                state_words: Default::default(),
+            },
+            1. / 3.,
+        );
+        // The F-16C's Pave Spike row and a reference-point row: inside.
+        assert!(inside_airframe(&model, [0., 0., 50. / 3.]));
+        assert!(inside_airframe(&model, [0., 0., 0.]));
+        // The Rafale's AAS-38 row, 20 units under the reference point.
+        assert!(!inside_airframe(&model, [0., -20. / 3., 0.]));
+        // Beside the body, nothing is under it.
+        assert!(!inside_airframe(&model, [8., 0., 0.]));
+    }
     const OWN: u32 = 0;
     use tore_formats::weapons::*;
     use tore_formats::weapons::{Guidance, Seeker};
@@ -7153,6 +7724,7 @@ mod tests {
                 store: Some("PAVEWAY.JT".into()),
                 count: 4,
                 weight_class: 20,
+                slew: [0; 4],
             }],
             tank_hardpoints: vec![],
             cheat: false,
@@ -7224,6 +7796,7 @@ mod tests {
                 store: None,
                 count: 1,
                 weight_class: 0,
+                slew: [0; 4],
             }],
             tank_hardpoints: vec![],
             cheat: false,
@@ -7305,6 +7878,7 @@ mod tests {
                     store: None,
                     count,
                     weight_class: weight,
+                    slew: [0; 4],
                 }],
                 tank_hardpoints: vec![],
                 cheat: false,
@@ -7353,6 +7927,7 @@ mod tests {
                 store: Some(store.into()),
                 count,
                 weight_class,
+                slew: [0; 4],
             },
         )
         .to_vec();
@@ -7420,6 +7995,7 @@ mod tests {
             store: None,
             count: 2,
             weight_class: 4,
+            slew: [0; 4],
         };
         let mut config = fixture(false).own().configuration().clone();
         let mut weapon = config.stations[0].weapon.clone();
@@ -7514,6 +8090,7 @@ mod tests {
                     _ => count,
                 },
                 weight_class: limit,
+                slew: [0; 4],
             };
             assert_eq!(
                 loading::Station::from_source(&h)
@@ -7592,6 +8169,7 @@ mod tests {
             store: Some(tank.source.clone()),
             count: 2,
             weight_class: 0,
+            slew: [0; 4],
         };
         let mut config = fixture(false).own().configuration().clone();
         config.stations.clear();
@@ -7683,6 +8261,307 @@ mod tests {
         assert_eq!(state.own().payload_lbs(), 0.);
     }
 
+    /// F111-5 (2026-11-16): a store on the F-111F's fixed outer pylon (row 7)
+    /// holds the wing to 26 degrees and rides it; the inner pylon (row 5)
+    /// holds nothing but swivels with the same held turn; without a store on a
+    /// fixed pylon the wing follows its schedule to 72.5 degrees.
+    #[test]
+    fn a_store_on_a_fixed_f111_pylon_holds_the_wing_to_26_degrees_and_rides_it() {
+        use crate::combat::{
+            hardpoints::Rack,
+            swing::{self, F111F, FPS_PER_KNOT},
+        };
+        let mut config = fixture(false).own().configuration().clone();
+        let mut outer = config.stations[0].clone();
+        outer.weapon.source = "MK82.JT".into();
+        outer.count = 2;
+        outer.internal = false;
+        outer.mount = [15.46, -3.31, 0.5];
+        outer.rack = Rack {
+            location: 4,
+            paired: true,
+            ..Rack::default()
+        };
+        let mut inner = outer.clone();
+        inner.mount = [8.3, -3.31, 1.54];
+        config.stations = vec![outer, inner];
+        config.tanks.clear();
+        config.aircraft = tore_formats::aircraft::AircraftId::F111;
+        // Station 0 is hardpoint row 7 (fixed), station 1 row 5 (swivels).
+        config.hardpoint_slots = vec![None, None, None, None, None, Some(1), None, Some(0), None];
+        assert!(!config.fixed_stores_carried(|_| 0));
+        assert!(config.fixed_stores_carried(|slot| u32::from(slot == 0)));
+        assert!(!config.fixed_stores_carried(|slot| u32::from(slot == 1)));
+        let fps = 650. * FPS_PER_KNOT;
+        let spread = config.stations[0].release_point(1);
+        let free = F111F.turn(fps, 0., 0.);
+        config.set_wing_flight(fps, 0., 0., false);
+        assert_eq!(config.stations[0].rack.turn, free as f32);
+        assert_eq!(config.stations[1].rack.turn, free as f32);
+        assert!((F111F.sweep_degrees(free) - 72.5).abs() < 1e-9);
+        // F111-8: the wing goes to the hold at its sweep rate, 3 degrees a
+        // second, not in one tick: 46.5 degrees from the schedule's 72.5.
+        config.set_wing_flight(fps, 0., 0., true);
+        let one_tick = free - 3_f64.to_radians() * crate::flight::DT;
+        assert_eq!(config.stations[0].rack.turn, one_tick as f32);
+        let mut ticks = 1;
+        while config.wing_sweep != Some((26_f64 - 16.).to_radians()) {
+            config.set_wing_flight(fps, 0., 0., true);
+            ticks += 1;
+            assert!(ticks < 2_000, "the wing never reached the hold");
+        }
+        // 46.5 degrees at 3 degrees a second: 15.5 s of 120 ticks.
+        assert!((1_858..=1_862).contains(&ticks), "{ticks} ticks");
+        let held = (26_f64 - 16.).to_radians();
+        for station in &config.stations {
+            assert_eq!(station.rack.turn, held as f32);
+            assert!(station.rack.swing.is_some());
+        }
+        // The held pylon sits where the 26 degree wing carries it: aft of its
+        // spread point, and level.
+        let now = config.stations[0].release_point(1);
+        let expected = swing::spec(config.aircraft).unwrap().swept(
+            now[0] > 0.,
+            spread,
+            f64::from(held as f32),
+        );
+        assert!(now[2] < spread[2] && now[1] == spread[1]);
+        for i in 0..3 {
+            assert!(
+                (now[i] - expected[i]).abs() < 1e-6,
+                "{now:?} against {expected:?}"
+            );
+        }
+    }
+
+    /// F111-8: the wing's sweep rate belongs to the F-111F alone. The Tornado
+    /// takes the schedule's turn the very tick it changes (a 700 knot jump from
+    /// a parked wing, flaps coming out, the lot) and keeps no sweep state; the
+    /// F-111F's first tick sets the wing at the schedule, and it then moves 3
+    /// degrees a second, in either direction, with the aircraft's flaps.
+    #[test]
+    fn the_sweep_rate_is_the_f111fs_and_the_tornado_follows_its_schedule_the_same_tick() {
+        use crate::combat::{
+            hardpoints::Rack,
+            swing::{self, F111F, FPS_PER_KNOT, TORNADO},
+        };
+        let mut config = fixture(false).own().configuration().clone();
+        let mut wing = config.stations[0].clone();
+        wing.weapon.source = "MK82.JT".into();
+        wing.count = 2;
+        wing.internal = false;
+        wing.mount = [8.0, -8.3, 3.0];
+        wing.rack = Rack {
+            location: 4,
+            paired: true,
+            ..Rack::default()
+        };
+        config.stations = vec![wing];
+        config.tanks.clear();
+        config.hardpoint_slots = vec![None, None, None, None, None, None, None, Some(0)];
+        config.aircraft = tore_formats::aircraft::AircraftId::Tornado;
+        let mut last = f64::NAN;
+        for (kt, flaps) in [
+            (0., 0.),
+            (700., 0.),
+            (100., 0.),
+            (452., 0.3),
+            (452., 1.),
+            (800., 0.),
+        ] {
+            let fps = kt * FPS_PER_KNOT;
+            config.set_wing_flight(fps, flaps, 0., false);
+            let target = TORNADO.turn(fps, flaps, 0.);
+            assert_eq!(config.stations[0].rack.turn, target as f32);
+            assert_eq!(swing::wing_turn(fps, flaps), target);
+            assert_eq!(config.wing_sweep, None, "the Tornado keeps no sweep state");
+            last = target;
+        }
+        assert!(last > 0.);
+        // The F-111F, here with its only station on a swivelling row (row 5).
+        config.aircraft = tore_formats::aircraft::AircraftId::F111;
+        config.hardpoint_slots = vec![None, None, None, None, None, Some(0), None, None];
+        let fast = 650. * FPS_PER_KNOT;
+        assert_eq!(config.wing_sweep, None);
+        config.set_wing_flight(fast, 0., 0., false);
+        let swept = F111F.turn(fast, 0., 0.);
+        assert_eq!(config.wing_sweep, Some(swept), "the first tick sets it");
+        assert_eq!(config.stations[0].rack.turn, swept as f32);
+        // Flaps out: the target is spread, the wing starts back at 3 degrees
+        // a second (0.025 degrees a tick).
+        config.set_wing_flight(fast, 1., 0., false);
+        let tick = 3_f64.to_radians() * crate::flight::DT;
+        assert_eq!(config.wing_sweep, Some(swept - tick));
+        assert_eq!(config.stations[0].rack.turn, (swept - tick) as f32);
+        // A second of it: 3 degrees back.
+        for _ in 1..120 {
+            config.set_wing_flight(fast, 1., 0., false);
+        }
+        let back = config.wing_sweep.unwrap();
+        assert!((swept - back - 3_f64.to_radians()).abs() < 1e-9);
+        // With no state (the first tick) the next tick is the schedule.
+        config.wing_sweep = None;
+        config.set_wing_flight(fast, 1., 0., false);
+        assert_eq!(config.wing_sweep, Some(F111F.min_turn()));
+    }
+
+    /// TOR-5: a store on the Tornado's swivelling inner wing row rides the
+    /// swept wing and leaves from there with the heading it always has; a
+    /// fixed row does not move.
+    #[test]
+    fn a_swivelling_wing_station_rides_the_swept_wing_and_a_fixed_row_stays() {
+        use crate::combat::{hardpoints::Rack, swing};
+        let mut config = fixture(false).own().configuration().clone();
+        let mut wing = config.stations[0].clone();
+        wing.weapon.source = "MK82.JT".into();
+        wing.count = 2;
+        wing.internal = false;
+        wing.mount = [8.0, -8.3, 3.0];
+        wing.rack = Rack {
+            location: 4,
+            paired: true,
+            ..Rack::default()
+        };
+        let mut fixed = wing.clone();
+        fixed.mount = [2.0, -8.3, 4.67];
+        fixed.rack.location = 1;
+        config.stations = vec![wing, fixed];
+        config.aircraft = tore_formats::aircraft::AircraftId::Tornado;
+        // Station 0 is hardpoint row 7, station 1 row 6.
+        config.hardpoint_slots = vec![None, None, None, None, None, None, Some(1), Some(0)];
+        let spread: Vec<_> = (0..2)
+            .map(|i| [0, 1].map(|n| config.stations[i].release_point(n)))
+            .collect();
+        for degrees in [25., 67.] {
+            let turn = swing::wing_turn(swing::speed_for_sweep(degrees), 0.);
+            config.set_wing_turn(turn);
+            assert_eq!(
+                config.stations[1].rack.turn, 0.,
+                "the fixed row is not turned"
+            );
+            assert_eq!(config.stations[0].rack.turn, turn as f32);
+            for n in [0u32, 1] {
+                // The record mirrors per side: n = 1 leaves the right wing's
+                // store (one whole release left, odd), n = 0 the left wing's.
+                let fixed_point = config.stations[1].release_point(n);
+                assert_eq!(
+                    fixed_point, spread[1][n as usize],
+                    "a fixed row never moves"
+                );
+                let point = config.stations[0].release_point(n);
+                let was = spread[0][n as usize];
+                let right = point[0] > 0.;
+                let expected = swing::swept(right, was, f64::from(turn as f32));
+                for i in 0..3 {
+                    assert!(
+                        (point[i] - expected[i]).abs() < 1e-9,
+                        "{degrees} degrees, release {n}: {point:?} against {expected:?}"
+                    );
+                }
+                // Height is the wing's, whatever the sweep.
+                assert_eq!(point[1], was[1]);
+            }
+        }
+        // At 25 degrees the wing is spread and nothing has moved.
+        config.set_wing_turn(0.);
+        for n in [0u32, 1] {
+            assert_eq!(config.stations[0].release_point(n), spread[0][n as usize]);
+        }
+        // At 67 degrees both wings' stores have swung aft.
+        let turn = swing::wing_turn(swing::speed_for_sweep(67.), 0.);
+        config.set_wing_turn(turn);
+        let mut sides = [0u32, 1].map(|n| config.stations[0].release_point(n));
+        sides.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let [left, right] = sides;
+        assert!(left[0] < 0. && right[0] > 0., "{left:?} {right:?}");
+        // (The left glove sat a unit further out, so the pair was not an
+        // exact mirror image; since TOR-12, 2026-11-12, the wings mirror, so
+        // it is.)
+        assert!((left[0] + right[0]).abs() < 1e-9 && (left[2] - right[2]).abs() < 1e-9);
+        assert!(
+            left[2] < 3.0 && right[2] < 3.0,
+            "both swept aft of the spread row"
+        );
+        assert!(spread[0].iter().all(|was| *was != right));
+    }
+
+    /// TOR-13: an aircraft with a dispenser pod lets its chaff and flares go
+    /// from the middle of the pod's aft face, carried with the swinging wing,
+    /// streamwise; every other aircraft's devices leave from the standard
+    /// point, unchanged.
+    #[test]
+    fn a_dispenser_pod_releases_the_devices_from_its_aft_face_and_follows_the_wing() {
+        use crate::combat::{hardpoints::Rack, swing};
+        use tore_formats::aircraft::stations::BOZ_107;
+        let mut config = fixture(false).own().configuration().clone();
+        config.aircraft = tore_formats::aircraft::AircraftId::Tornado;
+        let basis = Basis::new(0.4, 0.1, -0.3);
+        let (position, velocity) = ([500., 8_000., -900.], [20., 5., 300.]);
+        // No pod: the standard release, exactly.
+        assert_eq!(config.dispenser_exit(), None);
+        let plain = config.countermeasure_release(position, velocity, basis);
+        assert_eq!((plain.position, plain.velocity), (position, velocity));
+        let mount = [16., -8., 1.5];
+        let pod = |record: &str, mount: Vector| FixedPod {
+            hardpoint: BOZ_107.row,
+            record: record.into(),
+            mount,
+            rack: Rack {
+                location: crate::combat::hardpoints::Location::Wing.byte(),
+                paired: false,
+                ..Rack::default()
+            },
+        };
+        // A pod that carries no dispenser (a jammer) changes nothing.
+        config.fixed_pods = vec![pod("SKYSHADOW", [-mount[0], mount[1], mount[2]])];
+        assert_eq!(config.dispenser_exit(), None);
+        config.fixed_pods.push(pod("BOZ107", mount));
+        // Spread wing: the pylon stands at the mount and the pod hangs from
+        // lugs a third of its length aft of its middle (TOR-14b), so the exit,
+        // half its length aft of its middle, is a sixth of its length aft of
+        // the mount, on its axis.
+        let exit = config.dispenser_exit().expect("the BOZ-107's exit");
+        let lug = BOZ_107.lug_aft;
+        assert_eq!(
+            exit,
+            [mount[0], mount[1], mount[2] + lug - BOZ_107.length / 2.]
+        );
+        assert!((exit[2] - (mount[2] - BOZ_107.length / 6.)).abs() < 1e-9);
+        // The release puts the device there, from the numbers a recording
+        // and the wire carry.
+        let release = config.countermeasure_release(position, velocity, basis);
+        let mut devices = super::super::countermeasures::Devices::default();
+        devices.release_chaff(release);
+        let want: Vector = std::array::from_fn(|i| {
+            position[i]
+                + basis.right[i] * exit[0]
+                + basis.up[i] * exit[1]
+                + basis.forward[i] * exit[2]
+        });
+        for (got, want) in devices.chaff[0].position.iter().zip(want) {
+            assert!((got - want).abs() < 1e-6, "{got} against {want}");
+        }
+        assert_eq!(release.velocity, velocity);
+        // Swept: the exit rides the right wing aft about its pivot at the
+        // same radius, deterministically from the turn alone.
+        let turn = swing::wing_turn(swing::speed_for_sweep(67.), 0.);
+        config.set_wing_turn(turn);
+        let swept = config.dispenser_exit().expect("swept exit");
+        let pivot = swing::pivot_feet(true);
+        // The pylon's point (the exit is a sixth of the pod's length aft of it).
+        let centre = |p: Vector| [p[0], p[1], p[2] + BOZ_107.length / 6.];
+        let radius = |p: Vector| (p[0] - pivot[0]).hypot(centre(p)[2] - pivot[2]);
+        assert!((radius(swept) - radius(exit)).abs() < 1e-9);
+        assert!(swept[2] < exit[2] - 2., "{swept:?} aft of {exit:?}");
+        assert_eq!(swept[1], exit[1]);
+        let again = config.clone();
+        assert_eq!(again.dispenser_exit(), Some(swept));
+        // The Clean version carries no pod and so no outlet of its own.
+        config.aircraft = tore_formats::aircraft::AircraftId::TornadoClean;
+        config.fixed_pods.clear();
+        assert_eq!(config.dispenser_exit(), None);
+    }
+
     #[test]
     fn a_gun_pod_row_is_a_pod_only_while_the_pod_is_its_weapon_and_fires_from_the_nose() {
         let mut config = fixture(false).own().configuration().clone();
@@ -7752,6 +8631,7 @@ mod tests {
                 store: None,
                 count: 4,
                 weight_class: 0,
+                slew: [0; 4],
             }],
             tank_hardpoints: vec![],
             cheat: false,
@@ -7791,6 +8671,7 @@ mod tests {
             store: Some(store.source.clone()),
             count: 2,
             weight_class: 0,
+            slew: [0; 4],
         };
         let mut config = fixture(false).own().configuration().clone();
         config.stations.clear();
@@ -8077,7 +8958,9 @@ mod tests {
                 ecm_hardpoint: Some(2),
                 aircraft: AircraftId::F18,
                 strike_class: StrikeClass::Fighter,
+                behavior_family: crate::ai::controller::BehaviorFamily::FighterStrike,
                 stations: vec![Station {
+                    slew: Default::default(),
                     weapon: w,
                     mount: [0.; 3],
                     count: 11,
@@ -8102,6 +8985,8 @@ mod tests {
                 sensors: sensor_profiles(),
                 sight: None,
                 designator_pods: vec![],
+                fixed_pods: vec![],
+                wing_sweep: None,
             },
             true,
         )
@@ -9347,7 +10232,7 @@ mod tests {
     fn every_supported_aircraft_uses_its_canonical_gun_damage_and_dispersion() {
         let aircraft = AircraftId::ALL
             .into_iter()
-            .chain([AircraftId::Faxx])
+            .chain([AircraftId::Faxx, AircraftId::TornadoClean])
             .filter(|id| id.gun().is_some())
             .collect::<Vec<_>>();
         assert_eq!(
@@ -9477,6 +10362,7 @@ mod tests {
             store: Some("AIM120.JT".into()),
             count: 4,
             weight_class: 10,
+            slew: [0; 4],
         };
         let mut load = Loadout {
             aircraft: AircraftId::F18,
@@ -9552,6 +10438,7 @@ mod tests {
                 store: Some(configuration.stations[0].weapon.source.clone()),
                 count: capacity,
                 weight_class: 0,
+                slew: [0; 4],
             };
             let mut load = Loadout {
                 aircraft: AircraftId::F18,
@@ -9657,6 +10544,7 @@ mod tests {
                 store: Some("M61.JT".into()),
                 count: 1000,
                 weight_class: 0,
+                slew: [0; 4],
             }],
         };
         let original = load.clone();
@@ -9716,6 +10604,8 @@ mod tests {
                 track: volume(5.),
             }),
             jammer: None,
+            unreviewed_radar: None,
+            unreviewed_jammer: None,
             signature: sensors::SignatureProfile::default(),
         }
     }
@@ -9732,6 +10622,7 @@ mod tests {
             alive: true,
             body_present: true,
             controls: sensors::Controls::default(),
+            deployed: Default::default(),
         }
     }
     #[test]
@@ -12292,6 +13183,7 @@ mod pair_tests {
             alive: true,
             body_present: true,
             controls: sensors::Controls::default(),
+            deployed: Default::default(),
         };
         let launchers = [
             facing([0., 1000., 0.], 0.),
@@ -12393,6 +13285,102 @@ mod pair_tests {
         assert!(s.ownship(0).unwrap().shots > 0);
     }
 
+    /// B52-6: the B-52's tail gun record (`slewH` 32,760, 30 degree arcs) as a
+    /// station's slew.
+    fn tail_gun() -> super::super::slew::Slew {
+        super::super::slew::Slew::from_record([32_760, 0, 5_460, 5_460])
+    }
+
+    /// B52-6: a slewed gun fires along its mount's rest direction: with the
+    /// shooter flying away from the other aircraft, an aft mount hits it
+    /// and the same gun on a forward mount does not.
+    #[test]
+    fn a_slewed_gun_fires_astern_and_a_forward_gun_does_not() {
+        let behind = |slew: super::super::slew::Slew| {
+            let (mut s, mut l) = pair(600.);
+            s.own_mut().config.stations[0].weapon.source = "M61.JT".into();
+            s.own_mut().config.stations[0].slew = slew;
+            // The shooter now faces away from the other aircraft, which
+            // flies behind it.
+            l[0].basis = Basis::new(std::f64::consts::PI, 0., 0.);
+            l[0].velocity = l[0].basis.forward.map(|v| v * 300.);
+            l[1].basis = Basis::new(std::f64::consts::PI, 0., 0.);
+            l[1].velocity = l[1].basis.forward.map(|v| v * 300.);
+            let mut events = Vec::new();
+            for _ in 0..300 {
+                events.extend(step(&mut s, &l, [true, false]));
+            }
+            let first = s.projectiles.first().map(|p| p.direction);
+            let hit = events
+                .iter()
+                .any(|e| matches!(e, Event::OwnshipDamaged { aircraft: 1, .. }));
+            (hit, first)
+        };
+        let (hit, direction) = behind(tail_gun());
+        assert!(hit, "the tail gun hits the aircraft behind it");
+        if let Some(direction) = direction {
+            // The shooter faces -z; its rounds leave toward +z.
+            assert!(direction[2] > 0.99, "{direction:?}");
+        }
+        let (hit, _) = behind(Default::default());
+        assert!(!hit, "a forward gun fires away from the aircraft behind it");
+    }
+
+    /// B52-6: a forward gun is exactly as it was: its rounds leave along the
+    /// nose, its sight view is the launcher and mount unchanged, even when
+    /// the record's pitch word is not zero (the helicopters' chain guns).
+    #[test]
+    fn a_forward_gun_keeps_the_nose_line_and_its_sight_view() {
+        let (mut s, l) = pair(600.);
+        s.own_mut().config.stations[0].weapon.source = "M61.JT".into();
+        s.own_mut().config.stations[0].slew =
+            super::super::slew::Slew::from_record([0, -3_640, 8_190, 8_190]);
+        let station = &s.own().config.stations[0];
+        assert_eq!(station.fire_direction(l[0].basis), l[0].basis.forward);
+        let (view, mount) = station.gun_view(&l[0]);
+        assert_eq!(view.basis, l[0].basis);
+        assert_eq!(mount, station.gun_mount());
+        let mut events = Vec::new();
+        for _ in 0..300 {
+            events.extend(step(&mut s, &l, [true, false]));
+        }
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::OwnshipDamaged { aircraft: 1, .. }))
+        );
+    }
+
+    /// B52-6: the gun's sight follows the mount: its pipper is astern for a
+    /// tail gun, and the muzzle is the same point from either view.
+    #[test]
+    fn a_slewed_guns_sight_view_points_astern_from_the_same_muzzle() {
+        let (mut s, l) = pair(600.);
+        s.own_mut().config.stations[0].weapon.source = "M61.JT".into();
+        s.own_mut().config.stations[0].mount = [0., 2., -92.];
+        s.own_mut().config.stations[0].slew = tail_gun();
+        let station = &s.own().config.stations[0];
+        let (view, mount) = station.gun_view(&l[0]);
+        let place = |launcher: &Launcher, mount: Vector| -> Vector {
+            std::array::from_fn(|i| {
+                launcher.position[i]
+                    + launcher.basis.right[i] * mount[0]
+                    + launcher.basis.up[i] * mount[1]
+                    + launcher.basis.forward[i] * mount[2]
+            })
+        };
+        let body = place(&l[0], station.gun_mount());
+        let viewed = place(&view, mount);
+        for i in 0..3 {
+            assert!((body[i] - viewed[i]).abs() < 1e-6);
+        }
+        let solution = super::super::gunsight::solve(&station.weapon, &view, mount, None)
+            .unwrap()
+            .expect("a 1,000 foot pipper");
+        // The shooter faces +z; the pipper is 1,000 ft astern of the muzzle.
+        assert!(solution.point[2] < body[2] - 900., "{:?}", solution.point);
+    }
+
     #[test]
     fn the_shooter_is_credited_with_an_ownship_it_shoots_down() {
         let (mut s, l) = pair(600.);
@@ -12487,6 +13475,7 @@ mod hit_rule_tests {
             alive: true,
             body_present: true,
             controls: sensors::Controls::default(),
+            deployed: Default::default(),
         }
     }
     /// An unguided round of the fixture's missile record, already armed
@@ -12884,6 +13873,7 @@ mod friendly_fire_tests {
             alive: true,
             body_present: true,
             controls: sensors::Controls::default(),
+            deployed: Default::default(),
         }
     }
     /// A missile record round from `owner`, armed, flying from `from` to `toward`.

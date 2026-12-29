@@ -30,6 +30,9 @@ bar, and hit within 60 ft.
 `a2g-laser-missile`: an Su-25 lases with its built-in designator and its AS-14 homes
 on its own spot and destroys a tank.
 
+`a2g-laser-su34`: an Su-34's built-in laser holds a tank's spot; its AS-14 homes on it and destroys it,
+and its AT-12 homes on it and hurts it (SU34-6).
+
 `a2g-at2`: a Mi-24's AT-2 is steered at the designated tank while the helicopter
 holds it in its 45 degree cone and hits it; again with the helicopter turning away
 2 s after the launch: the missile goes blind for good and misses.
@@ -125,6 +128,93 @@ def laser_self_problems(output: str) -> list[str]:
         problems.append(f"{label}: ended {impact.group(0)}, want a blind fall that misses")
     if target and int(target.group(1)) != int(target.group(2)):
         problems.append(f"{label}: the tank was hurt by a blind bomb")
+    return problems
+
+
+def f15e_laser_problems(output: str) -> list[str]:
+    return _own_laser_problems(output, "F-15E GBU-10 on the Pave Spike's spot")
+
+
+def tu26_laser_problems(output: str) -> list[str]:
+    return _own_laser_problems(output, "Tu-26 GBU-16 from the inner glove on the SU37L designator's spot")
+
+
+def f117_laser_problems(output: str) -> list[str]:
+    return _own_laser_problems(output, "F-117 GBU-27 from the bay on the IRADS spot")
+
+
+def f111_laser_problems(output: str) -> list[str]:
+    return _own_laser_problems(output, "F-111F GBU-28 on the Pave Tack's spot")
+
+
+def _own_laser_problems(output: str, label: str) -> list[str]:
+    parts = runs(output)
+    if len(parts) != 1:
+        return [f"{len(parts)} runs finished, want 1"]
+    problems: list[str] = []
+    release, sight, impact, target = _one(parts[0], label, problems)
+    if release and (release.group(2), release.group(3), release.group(4)) != ("Laser", "Guiding", "0"):
+        problems.append(f"{label}: released {release.group(0)}, want a laser bomb guiding on aircraft 0's spot")
+    if sight and (sight.group(7), sight.group(6)) != ("Lasing", "no"):
+        problems.append(f"{label}: the laser was {sight.group(7)} (buddy {sight.group(6)}) at release")
+    if impact and (impact.group(2) != "Guiding" or float(impact.group(3)) > 40):
+        problems.append(f"{label}: ended {impact.group(0)}, want guiding onto the tank")
+    if not _killed(parts[0], target):
+        problems.append(f"{label}: the tank was not destroyed")
+    _countdown(parts[0], label, problems)
+    return problems
+
+
+def b2_laser_problems(output: str) -> list[str]:
+    """`a2g-laser-b2` (B2-6): a GBU-27 (Paveway III) from the B-2's left bay, 20,000 ft up, on the spot the
+    B-2's own designator holds, guides to the tank and destroys it. The glide's last tick reads `Blind` (the
+    flight ends under 350 ft); the weapon guided on the spot to within a second of the ground."""
+    parts = runs(output)
+    if len(parts) != 1:
+        return [f"{len(parts)} runs finished, want 1"]
+    problems: list[str] = []
+    label = "B-2 GBU-27 on its own laser spot"
+    release, sight, impact, target = _one(parts[0], label, problems)
+    if release and (release.group(2), release.group(3), release.group(4)) != ("Laser", "Guiding", "0"):
+        problems.append(f"{label}: released {release.group(0)}, want a laser bomb guiding on aircraft 0's spot")
+    if sight and (sight.group(7), sight.group(6)) != ("Lasing", "no"):
+        problems.append(f"{label}: the laser was {sight.group(7)} (buddy {sight.group(6)}) at release")
+    if impact and float(impact.group(3)) > 60:
+        problems.append(f"{label}: came down {impact.group(3)} ft from the tank")
+    if not _killed(parts[0], target):
+        problems.append(f"{label}: the tank was not destroyed")
+    readings = [float(m[2]) for m in FLIGHT.findall(parts[0]) if m[0] == "Guiding" and m[2] != "none"]
+    if not readings or readings[-1] > 1.0:
+        problems.append(f"{label}: stopped guiding with {readings[-1:] or 'no reading'} s to go")
+    _countdown(parts[0], label, problems)
+    return problems
+
+
+def su34_laser_problems(output: str) -> list[str]:
+    """`a2g-laser-su34` (SU34-6): the Su-34's built-in laser (the fixed `SU37L.SEE` row, no pod body)
+    holds a spot on a tank and (1) an AS-14 from the fuselage row guides onto it and destroys it, and
+    (2) an AT-12 from the wing row guides to within 60 ft and hurts it (an AT-12 does not kill a T-80,
+    as the Su-25's and A-10's runs show)."""
+    parts = runs(output)
+    if len(parts) != 2:
+        return [f"{len(parts)} runs finished, want 2"]
+    problems: list[str] = []
+    for part, label, kills in (
+        (parts[0], "Su-34 AS-14 on its own spot", True),
+        (parts[1], "Su-34 AT-12 on its own spot", False),
+    ):
+        release, sight, impact, target = _one(part, label, problems)
+        if release and (release.group(2), release.group(3), release.group(4)) != ("Laser", "Guiding", "0"):
+            problems.append(f"{label}: released {release.group(0)}, want guiding on its own spot")
+        if sight and (sight.group(7), sight.group(6)) != ("Lasing", "no"):
+            problems.append(f"{label}: the laser was {sight.group(7)} (buddy {sight.group(6)}) at release")
+        if impact and (impact.group(2) != "Guiding" or float(impact.group(3)) > 60):
+            problems.append(f"{label}: ended {impact.group(0)}")
+        if kills and not _killed(part, target):
+            problems.append(f"{label}: the tank was not destroyed")
+        if not kills and (target is None or int(target.group(1)) >= int(target.group(2))):
+            problems.append(f"{label}: the tank was not hit")
+        _countdown(part, label, problems)
     return problems
 
 
@@ -272,6 +362,61 @@ def scenarios() -> list[Scenario]:
             then=[Step(laser + ["--laser-off", "10"], timeout=300)],
             check=laser_self_problems,
             notes="F-16C Pave Spike and a GBU-10 from 15,000 ft; again with the laser off mid-fall.",
+        ),
+        Scenario(
+            name="a2g-laser-f15e", lane="flight",
+            args=run("UKR", "QUCOL", "laser", "--aircraft", "f15e", "--load", "GBU10", "--station", "1",
+                     "--count", "2", "--altitude", "15000", "--speed", "480", "--from", "6", "--seconds", "120"),
+            timeout=300,
+            check=f15e_laser_problems,
+            notes="The F-15E's Pave Spike (no pod body, the sensor row) lases a tank and a GBU-10 from the belly pair guides onto it and destroys it (F15E-6, F15E-7).",
+        ),
+        Scenario(
+            name="a2g-laser-f117", lane="flight",
+            args=run("UKR", "QUCOL", "laser", "--aircraft", "f117", "--load", "PAVEWA3", "--station", "0",
+                     "--count", "1", "--altitude", "15000", "--speed", "480", "--from", "6", "--seconds", "120"),
+            timeout=300,
+            check=f117_laser_problems,
+            notes="The F-117's IRADS turret (the fixed Pave Spike row, no pod body) lases a tank and a GBU-27 from the left bay guides onto it and destroys it (F117-6).",
+        ),
+        Scenario(
+            name="a2g-laser-f111", lane="flight",
+            args=run("UKR", "QUCOL", "laser", "--aircraft", "f111", "--load", "GBU28", "--station", "0",
+                     "--count", "1", "--altitude", "15000", "--speed", "480", "--from", "6", "--seconds", "120"),
+            timeout=300,
+            check=f111_laser_problems,
+            notes="The F-111F's Pave Tack (the pod on its bay row, shown as PAVE TACK; the fixed Pave Spike row is the "
+                  "same laser) lases a tank and a GBU-28 from the inner wing pylon guides onto it and destroys it (F111-6, F111-7).",
+        ),
+        Scenario(
+            name="a2g-laser-tu26", lane="flight",
+            args=run("UKR", "QUCOL", "laser", "--aircraft", "tu26", "--load", "GBU16", "--station", "2",
+                     "--count", "2", "--altitude", "15000", "--speed", "480", "--from", "6", "--seconds", "120"),
+            timeout=300,
+            check=tu26_laser_problems,
+            notes="The Tu-26's built-in laser designator (SU37L.SEE, the fixed row, no pod body) lases a tank and a GBU-16 from the inner glove "
+                  "pair guides onto it and destroys it (T26-6, T26-7).",
+        ),
+        Scenario(
+            name="a2g-laser-b2", lane="flight",
+            args=run("UKR", "QUCOL", "laser", "--aircraft", "b2", "--load", "PAVEWA3", "--station", "2",
+                     "--count", "4", "--altitude", "20000", "--speed", "350", "--from", "10", "--seconds", "180"),
+            timeout=400,
+            check=b2_laser_problems,
+            notes="The B-2's GBU-27 (Paveway III, four abreast in the left bay) from 20,000 ft on the spot of its own "
+                  "designator (the Pave Spike row, no pod body) guides onto a tank and destroys it (B2-6, B2-7).",
+        ),
+        Scenario(
+            name="a2g-laser-su34", lane="flight",
+            args=run("UKR", "QUCOL", "laser", "--aircraft", "su34", "--load", "AS14", "--station", "1",
+                     "--count", "2", "--altitude", "3000", "--speed", "400", "--from", "5", "--seconds", "90"),
+            timeout=300,
+            then=[Step(run("UKR", "QUCOL", "laser", "--aircraft", "su34", "--load", "AT12", "--station", "2",
+                           "--count", "4", "--altitude", "3000", "--speed", "400", "--from", "5",
+                           "--seconds", "90"), timeout=300)],
+            check=su34_laser_problems,
+            notes="The Su-34's built-in laser (the fixed SU37L.SEE row, no pod body) lases a tank: an AS-14 from the "
+                  "fuselage row guides onto it and destroys it, an AT-12 from the wing row guides and hurts it (SU34-6).",
         ),
         Scenario(
             name="a2g-laser-buddy", lane="flight",

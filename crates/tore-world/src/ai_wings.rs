@@ -27,10 +27,16 @@ mod chatter;
 pub use chatter::{Chatter, Contact, ContactView, FuelLevel, Member};
 mod engagement;
 pub use engagement::Preset;
+#[cfg(test)]
+mod f111_tests;
+#[cfg(test)]
+mod f117_tests;
 mod ground;
 mod gunship;
 mod jettison;
 mod orders;
+#[cfg(test)]
+mod tail_gun_tests;
 pub(crate) use orders::{GroundAim, GroundFact, OrderReport, order_label};
 pub mod outcome;
 mod record;
@@ -64,7 +70,7 @@ use tore_sim::{
     airport::ApproachEnd,
     attitude::{Basis, Vector, unit},
     combat::{
-        FallState, launch_speed,
+        FallState, gun_launch, launch_speed,
         live::{self, MAX_PROJECTILES},
         missiles::{self, Flight, LaunchMode, Motion, Rules, seeker},
     },
@@ -396,13 +402,18 @@ impl<'a> HumanAircraft<'a> {
     /// The aircraft as its combat ownship `own` holds it: hit points,
     /// signature, jammer and live external stores.
     pub fn new(slot: HumanSlot, flight: &'a flight::State, own: &live::Ownship) -> Self {
-        Self::from_parts(
-            slot,
-            flight,
-            own.hp,
-            own.configuration(),
-            own.external_stores(),
-        )
+        Self {
+            // A failed ECM jams nothing, as on the seat's own combat row
+            // ([`live::Ownship::working_jammer`]).
+            jammer: own.working_jammer().cloned(),
+            ..Self::from_parts(
+                slot,
+                flight,
+                own.hp,
+                own.configuration(),
+                own.external_stores(),
+            )
+        }
     }
 
     pub(crate) fn from_parts(
@@ -639,6 +650,10 @@ pub(crate) fn station_specs_loaded(
         } else {
             station.mount
         };
+        spec.slew = station.slew;
+        // A store in a weapon bay: the human's release waits for the doors
+        // (`Ownship::bay_waits`), and since BMB-AI the AI's does too.
+        spec.bay = !station.internal && station.rack.location().bay();
         spec.infrared_envelope = (w.flags & 0x10000 != 0
             && w.seeker_kind() == tore_formats::weapons::SeekerKind::Infrared)
             .then_some((
@@ -1098,6 +1113,22 @@ impl Airfields {
     }
 }
 
+impl Airfields {
+    /// B10 (2026-12-27): every runway `side` may use, by object id, for a
+    /// heavy too heavy for its own to divert to.
+    pub fn usable(&self, side: launch::Side) -> Vec<RunwayView> {
+        let enemy = side.is_enemy();
+        let mut views: Vec<RunwayView> = self
+            .runways
+            .iter()
+            .filter(|r| if enemy { r.enemy } else { r.friendly })
+            .map(|r| r.view)
+            .collect();
+        views.sort_by_key(|v| v.object);
+        views
+    }
+}
+
 impl AiWings {
     /// Build the bridge from a resolved launch payload and the targets the
     /// existing spawner has already placed.
@@ -1175,8 +1206,7 @@ impl AiWings {
             let bytes = resources
                 .get(id.pt())
                 .ok_or_else(|| format!("aircraft cache missing {}", id.pt()))?;
-            let mut aircraft = Aircraft::parse(bytes)?;
-            aircraft.id = id;
+            let aircraft = Aircraft::parse_as(bytes, id)?;
             let found = sensors::SensorProfiles::from_source(&aircraft, |name| {
                 resources
                     .get(name)
@@ -1187,10 +1217,11 @@ impl AiWings {
         })?;
         for actor in bridge.mission.actors_mut() {
             let pt = actor.identity().aircraft.pt();
-            let aircraft = Aircraft::parse(
+            let aircraft = Aircraft::parse_as(
                 resources
                     .get(pt)
                     .ok_or_else(|| format!("aircraft cache missing {pt}"))?,
+                actor.identity().aircraft,
             )?;
             let loaded = loadouts.get(&actor.id());
             let config = match loaded {
@@ -1222,9 +1253,14 @@ impl AiWings {
                     .weapons
                     .insert((actor.id(), index as u8), station.weapon.clone());
             }
-            actor
-                .flight_mut()
-                .set_payload(payload_lbs(&config, &stores))?;
+            // A default load the full tank would put over the maximum takeoff
+            // weight (the B-1B, F-111F and B-52H) starts with the tank the
+            // maximum leaves room for, as the player's default load does.
+            let payload = payload_lbs(&config, &stores);
+            if loaded.is_none() {
+                actor.flight_mut().fit_fuel_to_payload(payload);
+            }
+            actor.flight_mut().set_payload(payload)?;
             actor.set_stations(stores);
             actor.set_guns(
                 config
@@ -1420,7 +1456,8 @@ impl AiWings {
                         human_controlled: false,
                     },
                     profile: BehaviorProfile {
-                        family: BehaviorFamily::FighterStrike,
+                        // The record's behaviour script picks the pilot (B21).
+                        family: BehaviorFamily::of_aircraft(aircraft),
                         role: MissionRole::AirToAir,
                     },
                     experience: member.experience,
@@ -1456,6 +1493,7 @@ impl AiWings {
                     actor.start_on_ground(start);
                 }
                 actor.set_home_runway(home);
+                actor.set_alternate_runways(airfields.usable(wing.wing.side));
                 mission.push(actor);
                 slots.push(Slot {
                     id: target.id,
@@ -1620,7 +1658,11 @@ impl AiWings {
                 human_controlled: false,
             },
             profile: BehaviorProfile {
-                family: BehaviorFamily::FighterStrike,
+                // The record's behaviour script picks the pilot (B21).
+                family: insert
+                    .config
+                    .as_ref()
+                    .map_or(BehaviorFamily::FighterStrike, |c| c.behavior_family),
                 role: MissionRole::AirToAir,
             },
             experience: insert.experience,
@@ -1656,6 +1698,7 @@ impl AiWings {
             enter_hybrid(actor.flight_mut(), 1 + insert.id as i32)?;
         }
         actor.set_home_runway(home);
+        actor.set_alternate_runways(self.airfields.usable(insert.side));
         if let Some(warnings) = insert.warnings {
             actor.set_missile_threats(warnings);
         }
@@ -1740,7 +1783,12 @@ impl AiWings {
         flight.fuel = fuel_lbs;
         flight.systems =
             tore_sim::aircraft_systems::Systems::new(config.engines, config.external_fuel_lbs);
-        flight.set_payload(payload_lbs(&config, &stations))?;
+        // A revived aircraft's full tank is capped to what the maximum takeoff
+        // weight leaves with its stores aboard (the B-1B, F-111F and B-52H);
+        // a validated lobby loadout already fits and is untouched.
+        let payload = payload_lbs(&config, &stations);
+        flight.fit_fuel_to_payload(payload);
+        flight.set_payload(payload)?;
         let own = experience
             .or_else(|| self.experience_for(id, side, wing))
             .unwrap_or(tore_sim::ai::experience::ResolvedExperience {
@@ -1919,6 +1967,25 @@ impl AiWings {
         Ok(())
     }
 
+    /// Headless envelope probe setup (`--ai-envelope-probe`, 2026-12-23):
+    /// every AI aircraft starts at `speed` ft/s on a flight path `pitch`
+    /// radians up (negative down) along its heading, with `fuel` pounds of
+    /// internal fuel when given. Normal missions never call it.
+    pub fn configure_envelope_probe(&mut self, speed: f64, pitch: f64, fuel: Option<f64>) {
+        for actor in self.mission.actors_mut() {
+            let flight = actor.flight_mut();
+            flight.pitch = pitch;
+            flight.bank = 0.;
+            flight.speed = speed;
+            let forward = Basis::new(flight.yaw, pitch, 0.).forward;
+            flight.velocity = forward.map(|v| v * speed);
+            flight.vertical_speed = flight.velocity[1];
+            if let Some(fuel) = fuel {
+                flight.fuel = fuel;
+            }
+        }
+    }
+
     /// The AI mission, changeable, for tests that set up an aircraft's state.
     #[cfg(test)]
     pub(crate) fn mission_mut(&mut self) -> &mut AiMission {
@@ -1935,6 +2002,19 @@ impl AiWings {
     pub fn set_internal_fuel_all(&mut self, pounds: f64) {
         for actor in self.mission.actors_mut() {
             actor.set_internal_fuel(pounds);
+        }
+    }
+
+    /// Tells every AI aircraft its home runway is `feet` long, the ground
+    /// unchanged (the probe's `--probe-runway-ft`, B10/B11 2026-12-27: a
+    /// heavy's hold and fuel dump probed against a notional length). Test
+    /// harness only.
+    pub fn set_home_runway_length_all(&mut self, feet: f64) {
+        for actor in self.mission.actors_mut() {
+            if let Some(mut runway) = actor.home_runway().copied() {
+                runway.length_ft = feet;
+                actor.set_home_runway(Some(runway));
+            }
         }
     }
 
@@ -2019,6 +2099,23 @@ impl AiWings {
                 let chosen = actor.controller().trace().weapons.as_ref()?.chosen?;
                 let weapon = self.weapons.get(&(actor.id(), chosen.0))?;
                 matches!(weapon.seeker.signature, 2 | 3).then_some(weapon.seeker.signature)
+            })
+            .collect()
+    }
+
+    /// Every aircraft an AI aircraft holds a radar lock on: its lock
+    /// ([`tore_sim::ai::link::lock_of`]) with a radar-guided store chosen,
+    /// whichever side either is on. The AI's jammer rule reads it
+    /// ([`crate::jammers`]).
+    pub fn radar_locks(&self) -> std::collections::BTreeSet<u32> {
+        self.mission
+            .actors()
+            .iter()
+            .filter_map(|actor| {
+                let target = tore_sim::ai::link::lock_of(actor)?;
+                let chosen = actor.controller().trace().weapons.as_ref()?.chosen?;
+                let weapon = self.weapons.get(&(actor.id(), chosen.0))?;
+                (weapon.seeker.signature == 3).then_some(target)
             })
             .collect()
     }
@@ -2207,12 +2304,45 @@ impl AiWings {
         self.ground_ceiling = Some(ceiling);
     }
 
+    /// Carry every AI aircraft's swivelling wing stations with its swinging
+    /// wing, as the host does for a human's ownship (TOR-5): the turn is a
+    /// pure function of the aircraft's own speed, flaps and gear
+    /// ([`tore_sim::combat::swing::SwingSpec::turn`]), so every peer works out the
+    /// same value and nothing is checkpointed or recorded. Without it an AI
+    /// aircraft's rails and releases leave from the spread positions while its
+    /// drawn racks sit at the swept ones (B5-AI, 2026-11-11). An aircraft with
+    /// no swivelling station is untouched.
+    pub(crate) fn carry_swing_wings(&mut self) {
+        for actor in self.mission.actors() {
+            if let Some(config) = self.configs.get_mut(&actor.id()) {
+                let flight = actor.flight();
+                // F111-5 (2026-11-16): a store on a fixed wing pylon holds the
+                // wing to its sweep limit, by the aircraft's live station
+                // rounds as a human's ownship does.
+                let held = config.fixed_stores_carried(|index| {
+                    actor
+                        .stations()
+                        .iter()
+                        .find(|s| usize::from(s.station.0) == index)
+                        .map_or(0, |s| match s.rounds() {
+                            tore_sim::ai::weapon_service::Rounds::Finite(n) => n,
+                            tore_sim::ai::weapon_service::Rounds::Unlimited => 1,
+                        })
+                });
+                config.set_wing_flight(flight.speed, flight.flaps, flight.gear, held);
+            }
+        }
+    }
+
     pub fn step(
         &mut self,
         state: &mut live::State,
         humans: &[HumanAircraft],
         world: &Terrain,
     ) -> WorldResult<()> {
+        // Before anything reads a release point: the strike gate, the
+        // bomb sight and the release itself all use it.
+        self.carry_swing_wings();
         let mut humans: Vec<&HumanAircraft> = humans.iter().collect();
         humans.sort_by_key(|h| h.slot.id);
         self.humans = humans.iter().map(|h| h.slot).collect();
@@ -2934,7 +3064,10 @@ impl AiWings {
                     position: player.position,
                     velocity: player.velocity,
                     basis: Basis::new(player.yaw, player.pitch, player.bank),
-                    configuration: sensors::Configuration::carrying(human.stores),
+                    // Its gear, flaps and bay as they stand, and its stores:
+                    // what its own combat row carries (docs/radar.md,
+                    // "Update SAM-2 (2026-11-16)").
+                    configuration: player.deployed().carrying(human.stores),
                     signature: human.signature,
                     jammer: human.jammer.clone(),
                     jammer_active: player.jammer && player.engine,
@@ -3235,7 +3368,10 @@ impl AiWings {
             target.radar_emitting = f.radar;
             target.on_ground = f.research.as_ref().is_some_and(|r| r.on_ground);
             target.wreck_power = f.wreck_power(target.wreck_power.engine_count.max(1));
-            target.configuration = sensors::Configuration::carrying(self.external_stores(slot.id));
+            // Its gear, flaps and bay as its flight state shows them, and its
+            // external stores: what every radar reads (docs/radar.md,
+            // "Update SAM-2 (2026-11-16)").
+            target.configuration = f.deployed().carrying(self.external_stores(slot.id));
         }
     }
 
@@ -3294,6 +3430,12 @@ impl AiWings {
             .iter()
             .find(|s| s.station == event.station)
             .map_or([0.; 3], |s| s.mount);
+        // A slewed gun's rest direction and arcs (the B-52's tail gun).
+        let slew = actor
+            .stations()
+            .iter()
+            .find(|s| s.station == event.station)
+            .map_or_else(Default::default, |s| s.slew);
         // A store leaves its own side of its station, as a human's does
         // (B3); an aircraft with no combat configuration keeps its centre.
         let origin = match if gun {
@@ -3309,18 +3451,36 @@ impl AiWings {
             }),
             None => flight.position,
         };
-        if physical_gun {
+        // Where a turret's barrel has swung to, when it fires.
+        let mut swung = None;
+        if physical_gun && let Some(gunner) = actor.gunner(event.station) {
+            // A turret's round leaves along its gunner's barrel (2026-12-19,
+            // `tore_sim::ai::gunner`): the gunner laid it on its own target
+            // this tick, with its aim error; the round adds its own scatter,
+            // drawn from the actor, the station, the burst and the round.
+            if gunner.target() != Some(event.target) {
+                return 0;
+            }
+            let seed = (u64::from(event.actor) << 40)
+                ^ (u64::from(event.station.0) << 32)
+                ^ gunner.burst().wrapping_mul(0x9e37_79b9)
+                ^ gun_ordinal.unwrap_or(0).wrapping_mul(0xd1b5_4a32_d192_ed03);
+            swung = Some(tore_sim::combat::slew::Slew::scattered(
+                slew.barrel_direction(basis, gunner.barrel()),
+                seed,
+            ));
+        } else if physical_gun {
             let Some(target) = actor.gun_target().filter(|t| t.id == event.target) else {
                 return 0;
             };
-            if !tore_sim::ai::gunnery::solve(
+            let solution = tore_sim::ai::gunnery::solve_mounted(
                 weapon,
                 &crate::combat::launcher(flight),
                 mount,
+                slew,
                 target,
-            )
-            .is_some_and(|s| s.aligned)
-            {
+            );
+            if !solution.is_some_and(|s| s.aligned) {
                 return 0;
             }
         }
@@ -3348,7 +3508,7 @@ impl AiWings {
             return 0;
         };
         let direction = if gun {
-            basis.forward
+            swung.unwrap_or_else(|| slew.direction(basis))
         } else {
             unit([aim[0] - origin[0], aim[1] - origin[1], aim[2] - origin[2]])
         };
@@ -3359,6 +3519,20 @@ impl AiWings {
         let Ok(speed) = launch_speed(&weapon.movement, (actor.flight().speed * 256.) as i32) else {
             self.dropped_launches += event.projectiles;
             return 0;
+        };
+        // A gun round carries the aircraft's velocity (opinionated, T.O.R.E,
+        // John, 2026-12-22): the launch law's line and speed, the muzzle
+        // velocity along the barrel plus the aircraft's velocity.
+        let (direction, speed_f8) = if gun {
+            match gun_launch(&weapon.movement, flight.velocity, direction) {
+                Ok(launch) => launch,
+                Err(_) => {
+                    self.dropped_launches += event.projectiles;
+                    return 0;
+                }
+            }
+        } else {
+            (direction, speed * 256)
         };
         let profile = (self.weapon_rules.uses_seeker())
             .then(|| missiles::Profile::for_weapon(weapon))
@@ -3418,7 +3592,7 @@ impl AiWings {
                 position: origin,
                 previous: origin,
                 direction,
-                speed_f8: speed * 256,
+                speed_f8,
                 launched_t: launched,
                 target: (weapon.seeker.signature != 0).then_some(event.target),
                 fall: FallState::default(),
@@ -3562,10 +3736,17 @@ impl AiWings {
         }
         .min(100);
         let flight = actor.flight();
-        let release = tore_sim::combat::countermeasures::Release {
-            position: flight.position,
-            velocity: flight.velocity,
-            basis: Basis::new(flight.yaw, flight.pitch, flight.bank),
+        let basis = Basis::new(flight.yaw, flight.pitch, flight.bank);
+        // An aircraft with a dispenser pod of its own (the Tornado IDS
+        // (Combat)'s BOZ-107, TOR-13) lets its devices go from the pod, with
+        // the wing's sweep `carry_swing_wings` last gave its configuration.
+        let release = match self.configs.get(&event.actor) {
+            Some(config) => config.countermeasure_release(flight.position, flight.velocity, basis),
+            None => tore_sim::combat::countermeasures::Release {
+                position: flight.position,
+                velocity: flight.velocity,
+                basis,
+            },
         };
         for _ in 0..event.released {
             state.device_released(
@@ -4677,6 +4858,40 @@ mod tests {
         let seen = |o: &WorldObject| o.observable.as_ref().unwrap().configuration;
         assert_eq!(seen(&clean), sensors::Configuration::CLEAN);
         assert_eq!(seen(&loaded), sensors::Configuration::carrying(stores));
+    }
+
+    #[test]
+    fn an_ai_row_and_a_human_seat_carry_their_gear_flaps_and_bay_to_every_radar() {
+        // SAM-2 (2026-11-16): the deployed fractions, not the switches.
+        let (mut wings, mut targets) = build(None);
+        let id = wings.slots()[0].id;
+        let flight = wings.mission.actor_mut(id).unwrap().flight_mut();
+        flight.gear = 1.;
+        flight.flaps = 0.5;
+        flight.bay = 0.25;
+        wings.mirror_pose_out(&mut targets);
+        let row = targets.iter().find(|t| t.id == id).unwrap().configuration;
+        assert_eq!((row.gear, row.flaps, row.bay), (1., 0.5, 0.25));
+        assert_eq!(row.stores, wings.external_stores(id));
+        // The AI's own radars read the same row.
+        let objects = wings.snapshot(Vec::new(), &targets);
+        let seen = objects
+            .iter()
+            .find(|o| o.id == id)
+            .and_then(|o| o.observable.as_ref())
+            .unwrap()
+            .configuration;
+        assert_eq!(seen, row);
+        // A human seat as the AI sees it: its flight's deployment.
+        let mut player = flight::State::new(&aircraft(), [0., 20000., 0.]).unwrap();
+        player.gear = 1.;
+        player.flaps = 0.75;
+        let seen = AiWings::human_object(&human(&player))
+            .observable
+            .unwrap()
+            .configuration;
+        assert_eq!(seen, player.deployed().carrying(sensors::Stores::NONE));
+        assert_eq!((seen.gear, seen.flaps, seen.bay), (1., 0.75, 0.));
     }
 
     #[test]
@@ -5979,7 +6194,15 @@ mod tests {
         assert_eq!(rows.len(), 20);
         assert_eq!(flushes, [119], "flushed on the whole-second tick");
         for row in &rows {
-            assert_eq!(row.yaw_input, 0., "formation commands no rudder");
+            // Formation is general flight, where the AI keeps the ball
+            // centred with the light pedal (John, 2026-12-21: the AI uses
+            // the rudder in general flight); before that it used none.
+            assert!(
+                row.yaw_input.is_finite()
+                    && row.yaw_input.abs() <= tore_sim::ai::steering_adapter::LIGHT_RUDDER_PEDAL,
+                "formation uses only the light cruise pedal: {}",
+                row.yaw_input
+            );
             assert_eq!(row.tick % 12, 0);
         }
         // With the trace off nothing is kept, and nothing changes.
@@ -6708,10 +6931,11 @@ mod tests {
         let mut rounds = Vec::new();
         assert_eq!(wings.realise(&event, &mut rounds, &gun, 1, &[], Some(0)), 1);
         assert_eq!(wings.mission.actor(3).unwrap().rounds_remaining(), 2);
-        assert_eq!(
-            rounds[0].direction,
-            Basis::new(aligned.yaw, aligned.pitch, aligned.bank).forward
-        );
+        // Along the barrel plus the aircraft's own velocity (2026-12-22).
+        let barrel = Basis::new(aligned.yaw, aligned.pitch, aligned.bank).forward;
+        let (line, speed_f8) =
+            tore_sim::combat::gun_launch(&gun.movement, aligned.velocity, barrel).unwrap();
+        assert_eq!((rounds[0].direction, rounds[0].speed_f8), (line, speed_f8));
         assert!(rounds[0].target.is_none() && rounds[0].tracer);
         wings.mission.actor_mut(3).unwrap().flight_mut().yaw += 0.2;
         assert_eq!(wings.realise(&event, &mut rounds, &gun, 1, &[], Some(1)), 0);
@@ -7511,6 +7735,8 @@ mod tests {
             infrared: None,
             visual: None,
             jammer: None,
+            unreviewed_radar: None,
+            unreviewed_jammer: None,
             signature: sensors::SignatureProfile::default(),
         };
         let mut bridge = AiWings::build_with(&selections, &spawned(), 0, |_| {
@@ -7545,6 +7771,165 @@ mod tests {
                 (None, None, None)
             );
         }
+    }
+
+    /// B5-AI (2026-11-11): an AI-flown aircraft's swivelling wing stations
+    /// ride its swinging wing each step, from its own speed and flaps (the
+    /// same pure function a human's ownship gets), so its releases leave from
+    /// the swept pylon the renderer draws. A fixed row and an aircraft with no
+    /// swivelling row are untouched.
+    #[test]
+    fn an_ai_tornados_swivelling_stations_follow_its_speed_and_flaps_each_step() {
+        use tore_sim::combat::{hardpoints::Rack, swing};
+        let (mut wings, targets) = build(None);
+        let mut combat = combat_fixture(false);
+        combat.targets = targets;
+        let player = flight::State::new(&aircraft(), [0., 20000., -5000.]).unwrap();
+        let mut config = combat.own().configuration().clone();
+        let mut wing = config.stations[0].clone();
+        wing.weapon.source = "MK82.JT".into();
+        wing.count = 2;
+        wing.internal = false;
+        wing.mount = [8.0, -8.3, 3.0];
+        wing.rack = Rack {
+            location: 4,
+            paired: true,
+            ..Rack::default()
+        };
+        let mut fixed = wing.clone();
+        fixed.mount = [2.0, -8.3, 4.67];
+        fixed.rack.location = 1;
+        config.stations = vec![wing, fixed];
+        config.aircraft = tore_formats::aircraft::AircraftId::Tornado;
+        // Station 0 is hardpoint row 7 (swivels), station 1 row 6 (fixed).
+        config.hardpoint_slots = vec![None, None, None, None, None, None, Some(1), Some(0)];
+        // An actor with no swivelling row: its configuration stays spread.
+        let mut other = config.clone();
+        other.aircraft = tore_formats::aircraft::AircraftId::F18;
+        let (tornado, plain) = (3, 4);
+        wings.configs.insert(tornado, config);
+        wings.configs.insert(plain, other);
+        let spread = wings.configs[&tornado].stations[0].release_point(1);
+        assert_eq!(wings.configs[&tornado].stations[0].rack.turn, 0.);
+        // 457 kt with the flaps up: a 50 degree sweep (the TOR-10 release).
+        for (speed_kt, flaps) in [(457., 0.), (580., 0.), (580., 0.5), (200., 0.)] {
+            let fps = speed_kt * swing::FPS_PER_KNOT;
+            for id in [tornado, plain] {
+                let flight = wings.mission.actor_mut(id).unwrap().flight_mut();
+                flight.speed = fps;
+                flight.flaps = flaps;
+            }
+            wings
+                .step(&mut combat, &[human(&player)], &world())
+                .unwrap();
+            // The turn is the one the flight had when the step began; the
+            // speed one tick later differs by a hair, so compare to that
+            // tolerance, and exactly against the function's own value for it.
+            let turn = wings.configs[&tornado].stations[0].rack.turn;
+            let want = swing::wing_turn(fps, flaps) as f32;
+            assert!(
+                (turn - want).abs() < 2e-3,
+                "{speed_kt} kt, flaps {flaps}: {turn} against {want}"
+            );
+            assert_eq!(wings.configs[&tornado].stations[1].rack.turn, 0.);
+            assert_eq!(wings.configs[&plain].stations[0].rack.turn, 0.);
+        }
+        // At 457 kt the wing is swept and the release moved out and aft of
+        // the spread point; with the wing spread again it is back.
+        let fps = 457. * swing::FPS_PER_KNOT;
+        wings.mission.actor_mut(tornado).unwrap().flight_mut().speed = fps;
+        wings.mission.actor_mut(tornado).unwrap().flight_mut().flaps = 0.;
+        wings
+            .step(&mut combat, &[human(&player)], &world())
+            .unwrap();
+        let swept = wings.configs[&tornado].stations[0].release_point(1);
+        assert!(
+            swept[0].abs() > spread[0].abs() && swept[2] < spread[2],
+            "{swept:?} against {spread:?}"
+        );
+        assert_eq!(swept[1], spread[1], "the height is the wing's");
+        wings.mission.actor_mut(tornado).unwrap().flight_mut().speed = 200. * swing::FPS_PER_KNOT;
+        wings
+            .step(&mut combat, &[human(&player)], &world())
+            .unwrap();
+        assert_eq!(wings.configs[&tornado].stations[0].release_point(1), spread);
+    }
+
+    /// F111-5 (2026-11-16): an AI F-111F holds its wing to 26 degrees while a
+    /// store hangs on a fixed outer pylon (row 7), by the actor's own live
+    /// rounds, and sweeps on to the schedule's 72.5 degrees once it is empty.
+    #[test]
+    fn an_ai_f111_holds_its_wing_to_26_degrees_while_its_outer_pylon_carries() {
+        use tore_sim::{
+            ai::weapon_service::Rounds,
+            combat::{hardpoints::Rack, swing},
+        };
+        let (mut wings, targets) = build(None);
+        let mut combat = combat_fixture(false);
+        combat.targets = targets;
+        let player = flight::State::new(&aircraft(), [0., 20000., -5000.]).unwrap();
+        let mut config = combat.own().configuration().clone();
+        let mut outer = config.stations[0].clone();
+        outer.weapon.source = "MK82.JT".into();
+        outer.count = 2;
+        outer.internal = false;
+        outer.mount = [15.46, -3.31, 0.5];
+        outer.rack = Rack {
+            location: 4,
+            paired: true,
+            ..Rack::default()
+        };
+        config.stations = vec![outer];
+        config.tanks.clear();
+        config.aircraft = tore_formats::aircraft::AircraftId::F111;
+        // Station 0 is hardpoint row 7, the fixed outer pylon.
+        config.hardpoint_slots = vec![None, None, None, None, None, None, None, Some(0)];
+        let id = 3;
+        wings.configs.insert(id, config);
+        let fps = 650. * swing::FPS_PER_KNOT;
+        let step = |wings: &mut AiWings, combat: &mut live::State| {
+            let flight = wings.mission.actor_mut(id).unwrap().flight_mut();
+            flight.speed = fps;
+            flight.flaps = 0.;
+            wings.step(combat, &[human(&player)], &world()).unwrap();
+            wings.configs[&id].stations[0].rack.turn
+        };
+        // Loaded: the actor's station 0 holds rounds, so the wing is held.
+        {
+            let actor = wings.mission.actor_mut(id).unwrap();
+            let station = actor
+                .stations_mut()
+                .iter_mut()
+                .find(|s| s.station.0 == 0)
+                .expect("station 0");
+            station.store.rounds = Rounds::Finite(2);
+        }
+        let held = step(&mut wings, &mut combat);
+        assert!((held - (10_f64).to_radians() as f32).abs() < 1e-5, "{held}");
+        // Empty: the schedule's full 72.5 degrees (56.5 degrees of turn).
+        {
+            let actor = wings.mission.actor_mut(id).unwrap();
+            for station in actor.stations_mut() {
+                if station.station.0 == 0 {
+                    station.store.rounds = Rounds::Finite(0);
+                }
+            }
+        }
+        // F111-8 (2026-11-16): it leaves the hold at the sweep rate, 3 degrees a
+        // second (0.025 degrees a tick), not in one tick.
+        let first = step(&mut wings, &mut combat);
+        let tick = (3_f64.to_radians() * flight::DT) as f32;
+        assert!((first - held - tick).abs() < 1e-6, "{first} after {held}");
+        // ... and gets to the schedule's full 72.5 degrees (56.5 degrees of
+        // turn) in about 15.5 s more.
+        let mut free = first;
+        let mut ticks = 1;
+        while free < (56.5_f64).to_radians() as f32 - 2e-3 {
+            free = step(&mut wings, &mut combat);
+            ticks += 1;
+            assert!(ticks < 2_000, "the wing never left the hold: {free}");
+        }
+        assert!((1_850..=1_870).contains(&ticks), "{ticks} ticks");
     }
 
     #[test]

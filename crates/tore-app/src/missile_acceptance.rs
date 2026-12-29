@@ -70,6 +70,7 @@ pub fn run(config: Configuration) -> AppResult<()> {
                                 alive: true,
                                 body_present: true,
                                 controls: sensors::Controls::default(),
+                                deployed: Default::default(),
                             };
                             state.range_target(0, l);
                             state.targets[0].position = [0., 10000., distance];

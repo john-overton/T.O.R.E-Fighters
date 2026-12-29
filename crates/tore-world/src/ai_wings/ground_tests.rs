@@ -234,3 +234,72 @@ fn the_subjects_carry_sides_and_defence_facts_and_a_striker_over_the_target_list
             .all(|c| c.side != live::NO_SIDE && !c.destroyed)
     );
 }
+
+#[test]
+fn a_strikers_picture_carries_the_echo_of_its_own_combat_row() {
+    // SAM-3 (2026-11-16): the host describes each striker's radar echo from
+    // its own row every step, so its threat rings are sized by its own
+    // signature.
+    let mut world = world();
+    let wingman = ai_of(&world, Wing::Friendly)[0];
+    world
+        .ai_wings
+        .as_mut()
+        .unwrap()
+        .set_strike_role(wingman, StrikeRole::Strike);
+    step(&mut world, 2);
+    // The template's fighter carries no signature (an aircraft the host has
+    // not described): it is planned at full size, not as an invisible one.
+    let full = picture(&world, wingman).unwrap().echo().clone();
+    assert!(full.clean >= 100., "{full:?}");
+    // The same aircraft with a signature of 1 (a B-2 or F-117's): the
+    // wingman's two external stores (6.08 added to the 1) at the belly's
+    // weight of 4, and 1.5 times that with a bay open.
+    let row = world
+        .combat
+        .state
+        .targets
+        .iter_mut()
+        .find(|t| t.id == wingman)
+        .unwrap();
+    row.signature.radar = 1.;
+    step(&mut world, 2);
+    let stealth = picture(&world, wingman).unwrap().echo().clone();
+    assert!((stealth.clean - 7.08 * 4.).abs() < 1e-9, "{stealth:?}");
+    assert!((stealth.bay_open - 7.08 * 6.).abs() < 1e-9, "{stealth:?}");
+    // The template's fighter carries its own working jammer (`F18.ECM`).
+    assert_eq!(
+        stealth.jammer.as_ref().map(|j| j.record.as_str()),
+        Some("F18.ECM")
+    );
+    // RADAR-MERGE (2026-11-17): a working radar jammer on the row rides in
+    // the echo (the AI runs it inside a radar's ring, so its rings are the
+    // jammed ones); a record that cannot radiate (no radar-deception mode)
+    // does not.
+    let ecm = |radio_frequency: bool| tore_sim::sensors::JammerProfile {
+        record: "B52.ECM".into(),
+        generation: tore_sim::sensors::Generation::Transitional,
+        strength: 0.30,
+        band: 0,
+        radio_frequency,
+    };
+    // An ECM lost to damage leaves no jammer on the row, and none in the echo.
+    for (jammer, carried) in [
+        (Some(ecm(true)), true),
+        (Some(ecm(false)), false),
+        (None, false),
+    ] {
+        let row = world
+            .combat
+            .state
+            .targets
+            .iter_mut()
+            .find(|t| t.id == wingman)
+            .unwrap();
+        row.jammer = jammer.clone();
+        step(&mut world, 2);
+        let echo = picture(&world, wingman).unwrap().echo().clone();
+        assert_eq!(echo.jammer, jammer.filter(|_| carried), "{echo:?}");
+        assert_eq!(echo.clean, stealth.clean);
+    }
+}

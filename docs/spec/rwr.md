@@ -21,6 +21,15 @@ center mark and `JAM` label. The top of the scope is directly ahead, the bottom
 is behind, the right is 90 degrees and the left is 270 degrees. Maximum
 reception remains subject to installed equipment and simulation rules.
 
+Update (SAM-2, 2026-11-16): `JAM` lights while the aircraft's own jammer
+radiates: the J switch on, the engine running, and an installed, reviewed,
+undamaged jammer whose record carries the radar-deception mode. A failed ECM
+or a record without that mode (the A-4E's, the Tu-95's) leaves it dark even
+with the switch on. That jammer now reaches every radar and receiver, so other
+aircraft's receivers show a jamming aircraft as an emitter
+([radar guide](../radar.md#update-sam-2-2026-11-16-live-jammers-and-aircraft-configuration-on-the-radar-rows)).
+Agent decision; the manual names the label, not its condition.
+
 ## Range
 
 The RWR and the radar scope share one range setting, stepped along the radar

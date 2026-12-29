@@ -980,6 +980,7 @@ fn ballistic_smoke(config: &live::Configuration, index: usize) -> AppResult<()> 
         alive: true,
         body_present: true,
         controls: Default::default(),
+        deployed: Default::default(),
     };
     let initial = state.own().ammo[index];
     let mut safe = state.clone();

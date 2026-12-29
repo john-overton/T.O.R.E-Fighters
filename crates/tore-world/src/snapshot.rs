@@ -115,7 +115,10 @@ pub struct StorePose {
     /// reference point: the right-hand pylon of a paired record.
     pub mount: Vector,
     pub rack: tore_sim::combat::hardpoints::Rack,
-    /// The store's own shape, when its record names one.
+    /// The store's own shape, when its record names one. An external
+    /// equipment pod (EQ-2), whose record names none, carries its record's
+    /// name after [`EQUIPMENT_POD`] instead, which picks its authored model
+    /// where it has one ([`StorePose::equipment_pod`]).
     pub shape: Option<String>,
     pub look: StoreLook,
     /// Whole stores still on the station (pods, tanks and single stores).
@@ -154,7 +157,18 @@ impl Clone for StorePose {
     }
 }
 
+/// What an external equipment pod's [`StorePose::shape`] starts with,
+/// before its record's name (`TORE-POD:PAVESPK.SEE`): not a retail shape.
+pub const EQUIPMENT_POD: &str = "TORE-POD:";
+
 impl StorePose {
+    /// The equipment record of an external equipment pod (EQ-2), such as
+    /// `PAVESPK.SEE`; `None` for a rocket pod, a tank or a weapon.
+    pub fn equipment_pod(&self) -> Option<&str> {
+        (self.look == StoreLook::Pod)
+            .then(|| self.shape.as_deref()?.strip_prefix(EQUIPMENT_POD))
+            .flatten()
+    }
     /// The size it hangs by: the size its station's release uses
     /// ([`tore_sim::combat::live::Station::size`]), so a drawn store and a
     /// released one start at one point.
@@ -162,7 +176,13 @@ impl StorePose {
         use tore_sim::combat::store_sizes::{StoreSize, tank_body};
         match self.look {
             StoreLook::Store => StoreSize::of_shape(self.shape.as_deref()),
-            StoreLook::Pod if self.body[0] > 0. => StoreSize::body(self.body),
+            // An authored pod hangs from lugs toward its rear (TOR-14b).
+            StoreLook::Pod if self.body[0] > 0. => StoreSize::body_lugged(
+                self.body,
+                self.equipment_pod()
+                    .and_then(tore_formats::aircraft::stations::authored_pod)
+                    .map_or(0., |pod| pod.lug_aft),
+            ),
             StoreLook::Pod => StoreSize::body(POD_BODY),
             StoreLook::Tank if self.body[0] > 0. => StoreSize::body(self.body),
             StoreLook::Tank => StoreSize::body(tank_body(2_000.)),
@@ -353,6 +373,55 @@ pub fn store_poses_of(
             body: tank_body(f64::from(store.tank.fuel_weight)),
         })
     }));
+    // Loaded designator pods (decision 7) and fixed external pod equipment
+    // (EQ-2) draw as fitted bodies on their stations. The records name no
+    // shape, so the body is the host's, not retail geometry; the record's
+    // name rides in `shape` so the drawing can pick an authored model
+    // (John 2026-11-07).
+    for pod in &config.designator_pods {
+        let Some(station) = config.stations.get(pod.station) else {
+            continue;
+        };
+        // A pod in a bay hangs on its cradle in the middle of the opening, not
+        // in the bay's grid, at the aircraft's own fitted body (the F-111F's
+        // Pave Tack, F111-5).
+        let in_bay = station.rack.location() == tore_sim::combat::hardpoints::Location::Magazine;
+        stores.push(StorePose {
+            hardpoint: hardpoint(pod.station)
+                .and_then(|index| u8::try_from(index).ok())
+                .unwrap_or(u8::MAX),
+            mount: station.mount,
+            rack: if in_bay {
+                tore_sim::combat::hardpoints::Rack {
+                    tip: None,
+                    ..station.rack
+                }
+            } else {
+                station.rack
+            },
+            shape: Some(format!("{EQUIPMENT_POD}{}", pod.store.source)),
+            look: StoreLook::Pod,
+            body: tore_sim::combat::bays::pod_body(config.aircraft)
+                .filter(|_| in_bay)
+                .unwrap_or_else(|| {
+                    tore_sim::combat::store_sizes::equipment_pod_body(&pod.store.source)
+                }),
+            items: 1,
+            loaded: 1,
+        });
+    }
+    for pod in &config.fixed_pods {
+        stores.push(StorePose {
+            hardpoint: u8::try_from(pod.hardpoint).unwrap_or(u8::MAX),
+            mount: pod.mount,
+            rack: pod.rack,
+            shape: Some(format!("{EQUIPMENT_POD}{}", pod.record)),
+            look: StoreLook::Pod,
+            body: tore_sim::combat::store_sizes::equipment_pod_body(&pod.record),
+            items: 1,
+            loaded: 1,
+        });
+    }
     stores
 }
 
@@ -570,6 +639,24 @@ pub fn set_devices(s: &mut flight::State, devices: [f64; DEVICES]) {
     } else {
         0
     };
+}
+
+/// [`devices`] of an AI aircraft. Its turrets' barrels (2026-12-19,
+/// [`tore_sim::ai::gunner`]) ride in the gun-mount slots the AC-130's guns
+/// use, so a client remakes a turret's rounds along its barrel: slot k is
+/// the k-th slewed gun station's barrel (station order, at most three), its
+/// heading and pitch from the mount's rest direction over pi and a right
+/// angle. Zero is the rest direction. An aircraft with no turret is drawn
+/// exactly as [`devices`] says.
+pub fn ai_devices(actor: &tore_sim::ai::mission::AiActor) -> [f64; DEVICES] {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let mut d = devices(actor.flight());
+    for (slot, gunner) in actor.gunners().iter().take(3).enumerate() {
+        let [heading, pitch] = gunner.barrel();
+        d[GUN_AIM + slot * 2] = heading / PI;
+        d[GUN_AIM + slot * 2 + 1] = pitch / FRAC_PI_2;
+    }
+    d
 }
 
 /// Apply combat-owned mount poses only to a display clone, leaving flight devices alone.
@@ -843,6 +930,42 @@ mod tests {
         // A gun that is not a pod is still not drawn.
         config.stations[0].weapon.source = "M61.JT".into();
         assert!(station_stores(&config, |_| 9, |_| true).is_empty());
+    }
+
+    /// EQ-2: a designator pod loaded on a station (its weapon unloaded)
+    /// draws a fitted body there, like a rocket pod.
+    #[test]
+    fn a_loaded_designator_pod_draws_a_fitted_body_on_its_station() {
+        use tore_sim::combat::sight::{DesignatorPod, DesignatorStore, Gimbal, SightSensor};
+        let mut config = crate::test_support::combat_fixture(false)
+            .own()
+            .configuration()
+            .clone();
+        config.designator_pods = vec![DesignatorPod {
+            station: 0,
+            store: DesignatorStore {
+                source: "PAVESPK.SEE".into(),
+                name: "Pave Spike".into(),
+                sensor: SightSensor {
+                    laser: true,
+                    range_ft: 60_760.,
+                    gimbal: Gimbal::Hemisphere,
+                    eye: [0.; 3],
+                    default_look: [0.; 2],
+                },
+                weight_lbs: 425,
+                flags: 1,
+            },
+        }];
+        let poses = store_poses_of(&config, &[]);
+        assert_eq!(poses.len(), 1, "the pod body, not the empty weapon station");
+        assert_eq!(poses[0].look, StoreLook::Pod);
+        assert_eq!(
+            poses[0].body,
+            tore_sim::combat::store_sizes::equipment_pod_body("PAVESPK.SEE")
+        );
+        assert_eq!(poses[0].mount, config.stations[0].mount);
+        assert_eq!(poses[0].equipment_pod(), Some("PAVESPK.SEE"));
     }
 
     #[test]

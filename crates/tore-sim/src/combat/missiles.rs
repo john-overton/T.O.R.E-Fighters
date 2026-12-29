@@ -102,9 +102,17 @@ pub enum TargetRole {
 /// records (seeker 3) with the support flag 0x200, as the missile inventory
 /// proposes, plus SA-19 and SA-N-11, which lack the flag but arm the HAWK,
 /// Roland, 2S6 and Kirov (default, pending John). Target role aircraft.
-/// ASROC stays held (no submarine is ever a target); the SS-N-9 is
-/// [`SURFACE_TO_SURFACE`].
-pub const SURFACE_SUPPORTED: [&str; 13] = [
+/// ASROC stays held (John, 2026-11-06): its record is an SA-6 copy
+/// (guidance word 0x12341), but it is an anti-submarine weapon, there is no
+/// submarine target, and the copy looks like a placeholder. The Ticonderoga
+/// carries the derived SM-2 on its two ASROC rails instead
+/// (docs/spec/surface-defenses.md, "SAM missiles"; the SM-2 is `SM2.JT`, an
+/// SA-6-numbered stand-in, in [`SURFACE_SUPPORTED`] below). The SS-N-9 is
+/// [`SURFACE_TO_SURFACE`]. The decoded-only records HQ2J, HQ61, MIM23, ROLAND,
+/// SAN5 and SAN8 stay out: no NT unit carries them and they have no reviewed
+/// flight profile (docs/formats/aircraft-ordnance.md, "Surface records nothing
+/// mounts").
+pub const SURFACE_SUPPORTED: [&str; 14] = [
     "SA2A.JT",
     "SA3.JT",
     "SA6.JT",
@@ -118,6 +126,7 @@ pub const SURFACE_SUPPORTED: [&str; 13] = [
     "SAN9.JT",
     "SAN11.JT",
     "SEA_SPAR.JT",
+    "SM2.JT",
 ];
 /// The surface-to-air records with infrared seekers (seeker 2), which home on
 /// their own: shoulder-launched and vehicle SAMs.
@@ -263,7 +272,12 @@ impl Profile {
             "R27ER.JT" | "R27T.JT" | "R27ET.JT" | "R530.JT" | "AS7.JT" | "AS15.JT" | "AA10.JT"
             | "AIM7.JT" | "AIM7E.JT" | "AA11.JT" | "AA11B.JT" | "AA2.JT" | "AA8.JT"
             | "AIM9M.JT" | "AIM9X.JT" | "R550.JT" | "AGM65G.JT" | "AGM65A.JT" | "AGM84E.JT"
-            | "AIM9B.JT" | "AGM45.JT" | "AGM88.JT" => None,
+            | "AIM9B.JT" | "AGM45.JT" | "AGM88.JT"
+            // JT-4 (2026-11-06): the four decoded A2A records enabled on John's
+            // request. AA6, AA9 and PL10 are semi-active radar and PL7 is
+            // infrared, so none takes an active-radar activation distance.
+            // docs/spec/missiles.md, "Air-to-air missiles enabled".
+            | "AA6.JT" | "AA9.JT" | "PL7.JT" | "PL10.JT" => None,
             _ => return None,
         })
     }

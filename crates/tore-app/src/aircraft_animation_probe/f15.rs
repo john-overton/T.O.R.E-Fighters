@@ -11,6 +11,8 @@ const GEAR: [usize; 22] = [
     0x59a9, 0x59c8, 0x59e7, 0x5a06, 0x5a82, 0x5aa1, 0x5ac0, 0x5ad7, 0x5aee, 0x5b0d,
 ];
 const BRAKE: [usize; 4] = [0x5d73, 0x5d8a, 0x5da1, 0x5db8];
+/// Both windings of each all-moving stabilator panel.
+const TAILS: [usize; 4] = [0x55df, 0x560c, 0x51a4, 0x51d1];
 #[cfg(test)]
 const FLAPS: [usize; 4] = [0x5c3e, 0x5c5d, 0x5b57, 0x5b76];
 const CLOSURES: [usize; 2] = [0x5ce5, 0x5bfe];
@@ -127,13 +129,13 @@ fn panels(control: Control) -> Vec<Panel> {
         Control::Elevator => vec![
             panel!(
                 &[0x55df, 0x560c],
-                &[[-22., -68., -1.], [-47., -65., -1.]],
+                &[[-22., -39., -1.], [-22., -68., -1.]],
                 &[[-42., -71., -1.]],
                 1.
             ),
             panel!(
                 &[0x51a4, 0x51d1],
-                &[[21., -68., -1.], [47., -65., -1.]],
+                &[[21., -39., -1.], [21., -68., -1.]],
                 &[[41., -71., -1.]],
                 1.
             ),
@@ -163,6 +165,20 @@ fn panels(control: Control) -> Vec<Panel> {
                 sign: 1.,
                 central_roll_only: true,
             },
+            // The all-moving stabilators take differential roll: a positive
+            // aileron raises the right trailing edge and lowers the left.
+            panel!(
+                &[0x55df, 0x560c],
+                &[[-22., -39., -1.], [-22., -68., -1.]],
+                &[[-42., -71., -1.]],
+                -1.
+            ),
+            panel!(
+                &[0x51a4, 0x51d1],
+                &[[21., -39., -1.], [21., -68., -1.]],
+                &[[41., -71., -1.]],
+                1.
+            ),
         ],
         Control::Flaps => vec![
             panel!(
@@ -208,8 +224,10 @@ fn panels(control: Control) -> Vec<Panel> {
                     [15., 3., -11.]
                 ]
             ),
-            panel!(&[0x5a82, 0x5aa1, 0x5aee, 0x5b0d], &[[0., 64., -8.]]),
-            panel!(&[0x5ac0, 0x5ad7], &[[-2., 52., -8.], [2., 52., -8.]]),
+            // B5-3: the nose folds forward as one rigid body about a lateral
+            // line behind every vertex (Y 48, Z -8), so no nose vertex stays
+            // fixed; `wheels` witnesses the direction, the grounding and the
+            // stow instead of an anchor.
             panel!(
                 &[0x573a, 0x5751, 0x5768, 0x577f],
                 &[[-7., -4., -12.], [-7., 11., -12.]]
@@ -249,6 +267,34 @@ fn witnesses(
         })
         .collect()
 }
+/// The midpoint of every occurrence of the given source corners, followed from
+/// reference to pose. The all-moving stabilator has no fixed source corner, so
+/// its root chord midpoint is the invariant instead.
+fn midpoint_gap(
+    old: &BTreeMap<FaceKey, &Face>,
+    new: &BTreeMap<FaceKey, &Face>,
+    corners: &[[f32; 3]],
+    scale: f32,
+) -> Option<f32> {
+    let mut moved = Vec::new();
+    for (key, face) in old {
+        for (i, p) in face.positions.iter().enumerate() {
+            if corners.contains(p)
+                && let Some(q) = new.get(key).and_then(|f| f.positions.get(i))
+            {
+                moved.push(*q);
+            }
+        }
+    }
+    if moved.is_empty() {
+        return None;
+    }
+    let average: [f32; 3] =
+        std::array::from_fn(|k| moved.iter().map(|p| p[k]).sum::<f32>() / moved.len() as f32);
+    let middle: [f32; 3] =
+        std::array::from_fn(|k| corners.iter().map(|p| p[k]).sum::<f32>() / corners.len() as f32);
+    Some(distance(average, middle) * scale)
+}
 pub(super) fn check(
     control: Control,
     value: f64,
@@ -283,13 +329,25 @@ pub(super) fn check(
                     .get(key)
                     .is_none_or(|g| g.positions.len() != f.positions.len())
             });
-        for point in panel.roots {
-            let actual = witnesses(&before, &after, *point);
-            metric.reviewed_anchor_missing |= actual.is_empty();
-            for p in actual {
-                metric.max_reviewed_anchor_gap = metric
-                    .max_reviewed_anchor_gap
-                    .max(distance(*point, p) * scale);
+        if panel.faces.iter().any(|address| TAILS.contains(address)) {
+            // The all-moving stabilator has no fixed root corner: the invariant
+            // is the root chord midpoint, so the reviewed root corners are
+            // averaged rather than each held fixed.
+            match midpoint_gap(&before, &after, panel.roots, scale) {
+                Some(gap) => {
+                    metric.max_reviewed_anchor_gap = metric.max_reviewed_anchor_gap.max(gap)
+                }
+                None => metric.reviewed_anchor_missing = true,
+            }
+        } else {
+            for point in panel.roots {
+                let actual = witnesses(&before, &after, *point);
+                metric.reviewed_anchor_missing |= actual.is_empty();
+                for p in actual {
+                    metric.max_reviewed_anchor_gap = metric
+                        .max_reviewed_anchor_gap
+                        .max(distance(*point, p) * scale);
+                }
             }
         }
         let before: BTreeMap<_, _> = before
@@ -416,6 +474,22 @@ fn wheels(reference: &[Face], pose: &[Face], travel: f64, scale: f32, metric: &m
             continue;
         };
         let cut = if side == 2 { -20. } else { -18. };
+        if side == 2 {
+            // B5-3 (John, 2026-11-10): the nosewheel retracts forward. Its
+            // lowest vertices (source z -21 and below) never swing aft of where
+            // they hang, the whole assembly stays ahead of the fold line, and
+            // gear down (travel 1) is the source pose.
+            if let Some(actual) = after.get(&key) {
+                for (a, b) in original.positions.iter().zip(&actual.positions) {
+                    metric.reviewed_direction_failures +=
+                        usize::from((a[2] <= -21. && b[1] < a[1] - 1e-3) || b[1] < 48. - 1e-3);
+                    if travel >= 1. - 1e-5 {
+                        metric.reviewed_direction_failures +=
+                            usize::from(distance(*a, *b) * scale > EPSILON);
+                    }
+                }
+            }
+        }
         if side != 2 && original.positions.iter().any(|p| p[2] > cut + EPSILON) {
             continue;
         }
@@ -446,13 +520,14 @@ fn wheels(reference: &[Face], pose: &[Face], travel: f64, scale: f32, metric: &m
             }
         }
         if travel < 1e-5 {
-            // All 24 complete rigid nose/door corners fit neutral body sections.
+            // All 24 complete rigid nose/door corners fit neutral body sections
+            // (B5-3: the stow is forward, Y 48 to 67 and Z -8 to 8).
             // This envelope is broader than the painted wheel footprint.
             let outside = actual.positions.iter().any(|p| {
                 if side == 2 {
                     p[0].abs() > 2. + 1e-3
-                        || !(39. - 1e-3..=64. + 1e-3).contains(&p[1])
-                        || !(-8. - 1e-3..=6. + 1e-3).contains(&p[2])
+                        || !(48. - 1e-3..=67. + 1e-3).contains(&p[1])
+                        || !(-8. - 1e-3..=8. + 1e-3).contains(&p[2])
                 } else {
                     !(9. - 1e-3..=15. + 1e-3).contains(&p[0].abs())
                         || !(-15. - 1e-3..=-6. + 1e-3).contains(&p[1])

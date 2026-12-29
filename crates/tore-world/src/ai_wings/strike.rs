@@ -26,6 +26,7 @@ use tore_sim::combat::live::{self, GuidedMode, ReleaseAim, StrikeCockpit, Strike
 use tore_sim::combat::missiles::{self, Flight, LaunchMode, Motion, seeker};
 use tore_sim::combat::sight::SightMode;
 use tore_sim::combat::{FallState, ballistics, guided, launch_speed};
+use tore_sim::sensors::surface::PlannedEcho;
 
 /// The anti-radiation and radar seeker signatures (docs/formats/radar.md).
 const ANTI_RADIATION: u8 = 4;
@@ -112,6 +113,19 @@ pub(super) fn step(
             .iter()
             .find(|t| t.id == id)
             .map_or(live::NO_SIDE, |t| t.side);
+        // What a radar site sees of this aircraft, from its own combat row:
+        // every threat ring and cover it plans with is sized by it
+        // (docs/spec/ai-strike.md, "Stealth against threat rings"), with
+        // its working radar jammer, which it runs inside a radar's ring
+        // (RADAR-MERGE, 2026-11-17).
+        let echo = state
+            .targets
+            .iter()
+            .find(|t| t.id == id)
+            .map_or(PlannedEcho::FULL, |t| {
+                PlannedEcho::of(&t.signature, t.configuration)
+                    .jamming(t.jammer.as_ref().filter(|j| live::radiates(j)))
+            });
         let designator = config.sight_sensor().is_some_and(|s| s.laser);
         // A cockpit a human left keeps the human's bomb sight mode.
         let kept = state.kept(id).is_some();
@@ -216,7 +230,7 @@ pub(super) fn step(
                 // target's ground (slices ST-LV and ST-G).
                 let cue = delivery
                     .as_ref()
-                    .and_then(|d| d.cue(ground(position[0], position[2])));
+                    .and_then(|d| d.cue(ground(position[0], position[2]), state.devices.wind));
                 let warning = delivery.as_ref().is_some_and(|d| {
                     d.warnings
                         .iter()
@@ -283,6 +297,7 @@ pub(super) fn step(
                 bar_ft: stand_off.1,
             })
         });
+        let in_flight = in_flight(wings, state, id);
         let inputs = Inputs {
             class: config.strike_class,
             stores,
@@ -291,8 +306,10 @@ pub(super) fn step(
             solution,
             lase,
             shots,
+            in_flight,
         };
         if let Some(actor) = wings.mission.actor_mut(id) {
+            actor.set_radar_echo(echo);
             actor.set_strike_inputs(inputs);
             actor.set_laser_set(laser_set);
         }
@@ -349,6 +366,66 @@ pub(super) fn step(
         let ai_on = state.ownship(*id).is_none() && kept_lasers.contains(id);
         state.set_ai_laser_on(*id, ai_on);
     }
+}
+
+/// The guided rounds flying at ground targets that striker `id` knows of:
+/// its own and its wing mates' (one wing hears its mates' launches), one
+/// entry a target, ascending (docs/spec/ai-strike.md, "Update
+/// FOLLOW-THROUGH"; John, 2026-12-27). A round counts at the target it was
+/// released at (its seeker's target, else the release's aim) while it flies;
+/// it covers its share of the target's hit points by its record's damage
+/// against the target's class, as a direct hit does.
+fn in_flight(wings: &AiWings, state: &live::State, id: u32) -> Vec<strike::InFlight> {
+    let Some(actor) = wings.mission.actor(id) else {
+        return Vec::new();
+    };
+    let identity = actor.identity();
+    let wing: Vec<u32> = wings
+        .mission
+        .actors()
+        .iter()
+        .filter(|mate| {
+            mate.identity().side == identity.side && mate.identity().wing == identity.wing
+        })
+        .map(|mate| mate.id())
+        .collect();
+    // Target: (own rounds, expected damage of every round).
+    let mut flying: std::collections::BTreeMap<u32, (u32, i64)> = Default::default();
+    for p in &state.projectiles {
+        if !wing.contains(&p.owner) {
+            continue;
+        }
+        let Some(w) = p.weapon.as_ref() else {
+            continue;
+        };
+        if kind(w).is_none_or(StoreKind::unguided) {
+            continue;
+        }
+        let Some(aim) = p.target.or_else(|| state.ledger.aimed_at(p.id)) else {
+            continue;
+        };
+        let Some(target) = state.targets.iter().find(|t| t.id == aim) else {
+            continue;
+        };
+        let damage = i64::from(w.damage.by_class[live::damage_class(target.category)].max(0));
+        let entry = flying.entry(aim).or_default();
+        if p.owner == id {
+            entry.0 += 1;
+        }
+        entry.1 += damage;
+    }
+    flying
+        .into_iter()
+        .map(|(target, (own, damage))| strike::InFlight {
+            target,
+            own,
+            covered: state
+                .targets
+                .iter()
+                .find(|t| t.id == target)
+                .is_some_and(|t| t.hp > 0 && damage >= i64::from(t.hp)),
+        })
+        .collect()
 }
 
 /// A guided bomb or missile whose reach the cockpit's guided sight works out.
@@ -480,6 +557,11 @@ pub(super) fn describe(
         .filter_map(|(index, station)| {
             let w = &station.weapon;
             let gun = live::is_gun(w);
+            // A slewed gun (the B-52's tail gun) points astern: it is no
+            // strafing gun, only a defensive one (B52-6).
+            if gun && station.slew.is_slewed() {
+                return None;
+            }
             let kind = if gun { StoreKind::Gun } else { kind(w)? };
             let spec = specs.iter().find(|s| usize::from(s.station.0) == index)?;
             let rounds = match spec.store.rounds {
@@ -504,6 +586,11 @@ pub(super) fn describe(
                 rounds: if spec.store.inhibited { 0 } else { rounds },
                 cadence_ticks,
                 fire_range_ft: strike::GUIDED_CLOSE_FT.max(f64::from(zone.maximum_range) / 2.),
+                look_deg: if kind.seeker() {
+                    look_down_deg(&zone)
+                } else {
+                    180.
+                },
                 minimum_range_ft: f64::from(zone.minimum_range.max(0)),
                 maximum_range_ft: f64::from(zone.maximum_range.max(0)),
                 round_speed_fps: (kind == StoreKind::Rocket)
@@ -517,6 +604,7 @@ pub(super) fn describe(
                 frag_radius_ft: f64::from(w.damage.collateral_radius.max(0)),
                 falls_free: kind == StoreKind::Laser && guided::is_glide_bomb(w),
                 flight: None,
+                bay: spec.bay,
             })
         })
         .collect()
@@ -564,6 +652,7 @@ pub(super) fn flight_times(
             alive: true,
             body_present: true,
             controls: Default::default(),
+            deployed: Default::default(),
         };
         let target = [0., FLIGHT_TARGET_FT, range];
         let observed = seeker::Observation {
@@ -636,6 +725,11 @@ impl SeekerLock {
     }
 }
 
+/// How far below its nose a zone's seeker looks, degrees (180 for none).
+fn look_down_deg(zone: &tore_formats::weapons::Zone) -> f64 {
+    missiles::half_angle(zone.pitch).to_degrees()
+}
+
 fn seeker_lock(
     kind: StoreKind,
     w: &tore_formats::weapons::Weapon,
@@ -653,7 +747,12 @@ fn seeker_lock(
             + basis.forward[i] * mount[2]
     });
     let range = missiles::length(missiles::sub(target, origin));
-    let fire_range = strike::GUIDED_CLOSE_FT.max(f64::from(zone.maximum_range) / 2.);
+    let fire_range = strike::reach::seeker_fire_range(
+        strike::GUIDED_CLOSE_FT.max(f64::from(zone.maximum_range) / 2.),
+        f64::from(zone.maximum_range),
+        look_down_deg(&zone),
+        origin[1] - target[1],
+    );
     SeekerLock {
         locked: missiles::geometry(&zone, origin, basis, target, None)
             && (kind != StoreKind::AntiRadiation || emitting),
@@ -834,10 +933,12 @@ impl AiWings {
                 + basis.up[i] * mount[1]
                 + basis.forward[i] * mount[2]
         });
-        let Ok(speed) = launch_speed(&weapon.movement, (flight.speed * 256.) as i32) else {
+        // The aircraft's velocity, which its rounds carry (2026-12-22).
+        let velocity = flight.velocity;
+        if launch_speed(&weapon.movement, 0).is_err() {
             self.dropped_launches += 1;
             return 0;
-        };
+        }
         let launched = (self.mission.tick() / 30) as u16;
         if !self
             .mission
@@ -846,7 +947,15 @@ impl AiWings {
         {
             return 0;
         }
-        let direction = self.strafe_direction(event, targets, weapon, mount, origin, ground);
+        let barrel = self.strafe_direction(event, targets, weapon, mount, origin, ground);
+        // A gun round carries the aircraft's velocity (opinionated, T.O.R.E,
+        // John, 2026-12-22): the launch law's line and speed.
+        let Ok((direction, speed_f8)) =
+            tore_sim::combat::gun_launch(&weapon.movement, velocity, barrel)
+        else {
+            self.dropped_launches += 1;
+            return 0;
+        };
         let id = self.next_projectile_id;
         self.next_projectile_id = self.next_projectile_id.wrapping_add(1);
         projectiles.push(live::Projectile {
@@ -862,7 +971,7 @@ impl AiWings {
             position: origin,
             previous: origin,
             direction,
-            speed_f8: speed * 256,
+            speed_f8,
             launched_t: launched,
             target: None,
             fall: FallState::default(),
@@ -933,10 +1042,23 @@ impl AiWings {
             track = track.map(|v| v * reach / size);
         }
         let pointing = missiles::sub(to_aim, to_target);
-        let turned: Vector = std::array::from_fn(|i| barrel[i] + track[i] + pointing[i]);
+        // The rounds carry the aircraft's velocity (2026-12-22,
+        // `tore_sim::combat::gun_launch`): the turn moves the rounds' flight
+        // line, and the barrel is the one that flies them along it.
+        let Ok((flown, _)) =
+            tore_sim::combat::gun_launch(&weapon.movement, flight.velocity, barrel)
+        else {
+            return barrel;
+        };
+        let turned: Vector = std::array::from_fn(|i| flown[i] + track[i] + pointing[i]);
         let length = missiles::length(turned);
         if length.is_finite() && length > 0. {
-            turned.map(|v| v / length)
+            tore_sim::combat::gun_barrel_for(
+                &weapon.movement,
+                flight.velocity,
+                turned.map(|v| v / length),
+            )
+            .unwrap_or(barrel)
         } else {
             barrel
         }

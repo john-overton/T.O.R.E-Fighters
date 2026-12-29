@@ -31,14 +31,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The same four jobs as ci.yml. macos-14 is Apple Silicon;
+        # The same four jobs as ci.yml. macos-15 is Apple Silicon;
         # macos-15-intel is the last x86_64 macOS image GitHub will offer. The
         # Linux build uses the player's own glibc, so it runs on the oldest
         # supported Ubuntu LTS: a newer host makes a binary that will not start
         # on older distributions. There is no 32-bit Windows package since
         # 2026-10-25 (John). An entry may still name a `target` to cross-build;
         # such a job skips the dedicated server.
-        include: ${{ fromJSON(inputs.skip_macos && '[{"os":"ubuntu-22.04"},{"os":"windows-2022"}]' || '[{"os":"macos-14"},{"os":"macos-15-intel"},{"os":"ubuntu-22.04"},{"os":"windows-2022"}]') }}
+        include: ${{ fromJSON(inputs.skip_macos && '[{"os":"ubuntu-22.04"},{"os":"windows-2022"}]' || '[{"os":"macos-15"},{"os":"macos-15-intel"},{"os":"ubuntu-22.04"},{"os":"windows-2022"}]') }}
     # TORE_SELF_HOSTED, a repository variable, lists the platforms that run on
     # the project's own machines instead of GitHub's (docs/CI-RUNNERS.md).
     runs-on: ${{ contains(vars.TORE_SELF_HOSTED, matrix.os) && fromJSON(format('["self-hosted","tore-{0}"]', matrix.os)) || matrix.os }}

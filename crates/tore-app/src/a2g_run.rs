@@ -1,6 +1,6 @@
 //! `--a2g-run THEATER STEM --aircraft ID --load REC --attack KIND [--from NM]
 //! [--altitude FT] [--speed KT] [--dive DEG] [--heading DEG] [--seconds S]
-//! [--target N] [--station N] [--count N] [--hold S] [--repeat N] [--gap S]
+//! [--target N] [--station N] [--count N] [--sole-store] [--hold S] [--repeat N] [--gap S]
 //! [--defenses AAA SAM] [--surface-seed N] [--unit ID] [--designate HOW]
 //! [--break-at S] [--skill N] [--render OUT.png] [--record PATH
 //! [--verify-render]]`: a development aid and the battery's driver for
@@ -106,6 +106,10 @@ pub(crate) struct Options {
     target: usize,
     station: Option<usize>,
     count: Option<u16>,
+    /// `--sole-store`: every other station but the guns is emptied, so the
+    /// fitted store is all the aircraft has to attack with (an AI
+    /// striker's winchester, FOLLOW-THROUGH 2026-12-27).
+    sole_store: bool,
     pub hold: f64,
     pub repeat: usize,
     pub gap: f64,
@@ -127,7 +131,7 @@ pub(crate) struct Options {
     ai: ai::Config,
 }
 
-const USAGE: &str = "--a2g-run THEATER STEM --aircraft ID --load REC --attack KIND [--from NM] [--altitude FT] [--speed KT] [--dive DEG] [--heading DEG] [--seconds S] [--target N] [--station N] [--count N] [--hold S] [--repeat N] [--gap S] [--defenses AAA SAM] [--surface-seed N] [--unit ID] [--designate ag|ir|harm|visual|none] [--break-at S] [--skill N] [--render OUT.png] [--record PATH [--verify-render]] [--laser-off S] [--buddy ID [--buddy-ai]] [--turn-away S] [--condition clear|cloudy|foggy|night] [--orbit-sight pin|track|free] [--orbit-slew S] [--orbit-close S] | --a2g-run THEATER STEM --pilot ai [--aircraft ID] [--load REC] [--target N] [--skill 0..3] [--profile straight|popup|fasthigh|dive|level|orbit|standoff|laydown|strafe] [--handback S [--mode ccip|lvl] [--trigger] [--laser] [--take-back S]] [--order KIND [--order-at S] [--order-class vehicles|tanks|structures|aaa|sams|ships] [--order-wingmen N] [--record PATH]] [--quick-wing [--clear-air-at S]] [--choose-store] [--buddy ID] [--render OUT.png --render-at S] [--mission-altitude FT] [--render-scene DIR] [--console-scene DIR --console-at S,...] [--condition clear|cloudy|foggy|night] [--offset FT] [--sead-at S [--sead-site ID]...]; player kinds also take [--render-scene DIR --scene-at S,...] [--condition clear|cloudy|foggy|night] [--from NM] [--altitude FT] [--speed KT] [--heading DEG] [--dive DEG] [--seconds S]";
+const USAGE: &str = "--a2g-run THEATER STEM --aircraft ID --load REC --attack KIND [--from NM] [--altitude FT] [--speed KT] [--dive DEG] [--heading DEG] [--seconds S] [--target N] [--station N] [--count N] [--sole-store] [--hold S] [--repeat N] [--gap S] [--defenses AAA SAM] [--surface-seed N] [--unit ID] [--designate ag|ir|harm|visual|none] [--break-at S] [--skill N] [--render OUT.png] [--record PATH [--verify-render]] [--laser-off S] [--buddy ID [--buddy-ai]] [--turn-away S] [--condition clear|cloudy|foggy|night] [--orbit-sight pin|track|free] [--orbit-slew S] [--orbit-close S] | --a2g-run THEATER STEM --pilot ai [--aircraft ID] [--load REC] [--target N] [--skill 0..3] [--profile straight|popup|fasthigh|dive|level|orbit|standoff|laydown|strafe] [--handback S [--mode ccip|lvl] [--trigger] [--laser] [--take-back S]] [--order KIND [--order-at S] [--order-class vehicles|tanks|structures|aaa|sams|ships] [--order-wingmen N] [--record PATH]] [--quick-wing [--clear-air-at S] [--quick-wing-load]] [--choose-store] [--buddy ID] [--render OUT.png --render-at S] [--mission-altitude FT] [--render-scene DIR] [--console-scene DIR --console-at S,...] [--condition clear|cloudy|foggy|night] [--offset FT] [--follow-through] [--steer-trace] [--site-pass] [--ecm-failed] [--sead-at S [--sead-site ID]...]; player kinds also take [--render-scene DIR --scene-at S,...] [--condition clear|cloudy|foggy|night] [--from NM] [--altitude FT] [--speed KT] [--heading DEG] [--dive DEG] [--seconds S]";
 
 fn options() -> AppResult<Options> {
     let args: Vec<String> = std::env::args().skip(2).collect();
@@ -146,6 +150,7 @@ fn options() -> AppResult<Options> {
         target: 0,
         station: None,
         count: None,
+        sole_store: false,
         hold: 0.,
         repeat: 1,
         gap: 0.5,
@@ -183,6 +188,7 @@ fn options() -> AppResult<Options> {
             "--target" => o.target = next()?.parse()?,
             "--station" => o.station = Some(next()?.parse()?),
             "--count" => o.count = Some(next()?.parse()?),
+            "--sole-store" => o.sole_store = true,
             "--hold" => o.hold = next()?.parse()?,
             "--repeat" => o.repeat = next()?.parse()?,
             "--gap" => o.gap = next()?.parse()?,
@@ -267,6 +273,11 @@ fn options() -> AppResult<Options> {
             }
             "--follow-threat" => o.ai.follow_threat = true,
             "--follow-egress" => o.ai.follow_egress = true,
+            "--follow-through" => o.ai.follow_through = true,
+            "--quick-wing-load" => o.ai.quick_wing_load = true,
+            "--steer-trace" => o.ai.steer_trace = true,
+            "--site-pass" => o.ai.site_pass = true,
+            "--ecm-failed" => o.ai.ecm_failed = true,
             "--place-site" => {
                 let usage =
                     "--place-site needs ID,BEARING_DEG,RANGE_FT (the id as 0x50000010 or decimal)";
@@ -700,10 +711,11 @@ fn fit_store(
     // The row retail loads this store on by default (the A-4E's Mk 82s,
     // whose centreline row carries a tank in T.O.R.E's default load since
     // PY3).
-    let record = tore_formats::aircraft::Aircraft::parse(
+    let record = tore_formats::aircraft::Aircraft::parse_as(
         resources
             .get(o.aircraft.pt())
             .ok_or("missing aircraft record")?,
+        o.aircraft,
     )?;
     let retail = o.load.as_ref().and_then(|name| {
         let hardpoint = record.hardpoints.iter().position(|h| {
@@ -737,6 +749,7 @@ fn fit_store(
             .get(name)
             .ok_or_else(|| format!("missing {name}"))?;
         config.stations.push(tore_sim::combat::live::Station {
+            slew: Default::default(),
             weapon: Weapon::parse(name, bytes)?,
             mount: [0., -4., 0.],
             count: o.count.unwrap_or(1),
@@ -791,7 +804,14 @@ fn fit_store(
     if let Some(count) = o.count {
         config.stations[station].count = count;
     }
-    if fitted || added || retail_row || o.count.is_some() {
+    if o.sole_store {
+        for (at, other) in config.stations.iter_mut().enumerate() {
+            if at != station && !tore_sim::combat::live::is_gun(&other.weapon) {
+                other.count = 0;
+            }
+        }
+    }
+    if fitted || added || retail_row || o.count.is_some() || o.sole_store {
         let (side, friendlies) = (own.side, own.friendlies.clone());
         state.remove_ownship(owner);
         let mut own = Ownship::new(owner, side, config, true)?;

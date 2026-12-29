@@ -375,7 +375,12 @@ m for each band".
   are judged by their lock. Skill does not move a guided weapon's aim point.
   The reach window and lock rules for release are unchanged ([guided
   reach](air-to-ground.md#guided-bomb-release-range-indicator)).
-- **No retail re-aim.** Nothing moves a bomb after it leaves; the circle is
+- **Wind (opinionated, T.O.R.E, John, 2026-12-22).** The player's CCIP and
+  level sights and the AI's release calculation use the true wind at the
+  aircraft at the instant of prediction. They hold it constant through the
+  predicted [fall](air-to-ground.md#bomb-motion) of a free-fall bomb or
+  dispenser. Skill and scatter still apply.
+- **No retail re-aim.** Nothing steers a free-fall bomb after it leaves. The circle is
   where the pilot aims.
 
 **Worked numbers** (arithmetic of this spec, not a measurement; the draws shown
@@ -480,6 +485,7 @@ the target:
 | Exit | After a release on a plan it turns away from the target, not straight on, and opens to the plan's range plus its turn plus 6,000 ft (at least the usual exit distance) before it turns back | fitted (agent) |
 | A round still flying | Back at its plan on a new pass while its stand-off round still flies (its time of flight plus 5 s), it ends the pass there and turns away again. A pass that closes 2,000 ft inside its plan without releasing otherwise gives the plan up and is flown as before | fitted (agent) |
 | As before | No known defence covering the target; no reliable range within the store's reach that stands clear; unguided bombs, rockets and guns (no stand-off); a takeover (it stands off a covered target already); a guided store with a motor under the energy rules on the sight (its gate is its exact-point answer, with no bar, so it already leaves at its far edge) | opinionated (John, 2026-10-29) |
+| Update (T160-9, 2026-11-16): a seeker's lock needs the target inside its zone's look-down limit, and the AI's fire range (10,000 ft or half the zone, whichever is farther) could not satisfy both from high up: the AS-16 (zone 500 to 40,000 ft, 45 degrees, fire range 20,000 ft) never locked from 20,000 ft, so the AI overflew its target with a `no release`. From higher than 0.7 times the fire range (the limit's sine) the fire range is where the target stands 80 percent of the limit below the nose, at most 95 percent of the zone's maximum (34,000 ft slant from 20,000 ft for the AS-16). Unchanged below that height and for every store that is not a seeker | fitted (agent) |
 
 The pass types, the line flown and the 5 s commitment are unchanged.
 
@@ -492,8 +498,26 @@ The pass types, the line flown and the 5 s commitment are unchanged.
 | Raised by perceived threat: Clear and Air +0, Guns +5,000 ft, Missiles +10,000 ft, never above 90% of the aircraft's ceiling | opinionated (John, 2026-10-11) for "raised by threat"; the amounts are fitted |
 | "The mission's airborne height" is the Quick Mission altitude setting ([Quick Mission](quick-mission-menu.md)); for an imported mission (none yet) or a striker tasked outside one, the height above the ground the striker was first tasked at. Read as AGL over the target area. Built (slice ST-T2): the host hands the setting to every striker each step | fitted; confirm with John |
 | Release is the weapon record's own burst (rounds and spacing from the record), centred on the aim point as a stick. There is no ripple setting | retail (burst fields), fitted (centring) |
+| Update (B2-9, 2026-11-15, the B-2, the first heavy with bombs of its own): a heavy's bombs leave as a stick of up to 8, one every record cadence (a quarter second for the Mk 82), the first on the aim and the rest walking on beyond it (not centred: centring is a checkpointed field, left for John); the pass is not ended by the cue passing the aim while the stick goes and exits after the last bomb or two seconds without the next | fitted (agent) |
+| Update (B2-9): a heavy's free-falling bomb is not held to the weapon record's zone 1 maximum range (the Mk 82's 20,000 ft slant): its release from the threat floor is a longer slant (22,500 ft at 15,000 ft), so the B-2 never released. A fighter's bomb is still held to it | fitted (agent) |
+| Update (B2-9): a heavy whose corner speed is under its minimum level-flight speed flies its level run and the legs round it at 1.3 times that minimum, not at the corner speed (the B-2: 316 against 378 ft/s at 5,000 ft; it wallowed and sank to the ground). A heavy whose corner speed is above its minimum (the C-130) is unchanged | fitted (agent) |
+| Update (T26-6, 2026-11-16, the Tu-26, a Heavy by the rule): the same stick of eight Mk 82 from its belly bay, one every 0.25 s from the bay grid's own eight places (four abreast at 1.3 ft, 27.18 then 19.63 ft forward, 3.29 ft under the reference point), the same cells a human's trigger uses (`a2g-release-origin-tu26`); `ai-strike-tu26-stick`. An AI Tu-26 loaded only with AS-16 does not release at a ground vehicle: a surface radar missile has no ground-vehicle target (`kind=RadarAgm`), as for a Harpoon | fitted (agent) |
 | Exit climbs toward 50,000 ft (never above the ceiling), then turns back | retail |
 | Stand-off missiles are fired from level flight at the reach | opinionated (agent) |
+| Update (B52-9, 2026-11-16, the B-52): the heavy stick works from the B-52's bay rows and its pylon row with no further rule. Nine Mk 82 in the forward bay row leave as a stick of eight from the grid's first eight places (4 abreast, outermost first, bottom tier first) after the doors open (BMB-AI); six on the wing pylons leave from the two beams, left and right alternating, with the doors untouched; a Quick Mission B-52 wing takes the Strike role and flies the same stick from the 5,000 ft heavy floor | fitted (agent) |
+| Update (B52-9): two AGM-84E on the pylons go against a ship by the stand-off rule above: both leave at once from 15 nm (91,000 ft), one a wing, and sink the Krivak 29 s later (96 ft). After the kill the AI starts searching (91 s), is hurt from 107 s and is lost at about 137 s, within 8,000 ft of the fleet it was sent to: it does not leave the area after its last target, most likely the fleet's other ships (not traced) | fitted (agent), open |
+| Update (B1B-9, 2026-11-16, the B-1B): the heavy stick works from all three of the B-1B's bay rows with no further rule, and the class comes from the rule: a 477,000 lb record is Heavy and flies the level run (`PROFILE level`) with no override. Twenty Mk 82 in the forward, intermediate or aft bay leave as a stick of eight from that bay's first eight places (4 abreast, outermost first, bottom tier first) after the doors open (BMB-AI), the doors read shut 1.9 s after the last; a Quick Mission B-1B wing takes the Strike role and flies the same stick from the 5,000 ft heavy floor (5,079 ft in the run). The stick walks on beyond the aim as the B-2's and B-52's do (impacts 286 to 1,203 ft from it) | fitted (agent) |
+| Update (B1B-9): there is no anti-ship rule to exercise for the B-1B: its Load Ordnance page admits four unguided bombs (`B1B_BAY_REFUSED`, B1B-5), no Harpoon or other stand-off store. `--a2g-run` fits any record on a station, so the AGM-84E *can* be hung and flown against the Krivak in a driver run (it leaves the forward row and sinks the ship), but that is a store the aircraft cannot be loaded with in a game, so no scenario pins it | fitted (agent), limit |
+| Update (T160-9, 2026-11-16, the Tu-160): a heavy's level run points its cue with a gain of 0.4 and three seconds of damping on the cue's lateral rate (every other class: 0.6 and one second). A heavy's heading answers slowly, and the old gains swung the cue 207 ft past an aim that had shifted 320 ft (the Tu-160's pass from 12 nm over the moving column, whose corner falls 5 s before the release; the same pass at the Quick Mission factory). The B-2 and B-52 sticks, pylon passes and Quick Mission wing still bomb | fitted (agent), a tuning of two scenarios |
+| Update (T160-9): the bay doors were not the cause of T160-8's lost pass from 12 nm: they read 0.95 about 0.4 s before the estimated release (the lead of 1.5 s against 1.14 s of travel is unchanged) and no release was ever due. The AS-16 on the Tu-160's two bay rows goes against a ship by the stand-off rule below: one leaves the forward row at 27,500 ft slant, 15 nm out, and hits the Krivak (47 ft). The Tu-160 has no pylon, gun or air-to-air store: its fight is the heavy fight (nobody fires) | fitted (agent) |
+| Update (F111-9, 2026-11-16, the F-111F, an Attack class by BMB-B1's override): no rule changed. The AI flies the retail passes from every station type it has, one store a pass (no stick: the stick is the Heavy's), the plain bomb before the laser bomb before the seeker by the store order: a GBU-28 from the inner pylon on its own Pave Tack and fixed laser (level pass at 5,000 ft, guiding, 4.3 ft from the tank), a Mk 82 from each of the other wing rows, two Mk 82 from the bay with the doors open before the release and shut 1.95 s after, a Maverick from the outer pair on the fast high pass, two AGM-84E at the Krivak from 15 nm. Every pylon store leaves from its cell on the wing held at 26 degrees by the default load's outer stores (the inner and the outer cell are the human's own held cells); a Quick Mission F-111F wing takes the Strike role and lays the six retarded Mk 82 of station 1 down in one pass | fitted (agent) |
+| Update (F111-9), open: a laydown's height follows the target's elevation, not the ground under the route. The F-111F quick-wing strike at the Ukraine factory crosses ground that rises to 730 ft, 2,600 ft past the release, and the retarded pack's first bombs fall on it from the aircraft's own 100 ft above it: the wingman is lost at 53 s. The strike from the standard start is clean | fitted (agent), open |
+| Update (T26-9, 2026-11-16, the Tu-26): six Mk 82 on the inner glove row (station 2) leave as a stick of six, 0.25 s apart, from the two gloves alternating from the left (right -11.33, 11.33, -12.02, 12.02, -10.64, 10.64 ft, forward 4.33 ft), the belly doors untouched; a Quick Mission Tu-26 wing takes the Strike role and flies the bay stick of eight at 4,949 ft, the 5,000 ft heavy floor (`ai-strike-tu26-pylon`, `-quick-wing`). Two AGM-84E on the glove row sink the Krivak from 15 nm as the B-52's do (both leave at once, one a glove, 96 ft, 29 s; `ai-strike-tu26-antiship`) | fitted (agent) |
+| Update (T26-9): an AI Tu-26 loaded only with AS-16 never releases at the Krivak (flies over it at 20,000 ft to 1,089 ft and is lost to the fleet at 169 s; ends `Searching` 62,182 ft away at 5,000 ft) or at a ground vehicle, though the same code fires a Harpoon from the same place: the AS-16 record's seeker zone is not met by the radar-missile rule (`seeker_lock`). This is the Tu-160's T160-9 path (in progress on `m3-tu160`, not forked here); an `ai-strike-tu26-as16` scenario waits for it | open |
+| Update (T95-9, 2026-11-16, the Tu-95): the heavy stick works from the Tu-95's one belly bay row (station 1) with no further rule. Six Mk 82 leave as a stick of six, 0.25 s apart, from the grid's six places (front row of four, outermost first, then the back pair; right -1.95, 1.95, -0.65, 0.65 ft, up -2.98, forward 16.19 then 8.64 ft: the human's own places) after the doors open (BMB-AI) and the doors shut 1.95 s after the last; a Quick Mission Tu-95 wing takes the Strike role and flies the same stick at the 5,000 ft heavy floor and kills the factory. The wing beams carry the AS-16 only (T95-5), so there is no bomb stick from them | fitted (agent), open for the AS-16 |
+| Update (T95-9): **the AI Tu-95 never fires its AS-16.** It selects the Krivak with the radar missile and flies at it, but fires only inside half the zone-1 maximum (20,000 ft slant for the record's 6.58 nmi) with the target in the zone's angles and altitude band, which a heavy at 20,000 ft never meets (the slant is never under 19,993 ft), and at the heights where it would the fleet's defences (or a cargo ship's SA-6 and AAA ring) destroy the 393 hit point bomber 52 to 90 s in. Pinned by `ai-strike-tu95-antiship` and `-antiship-beams` (no release in 90 s, doors still). The B-52's AGM-84E sinks the Krivak from 15 nm because it outranges the fleet. Needs a longer AS-16 reach or a heavy that comes down to the missile's band; not changed | fitted (agent), open |
+| Update (batch B and C integration, round 7, 2026-11-16): **the AI Tu-95 and the AI Tu-26 now fire the AS-16.** T160-9's shared `seeker_fire_range` (a seeker's lock needs the target inside its look-down limit, so the fire range is the farther of the usual one and the range where the target is inside it) reaches every aircraft, and the Tu-95's T95-9 limit above is gone: from 15 nm at 20,000 ft the Tu-95 fires one AS-16 at the Krivak from about 27,490 ft at 108.4 s (bay doors open for it from the belly bay, none moving for the beams), the missile hits at 124.9 s (47.7 ft miss, 150 of 500 left), and the Tu-95 is still flying at 145 s. The Tu-26's AS-16 (its intake pair, `--load AS16`) leaves from 27,480 ft at 102.3 s and hits at 118.6 s (47.4 ft, 150 of 500). The Tu-95's two scenarios are rewritten as positive runs of 135 s and `ai-strike-tu26-as16` (125 s) is new; the 90 s `no release` pin would have passed vacuously (the shot comes at 108 s) | fitted (agent) |
+| Update (SU34-9, 2026-11-16, the Su-34): a fighter-bomber needs no rule of its own. Strike class Fighter by the rule, bomber class by the record's class word `0x4000`, so a friendly Su-34 wing takes the Strike role when a Quick Mission sets a ground target and flies the fighter passes (the level pass at 5,000 ft by default), **one store a pass**, from the fuselage row, the wing row and the pods: a Mk 82 leaves the cell a human's first press leaves from (row 6 (-4.50, -3.46, 6.15), row 7 (-18.00, -1.78, -3.40) ft), an AS-14 is chosen from the default load, guides on the jet's own laser spot and destroys the tank (0.5 ft), and two AGM-84E on the wing row sink the Krivak from 15 nm. There is no bay, so no door moves ([evidence](../formats/aircraft-variety.md#su-34-ai-missions-multiplayer-and-replay-su34-9-2026-11-16)) | fitted (agent) |
 
 ## Egress, re-attack and going home
 
@@ -519,6 +543,10 @@ exit unless marked.
   as today, and the striker resumes at ingress when the threat is gone and the
   picture says safe (below). Damage or low fuel sends it home. Inside the
   committed-to-release window (below) a new trigger waits for the release.
+  A `b.BI` bomber (B-2, B-52, Tu-160, Tu-26, Tu-95) handed the flying back
+  does not fight: it flies [the bomber pilot](ai.md#b21-the-bomber-pilot-2026-12-19),
+  evading a fighter inside 20,000 ft and otherwise flying on, and resumes the
+  strike on the same test (2026-12-19, agent decision).
 - **Safe** (also used by takeover): no warning in the last 10 s, no known SAM
   covering the target, and no hostile fighter inside 15 nm. Fitted.
 - **Target dies early: retarget at once** (T.O.R.E opinionated change
@@ -628,11 +656,15 @@ marked.
 | Weapons hold | Under the hold preset or a hold fire order the striker flies no pass: the rest of the controller flies (formation, CAP), and the strike starts again from its ingress when the hold lifts (opinionated, agent, ST-T2) |
 | Aim | The pass's seeded draw (mission seed: the aircraft's roster seed; aircraft id; pass number), unguided only; a gun run draws again for each burst (the pass's rule keyed also on the burst number), the burst's start point, which its rounds walk off onto the target (see Gun bursts). **Lead**: a moving target is aimed at where it will be when the round lands, its tracked ground velocity times the cue's time of flight (bombs, rockets and gun bursts alike; John, 2026-10-11: "add lead for moving targets"). The driver prints it as `lead_ft` |
 | Approach | Flown at the aim point. A pop-up comes down to 500 ft over the target by its pull point, 11,000 ft out for bombs (16,000 ft for rockets), then pulls 25 degrees over the line of sight at corner speed for at least 4 s and until the target is 15 degrees down. A bomb dive approaches at the dive's height (at least max(10,000 ft, 2R)) and rolls in once the aim is 45 degrees down: rolled inverted and pulled onto the line to the target, it settles in a dive of 55 to 65 degrees (retail rolls in with the target 63 degrees down and pulls to its 80 degree `maxDive`). A rocket dive starts 6,000 ft over the target and rolls in at 25 degrees. A strafe approaches 3,000 ft over the target and rolls in at 15 degrees. A laydown comes down to its height by 8,000 ft short of the aim |
-| Flying the cue | **Across:** bomb runs use the shared model's actual impact cue and ground track (fitted, agent, 2026-10-15). The heading error is `atan2(cross miss, max(horizontal throw, 1500 ft))`, multiplied by 0.6 for a plain run, or by `4 / max(cos(dive angle), 0.25)` for a rolled dive or pop-up. Before that gain, add one second of observed cross-error rate converted to angle at the current throw; this damps overshoot without altering the skill circle or gate. The correction is limited to 30 degrees. The input-only bank controller reads ground track for bomb attack runs, including their approach, so a nose/velocity offset does not leave a steady cue error. Rockets and guns keep their prior track-line trim. Bomb pop-ups start their pull 1,000 ft earlier than the previous 10,000 ft rule, allowing the velocity vector to build the launch angle. While rolling in, the wanted heading is still the aim's bearing. Bomb dives command a flight path 5 degrees above the target sight line during roll-in, allowing the low-G aircraft to roll out before its velocity-based cue stays short at the safety pull-out. The pull-out floor and skill gate are unchanged. **Along**: in a straight run, pop-up or dive the flight path is turned by three times the angle between the cue and a point short of the aim (600 ft; 1,500 ft in a dive, whose cue creeps faster), no more than 8 degrees over the line to the target, until the cue is that margin (plus 300 ft) short, then held, so the cue creeps across the aim; a cue that overshoots by the circle is flown again. While the cue is more than 3,000 ft short the pass flies its own line. A straight run's push that would ask the adapter for less than 0.3 G is flown wings level (a banked push turns the wrong way); a dive and a pop-up roll and pull instead. Level runs, laydowns, fast-high bomb runs and guided weapons hold their height and steer the cue (or the aim) across. A level run, laydown or fast-high bomb run does not use the trim: its cue lies 10,000 ft or more ahead, where the trim, learning through the adapter's lag, swung the cue 180 ft either side of the aim for a whole fast pass and met it 44 ft off at the release (nr-bombs, 2026-10-13). It points the cue instead: the track turns by 0.6 of the angle the cue's miss across subtends from the aircraft (the cue's range at least 1,500 ft, no more than 30 degrees), one first-order loop on the miss itself, so the drift of the wind and the pylon's offset are flown out without being learnt. In the battery's fast-high run (4 nm out at 450 kt, 57 ft off at the start) the cue is on the aim within 2 s and stays within 13 ft of it, within 2 ft from the sixth second on (fitted, agent) A gun run tracks: the flight path turns by three times the angle between the gun's ground cue and the burst's aim, the heading as above. A heavy's slow level run is held on its line the same way |
+| Flying the cue | **Across:** bomb runs use the shared model's actual impact cue and ground track (fitted, agent, 2026-10-15). The heading error is `atan2(cross miss, range)`, multiplied by 0.6 for a plain run, or by `4 / max(cos(dive angle), 0.25)` for a rolled dive or pop-up. Before that gain, add one second of observed cross-error rate converted to angle at the same range; this damps overshoot without altering the skill circle or gate. The correction is limited to 30 degrees. The input-only bank controller reads ground track for bomb attack runs, including their approach, so a nose/velocity offset does not leave a steady cue error. Rockets and guns keep their prior track-line trim. Bomb pop-ups start their pull 1,000 ft earlier than the previous 10,000 ft rule, allowing the velocity vector to build the launch angle. While rolling in, the wanted heading is still the aim's bearing. Bomb dives command a flight path 5 degrees above the target sight line during roll-in, allowing the low-G aircraft to roll out before its velocity-based cue stays short at the safety pull-out. The pull-out floor and skill gate are unchanged. **Along**: in a straight run, pop-up or dive the flight path is turned by three times the angle between the cue and a point short of the aim (600 ft; 1,500 ft in a dive, whose cue creeps faster), no more than 8 degrees over the line to the target, until the cue is that margin (plus 300 ft) short, then held, so the cue creeps across the aim; a cue that overshoots by the circle is flown again. While the cue is more than 3,000 ft short the pass flies its own line. A straight run's push that would ask the adapter for less than 0.3 G is flown wings level (a banked push turns the wrong way); a dive and a pop-up roll and pull instead. Level runs, laydowns, fast-high bomb runs and guided weapons hold their height and steer the cue (or the aim) across. A level run, laydown or fast-high bomb run does not use the trim: its cue lies 10,000 ft or more ahead, where the trim, learning through the adapter's lag, swung the cue 180 ft either side of the aim for a whole fast pass and met it 44 ft off at the release (nr-bombs, 2026-10-13). It points the cue instead: the track turns by 0.6 of the angle the cue's miss across subtends from the aircraft (over the range below, no more than 30 degrees), one first-order loop on the miss itself, so the drift of the wind and the pylon's offset are flown out without being learnt. In the battery's fast-high run (4 nm out at 450 kt, 57 ft off at the start) the cue is on the aim within 2 s and stays within 13 ft of it, within 2 ft from the sixth second on (fitted, agent) A gun run tracks: the flight path turns by three times the angle between the gun's ground cue and the burst's aim, the heading as above. A heavy's slow level run is held on its line the same way |
+| Update (LINEUP, 2026-12-21): the range of the cue's pointing | The range the miss is divided by is the horizontal throw while the aim lies within 5,000 ft beyond the cue, and the aim's horizontal distance less 5,000 ft while it lies farther, never under 1,500 ft (`cue_point_range_ft`). The miss is the aim's offset across the track, which grows with the aim's distance: divided by the throw alone it asked a run whose cue was far short of its aim for several times the turn it needed (about three times from 12 nm at 20,000 ft, more in a climb from low, where the throw is short), and the run S-turned through the whole approach. That was John's wavy AI line-up (his B-2 replay of 2026-12-19: bank swinging 20 to 50 degrees each way on full aileron, the asked heading swinging with it). Far out the track now turns onto the aim's line in one smooth capture; within 5,000 ft of the aim the pointing is the one the release gate was fitted on, unchanged. Measured in the driver (UKR column, skill 1, level Mk 82 runs from 12 nm at 20,000 ft, offsets 0 to 30,000 ft, six runs an aircraft): bank swings across 10 degrees each way before the release fell from 15 to 5 (B-2), 18 to 5 (B-52) and 14 to 5 (Tu-95), 5 to 5 (B-1B); the C-130's run (`ai-strike-heavy-level`) from 11 to none, its bank from 32 to 2 degrees; a capture from 30,000 ft off the line settles in 6 to 9 s with under 0.1 degree of overshoot (B-2, B-52 and Tu-95: 10 to 21 s and 2 to 5 degrees before); John's climbing B-2 (`ai-strike-lineup-climb`, to its release at 10,000 ft) from 20 swings to none, and from 30 to 6 when its run height is 20,000 ft (no release in 260 s either way). Every run still releases on its first pass, and the heavies' cue passes the aim within 10 ft of where it did; the A-4E, A-7 and F-16 level runs fly as before (no swings either way), and dives, pop-ups, rockets and gun runs are unchanged to the digit (their cue is near the aim). Not changed: the input-only adapter (a two-stage capture in it, a shallow fine bank with roll-out lead, was built and measured: it made no further difference with the cue fixed and cost first-pass releases, heavies and fighters, by slowing the late correction to a moving column's lead), and the exit's jink, whose 10 degree legs repeat while inside 10,000 ft, still reads as S-turns after the release (retail's exit, above) | fitted (agent), on John's request of 2026-12-21 |
+| Update (flat rudder turns, 2026-12-21): the fine corrections of a level bomb run | A committed level, laydown or fast-high run with an unguided bomb's cue makes its fine corrections as flat rudder turns, wings held level, and banks only for bigger ones (opinionated, T.O.R.E, John, 2026-12-21: real bombers made the final bomb-run corrections as small flat rudder turns rather than banking; a departure from retail, whose AI never uses the rudder in flight; the law and its numbers are fitted, agent). **What the rudder can do** (measured wings level in the driver at 20,000 ft and about 410 to 440 kt, and the same from the [lateral flight](lateral-flight.md) model's own numbers): the turn is linear in the pedal, full pedal holds about 5 degrees of slip and turns the flight path 3.7 degrees a second on the A-4E, A-7, F-16, B-2 and B-1B (weathercock 0.7 a second) and 6 degrees and 4.6 degrees a second on the B-52 and Tu-95 (0.4), building with a time constant of 0.8 to 1.0 s; the slip rolls the aircraft toward the turn about 1 degree of bank at half pedal unless the stick holds it off, and costs about 10 kt in 11 s at full pedal. **The law:** the rudder turns the path at the heading error over 0.6 s, up to full pedal, so its band, the error it turns out at full pedal, is about 2.2 degrees (2.7 for the B-52, Tu-95 and C-130). Inside the band the bank law is given no error and the stick holds the wings level, cancelling the slip's roll; between one and two bands the rudder's part fades out as the bank law's error grows to the whole error, so neither the bank nor the pedal jumps; beyond two bands the turn is the bank law's alone, as before. The pedal flies the rudder's turn less any turn the present bank makes beyond what the bank law asks (a roll-out still turning is met with opposite pedal), and drives the slip to the one that turn needs a second faster than the airframe would (slip read through the air, the wind's crab taken out). Not flown within 20% of the stall speed, below the terrain floor, while defending or gun tracking, or with an explicit bank; dives, pop-ups, rocket and gun runs, seeker and laser stores and every other AI motion, air-to-air included, keep the pedal centred. **Measured** (the LINEUP matrix: UKR column, level Mk 82 from 12 nm at 20,000 ft, offsets 0 to 30,000 ft, six runs each for the B-2, B-52, Tu-95 and B-1B, the A-4E, A-7 and F-16 level at four offsets, the C-130 and the climbs): the heavies' bank in the last 20 s before the release peaked at 20 to 25 degrees (the moving column's aim moves about 300 ft across 7 to 14 s before it) and now at 0.2 degrees; bank swings across 10 degrees each way before the release fell from 5 to none for each heavy, stick reversals from 11 to 17 an aircraft to 3, bank RMS in the last 60 s from 3.7 to 4.6 degrees to 0.03; the fighters' bank RMS in the last 10 s from about 1 degree to 0.02 to 0.12; the heading settles in 2.1 to 2.4 s (2.5 to 3.7 before); every run still releases on its first pass, and the cue passes the aim closer than before (mean across-track miss at its closest pass: B-1B 131 to 69 ft, B-2 66 to 32, B-52 70 to 56, Tu-95 61 to 34, fighters 23 to 18). The bomb misses move with each bomb's own scatter draw and are about as before (first bomb median: B-1B 391 to 254 ft, B-2 314 to 339, B-52 356 to 363, Tu-95 192 to 315, A-7 149 to 187, F-16 340 to 250). The climbing B-2 (`ai-strike-lineup-climb`) flies most of its climb slower than 1.2 times its stall speed, so it uses the rudder only in its first 8 s and otherwise keeps the bank law, unchanged. The pedal is the flight model's own rudder, so it is drawn on the aircraft's rudder and carried by snapshots, the wire and recordings as any rudder is (`ai-strike-flat-rudder`) |
+| Update (light rudder, 2026-12-21): the other attack runs' fine corrections | The other attack runs make their fine corrections on the rudder too, lightly (opinionated, T.O.R.E, John, 2026-12-21: "yes lightly, and within reason"; he expects the rudder to matter only within about 5 to 8 degrees of the wanted heading; the law and its numbers are fitted, agent). **One law, a parameter set per use** (`fine_turn`, `RudderLaw`, `FineRudder` in `tore_sim::ai::steering_adapter`): the flat turn above with a share of full pedal (the band scales with it, and the pedal never passes it), a reach the rudder never acts beyond, and either wings level (inside the band the bank law gets none of the error) or trim only (the bank law, or the roll and pull, keeps the whole error and the rudder adds its turn). The level bomb run keeps its flat turns unchanged (full pedal, wings level, no reach). **Light level** (half pedal, wings level, reach 5 degrees: a band of about 1.1 degrees, 1.35 for the B-52, Tu-95 and C-130, gone by twice that): a straight bomb or rocket run's cue on the bank law, not while it pushes (a push holds the nose where it is, and the pedal with it), and a laser, JDAM or seeker store's run. **Light trim** (half pedal, trim only, reach 5 degrees): a rocket dive's or pop-up's cue once rolled in, and a gun run's tracking once rolled in, both flown by the roll and pull. Its error is the flight path's (the ground track), as the roll and pull's own is; it reads the error across the path, so a steep dive's heading band widens by the path's cosine (never past the reach); and its share fades out as the wings bank from 15 to 30 degrees, since a banked pedal also turns the path in pitch and moves the cue along the track. **Off:** a bomb's dive or pop-up (its cue's pointing already turns the track four times the miss's angle over the dive's cosine, and the rudder's added turn overshot it: at half pedal 16 of the 21 dive runs it changed missed farther, 21 ft more on the mean, at 0.3 of the pedal no change either way), every roll-in, approach, pull and pull-out, an unguided store's level run before its cue exists, and, as before, air-to-air gun tracking and every other AI motion. The flat turn's gates hold for every use (1.2 times stall, terrain floor, defence, gun tracking, an explicit bank, the ground). **Measured** against 025b0abc (254 driver runs on the UKR column: straight, pop-up and dive Mk 82 and LAU-61 runs by the A-4E, A-7 and F-16 at offsets 0 to 3,000 ft and skills 1 to 3; GAU-8, M61, GSh-30 and Mk 12 gun runs by the A-10, F-16, Su-25 and A-4E at every skill and offsets 0 to 2,000 ft; F-16 and Su-25 GBU-10, F-16 GBU-30, B-2 Paveway and A-10, F-16 and F-111 Maverick runs at offsets 0 to 5,000 ft; misses compared run by run, as each bomb's scatter draw is the pass's own): straight rockets released on the first pass in 18 of 18 runs, 8 before (from 1,500 and 3,000 ft off the line the cue never settled into the circle); their bank RMS in the last 6 s fell from 8.7 degrees to 0, the cue's miss across the track at the release from 36 to 14 ft. Straight bombs: bank RMS in the last 15 s from 0.7 degrees to 0, misses as before (2.3 ft more on the mean, 18 farther and 17 nearer). Rocket dives: the first rocket 28 ft nearer on the mean (16 of 18 nearer), the cue across the track at the release 48 to 28 ft. Rocket pop-ups: 18 of 18 on the first pass (17 before), stick reversals in the last 6 s from 21 to 0, the first rocket 8 ft nearer (13 of 17 nearer); the burst opens farther out and fires fewer rockets (36 in all, 47 before). Gun runs: from 3 s before the first burst to the last the bank weaved across 5 degrees each way 61 times, up to 16 degrees, and now not at all and within 2.5 degrees; heading error RMS 0.49 to 0.06 degrees; hits 582 to 587, kills 8 to 10. Guided and seeker runs: the same kills (laser 6 of 6, JDAM 3 of 3, Paveway 3 of 3, Mavericks 19 of 24), misses within a fifth of a foot. The pedal's share hardly mattered between 0.3 and 0.75; half keeps the slip, and the speed it costs, small. Level bomb runs, bomb dives and bomb pop-ups fly exactly as before (`ai-strike-rudder-strafe`, `ai-strike-rudder-rockets`) |
+| Update (the rudder in flight, 2026-12-21): outside the attack | Since the same day the AI also uses the rudder outside the attack runs ([the rudder in flight](ai.md#the-rudder-in-flight-2026-12-21); opinionated, T.O.R.E, John, 2026-12-21; fitted, agent): air-to-air gun tracking, general flight away from a fight (coordination and heading corrections within about 1 to 2 degrees) and the landing. An attack steer keeps exactly the uses above (a bomb's dive and pop-up still centred); a striker's legs to and from the target fly the general-flight rudder like any AI aircraft. Of the 75 `ai-strike-*` scenarios on 4090aaa5 and with it, 66 are byte-identical and 9 changed where the flight to the target differs (the B-52, Tu-160 and Tu-26 Quick Mission wings, the F-111 and Tu-26 anti-ship runs, the defended and stealth SA-6 and 2S6 runs and the B-52 jammer); all 75 pass, with the same impacts in the anti-ship, defended and stealth runs and the Quick Mission wings' bombs falling as their own scatter draws do (median miss B-52 317 to 391 ft, Tu-160 125 to 145, Tu-26 464 to 457) |
 | Release | When the host's shared release test passes (the cue, a bomb's mean path to the terrain in CCIP, the pipper's own point, or brought down to the aim point's ground in LVL, within the gate of the aim, 10% of R and at least 10 ft, or a guided weapon's reach), or (ST-T2) when an unguided cue that sweeps by faster than the gate can catch it has passed its closest point to the aim, that closest point lies inside John's circle around the aim, and the cue there lies inside John's circle around the led target (the ring's outer edge 2R for a ring draw), give or take the gate. The closest point is solved inside the tick (nr-cue, John's answer 12 of 2026-10-13; fitted, agent): between two ticks the cue's position against the aim is a straight line, so the time and distance of its closest approach are exact, the two tests are made at that moment rather than on the tick's samples, and the answer is the same at any tick rate and wherever the ticks fall on the cue's path (the earlier test read the sample before the closest point and flipped on one tick: 125.2 ft off on one sample, 128.3 ft on the next, with a 126 ft circle). A closest point is counted in exactly one tick, and the store leaves at the end of that tick (at most one tick, 8.3 ms or about 6.6 ft of a 470 kt cue, after the true closest point). The first sample counts as a possible closest point, so a cue that first appears inside the circle and opens is released as before. A cue that is still wandering (a dive's rockets) is released at the first closest point whose cue lies inside the ring, not as it opens again afterwards, so rockets in a dive or pop-up may leave up to a second later than before, with the cue about 4 ft nearer the target; in the pass's final or a pop-up's pull, with the cue inside the store's zone 1 range, above the floor for a bomb's dive or level release (a level run may be 200 ft under it where the ground under it rises), and not while the sight warns LOW or FRAG. One trigger call a pass (a pack leaves whole); rockets fire one at the record's cadence while the cue stays inside the circle, at most 8. Seeker missiles fire on the lock (inside zone 1 from the mount, within 10,000 ft or half the zone-1 maximum, an emitting target for a HARM, one guided round at a time) through the AI's own missile release, observed on the ground target |
 | Gun bursts | The run is flown onto the target (and its lead): the flight path turns by three times the angle between the gun's ground cue (the round path of the gunsight, followed to the ground) and it. A burst opens when the cue lies within the pilot's fine-tracking reach of the target, 1 degree (at least 25 ft) at the slant range, and inside the gun's reach, and fires at the gun's own cadence for the AI gun employment's 0.5 s burst while the cue stays within that reach, then recovers 0.5 s ([AI guns](ai-gun-employment.md)). **The rounds walk in** (John, 2026-10-12: "gun bursts should lead into the target and Ace just has fewer lead time"): each burst has its seeded draw (the skill circle, 90% inside `R`, 10% in the ring to `2R`), folded to lie short of the target along the track, and its rounds leave from that start point; the aim then walks in a straight line onto the target (and its lead) over the skill's walk-in time, 0.1 s for an Ace, 0.2 s experienced, 0.3 s average and 0.4 s for a Novice, and the rest of the burst lands on the target. The gunner lays each round on that walked aim by turning the barrel's line by the angle from the cue to the target, held to the same 1 degree, plus the angle from the target to the walked aim. Rounds leave from the gun's mount as every AI gun round does; there is no air target to track. Opinionated (John for the walk-in and its dependence on skill, agent for the times, the 1 degree reach and the fold short of the target) |
 | Dive pull-out (ST-T2) | A dive pulls out where its pull-out at the present speed and the AI's G limit (radius V² / (g (G - 1)), plus 1 s of sink) bottoms out 1,000 ft over the ground, never below retail's 2,000 ft; retail's max(2R, 2,000 ft) is replaced, its turn radius being far tighter than the aircraft flies (opinionated, agent). While diving, the terrain floor is that plan instead of the general one (whose glide-slope term held ST-T's dives to about 50 degrees): the planned dive exception John allowed |
-| Laydown height (ST-T2) | The lowest 50 ft step from 500 ft at which a level release at the present speed clears the sight's LOW rule (the fall lasts the fuze's arming time, with 20% margin) and its FRAG rule (the aircraft, flying on level, is beyond the fragments' reach when the bomb bursts, with 10% margin). Fall time and travel use the shared [bomb flight model](air-to-ground.md#bomb-motion) with the store's body and the target's elevation. Skill offsets and release tolerances are unchanged. |
+| Laydown height (ST-T2) | The lowest 50 ft step from 500 ft at which a level release at the present speed clears the sight's LOW rule (the fall lasts the fuze's arming time, with 20% margin) and its FRAG rule (the aircraft, flying on level, is beyond the fragments' reach when the bomb bursts, with 10% margin). Fall time and travel use the shared [bomb flight model](air-to-ground.md#bomb-motion) with the store's body and the target's elevation. Since BMB-AI2 (2026-11-16) the height is held over the highest ground in the last 8,000 ft of the run-in to the aim, not only over the target: raised where that ground is higher than the target's, never lowered (see [BMB-AI2](#bmb-ai2-laydown-over-rising-ground-2026-11-16)). Skill offsets and release tolerances are unchanged. |
 | Strafe end | Cease fire and break off at 2,000 ft slant to the target, 500 ft above the ground, the target no longer ahead, or the gun empty. A gun run's terrain floor is the planned pull-out with a 200 ft clearance (a bomb dive's is 1,000 ft), so the run can keep the gun on the target down to the break-off height (fitted, agent, ST-G) |
 | Exit | Retail's: a jink of four 3 s legs at maximum speed (12 degrees up, 10 degrees to the side the draw picks) inside 10,000 ft, then 10 degrees up at maximum speed, levelling 2,000 ft over the altitude the strike began at (a dive's exit climbs back to the dive's height), turning back at max(30,000 ft, 2R) (a heavy at 50,000 ft). A target that dies before the pass releases is not followed by the exit: the next target is chosen at once ([Egress, re-attack and going home](#egress-re-attack-and-going-home); John, 2026-10-28) |
 | Defend | A B47 defence (missile or gunfire) or a fighter inside 5 nm within 45 degrees of its nose hands the flying back, except inside the 5 s committed-to-release window, where it waits for the release ([Egress, re-attack and going home](#egress-re-attack-and-going-home); John, 2026-10-28). Once no warning has sounded for 10 s it resumes at ingress if [safe](#egress-re-attack-and-going-home) (the safe test as written, confirmed by John on 2026-10-11); if not, it egresses to the exit distance and resumes only if safe by then, else goes home |
@@ -1338,7 +1370,7 @@ AC-130 circle and mount arcs, how retail gives the AI a ground target, Alt+F,
 Alt+E, Alt+R and Alt+W receiver behaviour, HARM and missile release gates, skill
 (retail strikes ignore it), AI guided bombs with no designator (they glide at
 -20 degrees below 293 ft/s) and retail's Quick Mission strike wings.
-| Whether heavy burst spacing from the record gives a sensible stick on the first imported heavy | The record's spacing | Test when a heavy with bombs is imported |
+| Whether heavy burst spacing from the record gives a sensible stick on the first imported heavy | The record's spacing | Tested on the B-2 (B2-9, 2026-11-15): a quarter second a Mk 82, a stick of eight about 900 ft long at 300 kt, impacts 100 to 700 ft from the aim; there was no stick code, now there is. Whether eight is the right count, and centring, are John's |
 
 ## Confirm with John
 
@@ -1396,6 +1428,22 @@ and is open to change.
     fuel schedule. Open: whether a helicopter should fly home to a pad in a
     hover (slice H2 builds the landing).
 
+14. **Rudder on attack runs (2026-12-21).** Answered (John, 2026-12-21):
+    the `ai-strike-heavy-level` stick allowance's re-baseline for the flat
+    rudder turns is approved; the flat turns' 1.2 times stall gate stays; and
+    the other attack runs get the rudder too, "yes lightly, and within
+    reason" (the light rudder update in
+    [How the AI flies a pass](#how-the-ai-flies-a-pass)). Open: a bomb's dive
+    and pop-up keep the pedal centred, since at half pedal they missed farther
+    and at less they gained nothing measurable. Say if they should use it
+    anyway.
+
+15. **Wind knowledge (opinionated, T.O.R.E, John, 2026-12-22).** Should
+    older aircraft estimate wind less accurately? All currently use the
+    [same wind information](#skill-and-release-precision). Answered (John,
+    2026-12-22): older aircraft's bombing computers know the wind too, for
+    now; every release computer uses the true wind at the aircraft.
+
 ## Source notes
 
 - Retail evidence: the AI scripts and records summarised in [AI
@@ -1436,6 +1484,36 @@ and is open to change.
   ST-RA replay, ST-B baseline, ST-A acceptance. The evidence will be a baseline
   at `docs/baselines/ai-strike.md` when the round is accepted.
 
+## Bay doors (BMB-AI, 2026-11-16)
+
+Implementation, slice BMB-AI (agent decision on the coordinator's first pass of 2026-11-15). Until
+now an AI aircraft let its bombs go out of a shut belly: the shared release reads no door state, so
+an AI F-22, F-117, B-2 or B-52 released with its doors drawn shut, and its stores (which are not drawn
+while the doors are shut) never showed. A player sees the same bay open before a release, hold,
+and close; the AI now does the same.
+
+| Rule | Label |
+| --- | --- |
+| A store that hangs in a weapon bay (`StationSpec::bay`: not internal, a bay rack location) leaves only with the doors at 0.95 or more (`combat::bays::DOORS_READY`, the human's `bay_ready`) | spec-derived (the player's rule, [stores on pylons](stores-on-pylons.md)) |
+| A strike asks for the doors 1.5 s before its computed release point (`BAY_LEAD_S`, from the release estimate), while a due release waits for them, and through a stick | fitted (agent) |
+| A bay missile in the weapon service (the F-22's AIM-120, AIM-9): the doors are asked for from 1.5 s (6 quarter seconds) before its tracking delay ends and while it fires; the service holds the shot a tick at a time (`Withheld`) until they are open | fitted (agent) |
+| After a store leaves a bay the doors stay open 1 s (`DOORS_HOLD_TICKS`, 120 ticks) and close in the second after | spec-derived (the player's hold) |
+| The doors are the aircraft's own `State::bay`, moved by the same switch a human's open-bay key sets, so the drawn doors, the snapshot's door device (every client) and a replay's recorded device follow with no new bytes | spec-derived |
+| An aircraft with no bay never waits: its `OwnState::bay_doors` reads 1 | fitted (agent) |
+
+Not changed: a pylon store is released as before (a pylon aircraft never asks for doors); the B-2
+still empties one bay at a time. The open-bay radar term (`docs/radar.md`) reads `State::bay`, so it
+follows the AI's doors wherever it is read (the RCS page); the combat rows other radars read still carry
+no gear, flap or bay deployment, a decision John has not made, so a SAM site does not see an AI's open
+bay yet.
+
+Evidence: unit tests `a_bays_bomb_waits_for_the_doors_and_the_strike_asks_for_them` (strike) and
+`a_missile_in_a_bay_waits_for_the_doors_and_the_controller_asks_for_them` (controller); every RELEASE line
+of the AI strike driver now carries `bay=` and the run prints `BAY` lines when the doors open and shut
+(`ai-strike-f117`, `ai-strike-b2-stick`, `ai-strike-b2-paveway`: each release at bay 0.95 or more, the
+doors open before the first release and shut 1.5 to 6 s after the last); `net-a2g-stores-f117` and
+`net-ai-strike-handback-f117` read the doors on a second client.
+
 ## Defensive store jettison
 
 John requested AI defensive jettison on 2026-10-15. The shared
@@ -1444,3 +1522,492 @@ merge range, skill-dependent strike-load retention and inert recording behavior.
 Since John's 2026-10-20 revision a fight drops only the tanks; the
 air-to-ground load goes only when the pilot must save the aircraft (damaged or
 short of fuel going home, or losing a close defensive fight).
+
+## BMB-AI2: laydown over rising ground (2026-11-16)
+
+**Fitted**, agent decision, asked for by John through the bomber program. Row for the laydown pass (a drag bomb, the
+[laydown height](#numbers) row above):
+
+| Rule | Value | Why |
+| --- | --- | --- |
+| The laydown's hold height is the highest ground on the last `LAYDOWN_LEAD_FT` (8,000 ft) of the line from the aircraft to the aim, read at 33 points, plus the fitted laydown height; never below the old height over the target | `strike::laydown_ground_ft`, `LAYDOWN_TERRAIN_SAMPLES` = 32 | The height was fitted over the target's own elevation, so a run in over higher ground flew nearer it than the fit allows. Flat ground, a lower run-in and a host with no terrain query keep the old height exactly. |
+
+**The F111-9 diagnosis was not confirmed.** F111-9 (and the coordinator's note on it) read the loss of the AI F-111F
+quick-wing pair at the Ukraine factory (`--a2g-run UKR QUFACT --pilot ai --aircraft f111 --quick-wing`) as a laydown
+over a 730 ft rise. The ground there is flat: `--terrain-map` reads 0 ft for 12,000 ft round the target, the
+striker's lowest height above the ground is 826 ft, and the sampled ground under the run-in is 0 ft. The 731 ft
+in the `IMPACT` lines is the height the bombs burst at in the air, not ground. What the trace shows
+(`.local/m3-aircraft/checks/BMB-AI2/`): the lead releases six retarded Mk 82 at 50.38 s at 826 ft, level, 404 kt;
+the pack arms 2.8 s later (the fuze's arming time), when it has fallen only about 95 ft and is 190 ft behind the
+lead; the Mk 82's proximity fuze (300 ft, plus the aircraft's 28 ft) fires on the **wingman**, 450 ft behind the lead
+and 330 ft from the bombs; the blast destroys both aircraft (`HURT hp=0/125`, `LOST`). It is the shared laydown
+sight rules, which clear the aircraft of the burst on the ground and not of an armed pack in the air, meeting a
+two-ship trail. The single-ship pass at the same factory, and the quick wing at the column (`QUCOL`, released at
+1,308 ft in a 5 degree dive, the pack 300 ft or more below the wingman at arming), are clean. **Open, for John:** a
+release rule for a trailing wingman or a larger trail for a laydown pair; nothing is changed for it here, and the
+F-111F quick-wing scenario at the factory is not added because it fails by design.
+
+The F-111F also never gets down to the laydown height the rule asks for (534 ft over the factory, flown at 826 ft):
+some floor on the AI's height holds it. Not traced.
+
+
+## Update SAM-3 (2026-11-16): stealth against threat rings
+
+John asked on 2026-11-16 for "AI stealth aircraft taking advantage of stealth". SAM-1 (2026-11-15) made a surface radar
+detect an aircraft at the record's range times the square root of its signature over 100, and left one thing open: the
+AI's threat rings were still full-size for every aircraft, so an AI B-2 or F-117 planned its attack round a ring its own
+signature does not make. Every row below is an agent decision (fitted) unless marked. Nothing here is a retail value.
+
+**What changed.** A radar-guided threat's ring is now sized for the aircraft that is planning. It is the smaller of the
+site's engagement reach and the range its radar would detect that aircraft at, plus the same 2,000 ft margin as before.
+Every place that sized a ring reads one function, so a ring can never drift from the radar model.
+
+| Rule | Value | Label |
+| --- | --- | --- |
+| The detection range | The SAM-1 range law itself (`sensors::surface::planned_range_ft`, which calls `detection::effective_range_ft`, the function `Receiver::range_ft` reaches through `radar_ranges_ft`): the record's band (`zone0` maximum, its range against a signature-100 aircraft) times `sqrt(effective signature / 100)`, never above the band | spec-derived (SAM-1) |
+| The signature | `SignatureProfile::worst_effective_radar`: the PT radar signature plus external stores (3 per store and 2 per 1,000 lb), times the **largest** aspect weight (the belly's 4), times the configuration factor. The planned configuration is clean: gear and flaps up, bays shut. Computed from the aircraft's own combat row every step (`sensors::surface::PlannedEcho::of`) | decision, agent |
+| Why the worst aspect, not the planned leg's | A ring is a circle round a site, and the leg is only known for the release point. The worst aspect is the most any site can see of the aircraft from any direction at any bank, so the ring is never smaller than the real detection range. The cost is that it errs large: a signature-1 aircraft is planned against 0.2 of the band (the belly), where nose-on a site sees it at 0.1 and abeam at 0.141 | decision, agent; the leg-aware version is open (below) |
+| The release point | A store that hangs in a bay is released with the doors open, so for that store the release point, the turn away after it and the cover of the target are judged by the open-bay signature (the bay term 1.5, so the range 1.2247 times larger). The doors open 1.5 s before the release, farther out along the same line, inside the 2,000 ft margin, so the doors open outside the open-bay ring. A pylon store is judged clean | decision, agent |
+| The engagement envelope | The ring is `min(reach, detection)`, never larger. A radar gun that fires at 7,500 ft and sees at 60,000 keeps its 7,500 ft: stealth does not shorten a gun's reach, only what its radar sees | decision, agent |
+| What does not shrink | An infrared SAM, a shoulder-fired team, a gun aimed by eye, a flak barrage and a unit with any such weapon among its radar ones (`DefenseFacts::missile_band_ft` and `gun_band_ft` are 0 unless every missile, or every gun, the unit fires is radar-directed). Stealth does nothing against what finds the aircraft by heat or by eye | decision, agent |
+| A signature-100 aircraft | Exactly the rings it had. An aircraft whose worst-aspect signature is 100 or more (a PT signature of 25 or more, clean) is detected at the whole band, and a ring whose aircraft is seen at the whole band keeps its reach, even where the record's band is shorter than that reach. A zero or missing signature (a record the host has not described) is planned at full size, never as an invisible aircraft | proven by construction (`PlannedEcho::ring_reach_ft`), tested |
+| Not modelled | Look-down clutter, the terrain line of sight and the record's altitude band (all only shrink a real detection, so leaving them out leaves the ring large), the radar horizon (the aircraft radars have none) and jamming. **Jamming is SAM-2's:** `PlannedEcho::jamming_factor` is the one function where a live jammer shrinks every ring's detection range (it returns 1 today) | decision, agent |
+
+**Every place that sizes a ring.** All of them read the aircraft's own `GroundPicture::echo`, which the host sets from its
+combat row before each mission step (`AiActor::set_radar_echo`, set where the strike inputs are set):
+
+| Place | What it decides |
+| --- | --- |
+| `helicopter_threat::known_rings`, `rings_before_shot` | A helicopter's rings: its pop-up and stand-off attack, its hold-off, the known-shooter test of its break, and the rings it flies round. Only an aircraft with a radar signature below 25 changes, which no helicopter in the roster has: their rings are the old ones |
+| `helicopter_threat::jet_rings_bay`, `strike_standoff::plan_release` | A fixed-wing striker's stand-off release (the "Stand-off reach" section above): whether a defence covers the target, whether its usual release and its turn away stand outside every ring, and how far out the plan goes. A bay store uses the open-bay ring |
+| `ThreatPicture::level_for`, `GroundPicture::threat_level` | The perceived threat level (Clear, Guns, Missiles) at the target and release points. A radar site threatens a point only out to where it would see this aircraft, so the heavy's release floor and the pass choice follow it. This uses the clean signature: the store is chosen after the level |
+| `Strike::safe` and `strike_takeover::begin_stand_off` | A takeover's safe test, and how far out it stands off |
+| `family_gunship::hold_off_radius` | The AC-130's hold-off radius |
+| `AiActor::defense_viewpoint` | Which site a helicopter takes its break from |
+| `AiActor::home_detour` (`threat_route`) | A helicopter's way home round the rings: the mission's route planning |
+
+Not changed: the helicopter's ambush ring (a fixed 3 nm, no site is known), retail's own threat geometry (20,000 ft, 30
+miles, 100 degrees: those are retail's, not rings), the SEAD ranking by class, and the surface units' own rules.
+
+**Numbers.** Ring radius with the 2,000 ft margin, by PT radar signature and site (a site's reach is its launch zone
+maximum, its band is `zone0`):
+
+| Site (reach / band, ft) | Signature 100 or 25 up | F-22A (10) | B-2, F-117 (1) | B-2, F-117 with a bay open |
+| --- | ---: | ---: | ---: | ---: |
+| SA-2 (95,000 / 150,000) | 97,000 | 96,868 | 32,000 | 38,742 |
+| SA-6 (75,000 / 80,000) | 77,000 | 52,596 | 18,000 | 21,596 |
+| SA-3 (54,000 / 100,000) | 56,000 | 56,000 | 22,000 | 26,495 |
+| SA-15 (36,000 / 80,000) | 38,000 | 38,000 | 18,000 | 21,596 |
+| 2S6 and SA-19 (24,000 / 60,000) | 26,000 | 26,000 | 14,000 | 16,697 |
+| ZSU-23 (7,500 / 60,000) | 9,500 | 9,500 | 9,500 | 9,500 |
+
+**Which aircraft change.** The PT radar signatures below 100 in the roster are the B-2 and F-117 (1), the F-22A (10), the
+B-1B (40), the F-22N and the Rafale C (50) and the X-31 (80). With the worst aspect only the first three leave the
+full-size ring (a clean signature under 25): the B-1B, F-22N, Rafale and X-31 read 160, 200, 200 and 320 at the worst
+aspect, so their rings are exactly as before, even though SAM-1 shows an SA-6 the Rafale at 9.3 nm nose-on. The A-4E and
+the Phantoms (120), the transports (200 to 300) and the helicopters (400) never shrink. Every other record reads 100.
+
+**What it does in a run** (`--a2g-run UKR QUCOL --pilot ai`, one SA-6 left standing, an AGM-65G, 14 nm out, in
+`ai-strike-stealth-sa6`; baseline log comparison in the SAM-3 checks):
+
+- A B-52 and an F-15E (signature 100) see the SA-6's whole 77,000 ft ring: no release outside it exists inside the
+  store's 30,000 ft zone, they plan nothing, and are shot down without a release, as before.
+- An F-117 releases at the usual 29,562 ft out and flies right over the SA-6 (nearest 1,618 ft) without being hit, as
+  before: SAM-1 hides it, and its fast high pass (551 kt, a wide turn away) finds no safe release inside the store's
+  30,000 ft zone, so it flies as it did.
+- A B-2 now plans a stand-off release, which it could not under the full ring: it releases at 28,289 ft, turns away
+  instead of flying over the SA-6 (nearest 28,649 ft), and lives. Before, it released at the same range and flew over
+  the SA-6 because it had no plan to turn away on.
+- With the SA-6 8,000 ft short of the target (`ai-strike-stealth-b2-bay`) the B-2's usual release (28,289 ft out) is
+  20,289 ft from the SA-6: outside the 18,000 ft ring its closed bay makes and inside the 21,596 ft ring its open doors
+  make. It plans 32,000 ft out instead, opens the doors 28,167 ft from the SA-6, releases from 23,995 ft and lives
+  (before it released from 28,289 ft and overflew the site).
+
+**Determinism and versions.** No new random draw, no new tick order. Two fields join `DefenseFacts` and one
+(`GroundPicture::echo`) joins the picture's checkpoint, so a checkpoint written before this change does not read:
+`SIMULATION_VERSION` (12) and `PROTOCOL_VERSION` (84) are unreleased and cover it, and neither moved. The wire is
+unchanged.
+
+**Open, for John.**
+
+- The aspect is the worst case, which errs on the safe side; following the planned leg (the aspect the site sees along
+  it) would let a signature-1 aircraft pass nearer, and would let the B-1B, Rafale and X-31 shrink too.
+  A broadside (2x) aspect would also shrink the B-1B (0.89 of the band) and leave the Rafale and the X-31 whole.
+- No pass is changed beyond the ring sizes and the bay-open release point. The F-117's fast high pass finds no plan under
+  an SA-6 and flies over it on SAM-1's stealth, which is fine against one site and a risk against two.
+
+## Update SAM-2 (2026-11-16): self-protection jammers
+
+John asked on 2026-11-16 for "a pass at jammers" (with AI work named in the same request). Every AI
+aircraft, striker or fighter, now runs its jammer. The rule is agent-authored gameplay tuning, not a retail
+value; the model and its numbers are in the
+[radar guide](../radar.md#update-sam-2-2026-11-16-live-jammers-and-aircraft-configuration-on-the-radar-rows).
+
+- **When.** An aircraft whose jammer works (installed, reviewed, with the radar-deception mode, undamaged,
+  engine running, airborne) jams while a hostile radar weapon locks it, a radar-guided missile guides on it,
+  or it is inside the clean detection ring of a hostile radar that is emitting, in its line of sight and
+  within its warning receiver's 50 nmi. Otherwise off, because a jammer is a bearing strobe on every
+  receiver within 50 nmi. Reviewed every quarter second on the host, after the AI's step and before the
+  surface's.
+- **What it means for a strike.** A B-52 running at defended targets jams from the moment it crosses a
+  SAM's ring for its own signature (an SA-6's 13.2 nmi for the loaded B-52), and the sites see it only where
+  its return beats the noise. A B-2 jams only inside its own small ring (2.5 nmi against an SA-2). The
+  Tu-95's and Tu-26's records have no radar-deception mode and never jam, nor does the F-117, which carries
+  no jammer.
+- **Unchanged.** Pass choice, threat level, routing (SAM-3 sizes the rings for planning) and the defence
+  phases; the AI's hit-time ECM deception roll; escort and stand-off jamming, home-on-jam and false targets
+  stay out of scope.
+- **Driver line.** `--a2g-run --pilot ai` prints `ai-strike: JAMMER t=.. state=on|off locked= guided=
+  threat= rings=distance/ring,...` (nautical miles, nearest first) whenever the striker's jammer switches;
+  `ai-strike-b52-jammer` checks the switch happens inside a ring and never off inside one.
+
+## Update RADAR-MERGE (2026-11-17): jammed threat rings
+
+The radar integration round wired SAM-2's live jammers into SAM-3's rings. An AI aircraft jams inside a hostile radar's
+clean detection range (SAM-2's rule), so once inside its ring that radar sees it only at the range it burns through the
+jammer. The ring a jamming aircraft plans with is now that jammed range (the smaller of it and the site's reach, plus the
+2,000 ft margin). Agent decision, fitted; the law and its test are in the
+[radar guide](../radar.md#update-radar-merge-2026-11-17-jammed-threat-rings).
+
+| Rule | Value | Label |
+| --- | --- | --- |
+| Who plans jammed | An aircraft whose combat row carries a working radar jammer: installed, reviewed, undamaged, with the radar-deception mode and a strength above 0. Others keep SAM-3's clean rings | decision, agent |
+| The jammed range | Where the live surface receiver's range against the aircraft, with its own jammer on, equals the distance: the same burn-through law (`sensors::surface::self_jammed_range_ft`), at the worst aspect, clean configuration (an open bay for a bay store's release point, as SAM-3) | spec-derived (SAM-2's law); decision, agent (planning with it) |
+| Every ring site | Unchanged list (the SAM-3 table above): they all read `PlannedEcho::detection_ft`, which now gives the jammed range | decision, agent |
+
+**Ring sizes, worst aspect, clean, before / after (feet):**
+
+| Aircraft | SA-6 (75,000 / 80,000) | SA-2 (95,000 / 150,000) |
+| --- | ---: | ---: |
+| B-52 | 77,000 / 77,000 | 97,000 / 97,000 |
+| F-15E | 77,000 / 77,000 | 97,000 / 97,000 |
+| B-1B | 77,000 / 55,996 | 97,000 / 77,895 |
+| B-2 | 18,000 / 10,537 | 32,000 / 14,000 |
+| F-22A | 52,596 / 24,612 | 96,868 / 39,947 |
+| F-22N | 77,000 / 52,563 | 97,000 / 86,853 |
+| Rafale C | 77,000 / 62,369 | 97,000 / 86,853 |
+| X-31 | 77,000 / 77,000 | 97,000 / 97,000 |
+
+The B-52 and F-15E keep their rings: at the belly their echo beats the jammer's noise out to the SA-6's whole band, and the
+SA-2 sees them jammed at 120,000 ft, beyond its 95,000 ft reach. The F-117 has no jammer. In the battery's seed-1 layout the
+SA-6's launch reach is 67,500 ft, so a full ring there reads 69,500 ft and the B-1B's jammed one 55,996.
+
+**What changes in flight.** The B-1B, B-2, F-22A, F-22N and Rafale plan nearer to radar SAM sites: a stand-off release, the
+turn away, the threat level and a helicopter-style hold-off all use the smaller rings. The B-2 of `ai-strike-stealth-sa6`
+plans with 10,537 ft and still releases its AGM-65G 28,289 ft out. `ai-strike-stealth-b2-bay` starts its B-2 with the ECM
+failed (`--ecm-failed`), keeping SAM-3's clean open-bay test; `ai-strike-jammer-rings` shows the B-1B's ring held to
+55,996 ft and the F-15E's whole.
+
+Update (RADAR-MERGE, 2026-11-17) to the SAM-3 "Not modelled" row above ("Jamming is SAM-2's ... returns 1 today"): wired,
+see this section. To "Which aircraft change": with a working jammer the B-1B, F-22N and Rafale now leave the full-size SA-6
+ring too.
+
+## Update SA6-ABORT (2026-12-19): defended targets
+
+**T.O.R.E opinionated change requested by John on 2026-12-19** ("Same for the issues found against SA-6s. This should
+be 0.2.3 let's go ahead and address it"), from the SAM-3 review: a B-52 or an F-15E with an AGM-65G against a target
+an SA-6 stands 4,000 ft beyond planned no stand-off (the SA-6's ring for a signature-100 aircraft, 69,500 ft in the
+battery layout, outreaches the store's 30,000 ft zone) and was shot down without a release. The rule below is John's
+request; every detail is an agent decision (labelled).
+
+**Retail.** Retail FA's AI reads no threat rings and plans no stand-off: its only threat geometry is the evade test
+(20,000 ft, 30 miles, 100 degrees, [ST-R](../formats/ai.md#strike-maneuvers-steering-frame-and-orbit)), so a retail
+striker flies its pass into an SA-6's reach. The manual's Wild Weasel mission (p. 169) is the only SAM tactic it names.
+No retail evidence was found for an AI that breaks off a defended attack, so nothing here is retail. The nearest earlier
+decision is John's helicopter rule of 2026-10-12: "a SAM whose ring covers every firing point blocks the attack"
+([Helicopter threat awareness](#helicopter-threat-awareness)).
+
+**What the B-52 and F-15E did before** (`ai-strike-stealth-sa6`, base f83f08a9): the B-52 has no list that shows the
+SA-6 and never knew it (three `SHOT ... known=no`): it flew in, defended from 41 s, was hit twice, jettisoned its
+twelve AGM-65G, turned for home and was shot down at 138 s at the ring's edge (69,431 ft from the site). The F-15E saw
+the SA-6 on its A-G radar at 36 s, 53,098 ft from it and already inside the ring, made no plan, flew on, was shot at
+40 and 55 s and was lost at 67 s, 25,201 ft from the site. Neither released.
+
+**The candidates** (the coordinator's order), and why the last one:
+
+| Candidate | Outcome |
+| --- | --- |
+| (a) Plan with the jammed ring, as the B-2 does | No help: both jam, but at the worst aspect their echo beats the jammer's noise out to the SA-6's whole band, so their jammed ring is the clean one ([RADAR-MERGE](#update-radar-merge-2026-11-17-jammed-threat-rings)) |
+| (b) Take the SAM first (SEAD on the way in) | Neither carries a store that reaches the SA-6 from outside its ring; a HARM carrier already takes the radars first ([SEAD](#sead)) |
+| (c) A low-level, terrain-masked ingress | The SA-6 sees nothing under 500 ft above it, but the planner has no low ingress for fixed-wing strikers, its rings ignore height, and heavies bomb from 5,000 ft up (John, 2026-10-11). A new pass type: a question for John, not this fix |
+| (d) Abort cleanly rather than enter the ring | **Chosen.** It is the rule John set for helicopters, it needs no new pass, and it is what a player expects of a wingman who cannot reach the target safely |
+
+**The rule.**
+
+| Rule | Value | Label |
+| --- | --- | --- |
+| Defended target | A fixed-wing striker (fighter, attack, heavy) whose selected store is a stand-off store (a seeker missile, a JDAM, a laser store on another's spot), with a known land defence whose own reach covers the target, and no reliable range within the store's reach whose release point and turn away stand outside every ring ([stand-off reach](#stand-off-reach)) | opinionated (John, 2026-12-19) |
+| What it does | It does not press into the ring. It takes another target that ring does not cover (the usual target choice), turning toward it; with none it flies straight away from the site, as the exit flies (climbing at maximum speed), until it is outside the ring, and then its strike is done and the mission sends it home | rule opinionated (John, 2026-12-19); the way out opinionated (agent) |
+| Radio | "Target defended, switching targets" or "Target defended, RTB": the helicopters' wing lines, said once, and an `ai.strike` event (`threat_retarget`, `threat_home`); the driver prints a `THREAT` line | opinionated (agent) |
+| Memory | The defence is remembered: no target its ring covers is taken again while the defence stays known; when it is destroyed or forgotten, those targets may be taken again (checkpointed with the strike) | opinionated (agent) |
+| No hold-off | Unlike a helicopter, a jet does not circle outside the ring for three minutes waiting for SEAD; it decides at once | opinionated (agent); open for John |
+| Not while committed | Inside the committed-to-release window (5 s) the run releases first, as for any new threat | spec-derived (John, 2026-10-28) |
+| Ships do not make a target defended | Only a land site's ring counts. A target that only ships' rings cover (an anti-ship strike, whose target defends itself) is pressed as before: the Tu-95, Tu-26 and Tu-160 still fire their AS-16 at the Krivak from 27,500 ft, inside the fleet's rings, and hit | opinionated (agent): keeps the accepted anti-ship runs; open for John |
+| SEAD presses | An anti-radiation store goes for the radars as before ([SEAD](#sead)), whatever ring outranges it: the Wild Weasel's job is the site itself | opinionated (agent) |
+| Unchanged | Unguided bombs, rockets and guns (no stand-off: they press with the pop-up or the raised heavy floor, as before); a takeover; helicopters and the gunship (their own rules) | opinionated (John, 2026-10-29), unchanged |
+
+**Two related fixes of the same kind** (agent decisions, fitted):
+
+| Rule | Value | Label |
+| --- | --- | --- |
+| A radar that locks a striker gives itself away | A surface radar painting a fixed-wing striker (its battery locked on it, bright on the RWR) is known from the next refresh, with the launchers it guides for, as a helicopter's has been since slice H4. Before 0.2.3 a fixed-wing striker kept to its own lists and was fired on by sites it never learned of (the B-52 above). A radar searching, or busy with another aircraft, gives nothing away | fitted (agent), the H4 rule extended |
+| Home round the rings | A fixed-wing striker's way home on its airfield sequence goes round the rings it knows (its own rings, as its stand-off plans them), as a helicopter's has since slice H2 ([threat route](#helicopter-threat-awareness)) | fitted (agent), the H2 rule extended |
+
+**What it does in a run** (`ai-strike-stealth-sa6`, the same layout):
+
+- The SA-6 locks both at 35.3 s, 5 s before its first launch. The B-52 is 68,038 ft from it (1,500 ft inside the
+  ring), the F-15E 53,959 ft (it sees it on its radar at the same refresh). Both call "target defended, RTB" at once and
+  turn away; neither releases or plans.
+- The B-52 then defends against the launch at 40 s, is hit three times (145 of 370 hit points left) and lands at its
+  airfield; it is not lost. Its defence turns carry it to 35,603 ft from the site before it leaves.
+- The F-15E defends, is hit at 70 s (54 of 129 left) and turns for home; in the driver a damaged jet with no home
+  airfield circles where it is (the damage recovery, unchanged), inside the ring, and a later launch kills it at 129 s.
+  Before, it was lost at 67 s.
+- The B-2 and F-117 runs are unchanged.
+
+**Side effects measured in the targeted battery** (every `ai-strike-*` and `surface-sam*` scenario, the strike
+determinism and the ground and A-G replays; run logs in the coordinator's checks): 93 of 93 pass, as before (72 of 72
+strike and SAM scenarios, 21 of 21 determinism and replay). Five strike scenarios change:
+
+- `ai-strike-jammer-rings` (its F-15E, the same SA-6 layout over 120 s): it calls "target defended, RTB" at 35.3 s and
+  is not lost (before, lost at 67 s).
+- `ai-strike-stealth-control-2s6` (an F-15E, an AGM-65G and a lone 2S6): the 2S6 now locks it at 38 s, before its
+  first pass, so its stand-off plan is made then, at 696 kt: two turn radii take the release out to 41,000 ft, and the
+  Maverick lands 1,485 ft from the moving tank. Before, it learned the 2S6 from its first launch, released on its third
+  pass from 28,603 ft at 424 kt and killed the tank. The planner's turn away at full speed is unchanged; this is the
+  stand-off rule meeting the site earlier. Open for John.
+- `ai-strike-b52-jammer` (a B-52 with Mk 82, no stand-off store): the same flight until it turns for home at 169 s
+  (its shots now come from a known site). On the way home it is no longer fired on by a second site (0x5000000e, three
+  launches from 35,700 to 33,600 ft before): its way home differs now that it knows the SA-6 (not traced further). It
+  released nothing before either.
+- `ai-strike-defended`: the shot's site is now known (`known=yes`); nothing else changes.
+
+**Determinism and versions.** No random draw and no tick order changed. Two strike fields (`defended`, `leaving`) join
+the AI checkpoint, unreleased under `SIMULATION_VERSION` 12 and `PROTOCOL_VERSION` 84, which do not move. The wire is
+unchanged.
+
+**Open, for John.** A jet that learns a site only when it is locked (as here) is already inside the ring: it breaks off
+but may still be hit. Letting the RWR's search warning (dim) reveal a site's place would let it turn away before the
+ring, but TORE's RWR gives a bearing and no range without the aircraft's own sensors, so that is a design question. A
+low-level ingress under the SA-6's 500 ft floor (candidate c), a jet hold-off for SEAD, and whether ships' rings should
+count are also open.
+
+Update (SA6-ABORT, 2026-12-19) to the SAM-3 run notes above ("A B-52 and an F-15E ... are shot down without a release,
+as before") and to the "As before" row of [Stand-off reach](#stand-off-reach) ("no reliable range within the store's
+reach that stands clear"): since 0.2.3 a land site's ring that leaves no such range makes the target defended, see this
+section.
+
+## Update FOLLOW-THROUGH (2026-12-27): watch the result, re-attack, winchester and the way home
+
+**T.O.R.E opinionated change requested by John on 2026-12-27**, from his replay of 2026-12-24 (Ukraine, a Gripen
+Quick Mission): a B-52 fired eleven AGM-84E at one factory in half a second and turned for home before it fell. John:
+"The plane should continue its attack monitoring success, and if it is safe to continue the attacking do so. If it is
+successful and doesn't have any other targets to destroy then head back to base." On winchester: "if they need to guide
+the weapon they stay in target, but if the weapon is fire and forget and the plane is winchester they egress then head
+home." The rules below are his; every number and every way of doing them is an agent decision (labelled). This adds
+to [Egress, re-attack and going home](#egress-re-attack-and-going-home) and [Stand-off reach](#stand-off-reach); the
+diagram there does not show the new `Assess` and `Egress` phases.
+
+**Retail.** No retail evidence was found for an AI that counts its rounds in flight or watches them land: retail's
+in-flight test is the per-weapon guided flag ([B45](../formats/ai.md#seeker-signature-and-store-selection-follow-through)).
+Nothing here is retail.
+
+**Why the B-52 fired eleven.** The strike's "a guided round of mine is in flight" test read the round's missile
+guidance, which only the `Rules::Spec` missile model sets. New worlds fly `Rules::Energy`, where the AI's seeker rounds
+carry their target and no guidance, so the test was always false. The B-52 released from 10 nm, already past a heavy's
+50,000 ft exit distance, so each release went Exit, Turn back, Attack and released again two ticks later. The first
+Harpoon killed the factory at 3:33.7; nine lost their target and one destroyed another factory.
+
+**The rules.**
+
+| Rule | Value | Label |
+| --- | --- | --- |
+| Who | Fixed-wing strikers flown by the AI's strike rules: fighter, attack and heavy classes. Not helicopters, the AC-130 or a human's takeover, which keep their own rules | opinionated (agent, from the brief) |
+| Rounds in flight | The host counts every guided round (seeker, radar and anti-radiation missiles, laser, coordinate and command stores) of the striker's wing flying at a ground target, by the target it was released at (the round's own target or the ledger's aim). It tells the striker how many are its own and whether, all hitting, they would destroy the target: their direct-hit damage against the target's class summed against its hit points left. A wing hears its mates' launches; nothing outside the wing is counted, and no hidden knowledge is used | rule opinionated (John, 2026-12-27); the wing's rounds and the direct-hit sum opinionated (agent) |
+| Only what the target needs | A guided round leaves only while the rounds already flying would not destroy the target. A pass with a fire-and-forget guided store (a seeker, a coordinate store, a laser store on another's spot) stays on after its release and fires again at the store's cadence until they would: a factory (100 hit points, an AGM-84E does 100) gets one, the Krivak (500) gets two. A target covered by rounds in flight is not chosen | opinionated (John, 2026-12-27; the cadence and the covered target agent) |
+| Watch (`Assess`) | With enough rounds away and stores left it holds off the target until they land: a level left-hand circle about the target at its cruise height, at least its release range plus its turn's advance and two turn radii out, outside every known ring (inside one, the shortest way out first). It waits for its own rounds' time of flight plus 5 s at most, and at least 2 s. Another target that still needs rounds may be attacked meanwhile | rule opinionated (John, 2026-12-27); the circle, the 5 s and the 2 s fitted (agent) |
+| Then | Target still standing and no round left at it: attack it again (a new pass). Target destroyed: the next target, with the usual choice. None left: home | opinionated (John, 2026-12-27) |
+| Safe to go on | Before a new pass, a re-attack at the exit distance or the next target: the [safe](#egress-re-attack-and-going-home) test's no warning in 10 s and no hostile fighter inside 15 nm, and no known land missile site covering the target unless the store in hand stands off (its pass plans a release outside the rings, [stand-off reach](#stand-off-reach)). Damage and bingo fuel already send it home first. Not safe: it leaves now | rule opinionated (John, 2026-12-27); the test reused (agent) |
+| Winchester, guided by itself | A laser store on its own spot (the [lasing](#lasing) hold) is guided to impact; then, with nothing left, the egress below instead of the exit and turn back | opinionated (John, 2026-12-27) |
+| Winchester, fire and forget | Its last round away, it turns out at once: the egress below. Its late hits are still credited | opinionated (John, 2026-12-27) |
+| Egress (`Egress`) | Inside a known threat ring it flies out by the shortest way: of 36 headings 10 degrees apart, the one whose straight line leaves every ring soonest (walked in 1,000 ft steps out to 300,000 ft, ties to the smallest turn), kept unless another is shorter by 2,000 ft, worked again every half second, at maximum speed, climbing as the exit does. Outside every ring it is home, and the mission's landing begins only then. No ring known: home at once | rule opinionated (John, 2026-12-27); the geometry fitted (agent) |
+| The wing goes home together | A member that is done waits while a wing mate is still on the strike: outside the rings, a level left-hand circle at its cruise speed. When the last is done they go home on the same step | plan A6 approved by John on 2026-12-27; the waiting opinionated (agent) |
+
+**Checkpoint.** The strike gains the watch's end tick and circle radius (`assess_until`, `assess_ft`) after `leaving`,
+and the phases `Assess` 10 and `Egress` 11. Rounds in flight are not stored: the host works them out each step from
+the projectiles and the ledger. No random draw and no tick order changed. `SIMULATION_VERSION` 12 and
+`PROTOCOL_VERSION` 84 do not move; the wire is unchanged.
+
+**Driver.** `--follow-through` keeps a run going until the striker's strike is over and no round of its flies;
+`--sole-store` empties every other station but the guns, so the fitted store is all the aircraft has;
+`--quick-wing-load` fits a Quick Mission wing mate with the striker's store; `MATE t= plane= phase=` reports a wing
+mate's strike phase when it changes ([driver](../testing/lane-flight.md#ai-strike-driver)).
+
+**What the B-52 does now** (`ai-strike-b52-quick-agm84`, the replay's Quick Mission factories with twelve AGM-84E):
+one Harpoon at factory 0x50000005 at 0.02 s, a watch, one at 0x50000004 at 0.28 s (the first still flying), each
+destroying its factory at 18.1 and 18.4 s. A missile warning then makes it unsafe to go on and it goes home at 0.54 s,
+its wing mate (waiting, winchester) with it. Before, it fired eleven at one factory.
+
+**Measured in the targeted battery** (every `ai-strike-*` and `surface-sam*` scenario, the strike determinism and the
+ground and A-G replays, against base 9d4ae9bf): before, 98 of 98 pass. After, 95 of 102 on the first run (the 98
+and four new scenarios); the seven that failed are the outcome changes below, and with their checks updated (and the
+quick wings given `--quick-wing-load`) a rerun of those, the changed `ai-strike-b52-quick-wing` and the new
+`ai-strike-wing-home-together` passes 9 of 9. The strike determinism and every replay scenario pass unchanged. The
+scenarios whose outcome changed:
+
+- AS-16 against the Krivak (`ai-strike-tu160-antiship`, `ai-strike-tu95-antiship`, `-antiship-beams`,
+  `ai-strike-tu26-as16`): two AS-16 now leave 0.25 s apart (350 of the Krivak's 500 hit points each) and the Krivak is
+  destroyed; before, one hit and left it with 150. The checks now want two and the kill.
+- Two-Harpoon antiship runs (`ai-strike-b52-antiship`, `-f111-antiship`, `-tu26-antiship`, `-su34-antiship`): the same
+  two releases and kill; winchester inside the fleet's rings, the striker now egresses and goes home instead of flying
+  on toward the fleet (the B-52 closes to 72,941 ft, before 54,949). Checks unchanged.
+- The Quick Mission heavy wings (`ai-strike-b52-quick-wing`, `-tu160-quick-wing`, `-tu95-quick-wing`): the second
+  aircraft's default stand-off load now puts one round on each factory, so the Mk 82 striker found nothing left and
+  released nothing. The Tu-160 then went home and was lost on its landing at 377.7 s (the landing, not this change, is
+  the other half of John's request of 2026-12-27). These runs now fit the mate with the same Mk 82
+  (`--quick-wing-load`) and pass unchanged; the default-load case is `ai-strike-wing-home-together`.
+- A stand-off round watched rather than flown over (`ai-strike-maverick`, `-f111-maverick`, `-jdam`, `-laser-buddy`,
+  `-tu160-as16-tank`, `-stealth-b2-bay`): the same release, impact and kill; the striker circles outside the target's
+  reach (closest 10,000 to 25,600 ft, before 500 to 24,200) and goes home after the kill instead of turning back.
+- `ai-strike-stealth-sa6`: the F-117 watches its Maverick and goes home; it no longer flies its exit over the SA-6
+  (closest 21,000 ft, before 1,303). The check now wants it outside the 18,000 ft ring it plans with.
+- Smaller: `ai-strike-f117` and `ai-strike-su34-quick-wing` report a different `fall_s` (the driver counts every laser
+  bomb of the run guiding, the wing mate's too, and the mate now flies differently); `ai-strike-tu26-quick-wing` and
+  `ai-strike-stealth-control-2s6` differ in timing and closest approach only.
+
+**Not changed, reported.** Helicopters use the same in-flight test (the round's guidance) and so do not see their own
+seeker rounds under the energy missile rules either; they were left alone (brief). The way home after the egress is the
+mission's (the landing sequence is another agent's work).
+
+## Update HELICOPTER FOLLOW-THROUGH and SAM CHECK (2026-12-27)
+
+**John's words (2026-12-27):** "Yes lets make the same changes for helicopters as well. As far as the standoff stuff,
+no lets keep the AI as is, it should preserve itself. If something can't be attacked due to SAM coverage and the bomber
+is aware of it, it should try to escape at a safe distance. If it can attack outside attack range that is fine." The
+rules below are his; every number and every way of doing them is an agent decision (labelled). Retail: as for the
+[follow-through](#update-follow-through-2026-12-27-watch-the-result-re-attack-winchester-and-the-way-home), nothing here
+is retail.
+
+**John's decision on a striker that is not safe (2026-12-27).** A fixed-wing striker that finds it is not safe to go on
+(a warning in the last 10 s, a hostile fighter inside 15 nm, or a known land missile site over the target for a store
+that cannot stand off) goes home for good, as the follow-through built it: there is no pause and resume. The Quick
+Mission B-52 that goes home at 0.54 s on a missile warning (`ai-strike-b52-quick-agm84`) stays. Label: opinionated (John,
+2026-12-27: "no lets keep the AI as is, it should preserve itself").
+
+This update supersedes two earlier notes: the follow-through's "Not changed, reported" note on helicopters (they now
+follow through, below) and the SA6-ABORT "Unchanged" row for unguided bombs, rockets and guns (a fixed-wing striker with
+them no longer presses into a known SAM's ring, below). Both earlier notes stand as the record of what was built then.
+
+### Helicopters
+
+Before this update a helicopter kept its own in-flight test: the host's guidance test (`guided_in_flight`), which under
+`Rules::Energy` never sees an AI seeker round (it carries a target and no guidance), so a helicopter with a seeker store
+could fire a second round at a target the first was about to destroy, and turned back over the target when winchester.
+Module `tore_sim::ai::strike::helicopter::follow`.
+
+| Rule | Value | Label |
+| --- | --- | --- |
+| Who | AI helicopters (the helicopter class), not a human's takeover. The AC-130 keeps its own rules | opinionated (John, 2026-12-27; the scope from the brief) |
+| Its own rounds | A round of its own is in flight when the host's guidance test says so or the host's count of the rounds flying at the target ([rounds in flight](#update-follow-through-2026-12-27-watch-the-result-re-attack-winchester-and-the-way-home)) has one of its own: the count sees a seeker round under the energy rules | fitted (agent) |
+| Only what the target needs | No guided round leaves while the rounds already flying at the target (its own and its wing mates') would destroy it if they hit, and a target so covered is not chosen. A store it guides (the AT-2's command link, a laser store on its own designator's spot) still leaves one round a pass and holds the line until it lands. A fire-and-forget store (a seeker, a radar missile, a laser store on another's spot) stays in the pass's release window after its release and fires again at the store's cadence until enough fly, then the pass ends; it no longer holds the guide segment for a round that needs nothing from it | rule opinionated (John, 2026-12-27); the split by store fitted (agent) |
+| Covered on the way in | Before its first release a pass whose target becomes covered (a wing mate's rounds) chooses again at once: another target, or the watch | opinionated (agent) |
+| Watch (`Assess`) | With stores left and every target it could attack covered by rounds in flight, it circles on the hold-off's circle (3,000 ft radius, masked 200 ft over the highest ground, its strike speed; the centre the hold-off's nearest point clear of every ring it knows) until they land: their time of flight from where it is (the store's table, else 1,000 ft/s) plus 5 s at most, 2 s at least. A target that needs a round is chosen at once | rule opinionated (John, 2026-12-27); the circle reused, the times fitted (agent) |
+| Then | Target standing and no round left at it: the choice again (a new pass). Destroyed: the next target. None left: home | opinionated (John, 2026-12-27) |
+| Safe to go on | Its own threat rules, unchanged: a warning or a threatening fighter sends it to its break and masked run, and once quiet it resumes at the ingress; a ring it knows decides the pass or the hold-off. The fighters' safe test is not added | opinionated (agent, the brief: "its existing resume after a threat stays") |
+| Winchester, a round it guides | The AT-2 is held to impact (the guide segment), then its own exit (away from the target, masked, round the rings); at the exit's end it goes home without turning back over the target | opinionated (John, 2026-12-27) |
+| Winchester, fire and forget | Its last round away, the pass ends at once and it flies its own exit; at the exit's end home, without turning back | opinionated (John, 2026-12-27) |
+| Home (`Egress`) | Done (winchester, nothing left, everything left inside rings after the three-minute hold-off, or the fighters' safe test failing at the exit's end): inside a ring it knows, straight out of it, masked at its strike speed; then home. A wing mate still on the strike: it waits on the hold-off's circle outside the rings and goes home with the last one | rule opinionated (John, 2026-12-27; the plan's A6 for the wing); the shapes reused (agent) |
+
+**Checkpoint.** No new field: the watch uses the strike's `assess_until` and the hold-off's centre (`heli.hold`), and
+the phases `Assess` 10 and `Egress` 11, all already checkpointed. `SIMULATION_VERSION` 12 and `PROTOCOL_VERSION` 84 do
+not move.
+
+### SAM-covered targets, fixed wing (the check of 2026-12-27)
+
+What was verified, and what was changed where a gap was found. Only the striker's own picture counts (briefed, seen by
+its sensors, remembered, a radar that locked it, a launch at it or at a friendly it sees); a site it does not know
+changes nothing (unit test `a_sam_it_does_not_know_changes_nothing`).
+
+**The margins.** A ring is the site's launch reach for the aircraft that plans (held to the range its radar sees that
+aircraft at, and to its jammer's burn-through), plus 2,000 ft (`RING_MARGIN_FT`). A target is covered when it lies inside
+the launch reach itself (2,000 ft inside the ring's edge). Leaving a defended target it flies straight away from the
+site until it is outside the ring, so 2,000 ft beyond the launch reach; the egress walks its way out in 1,000 ft steps
+and is outside every ring at 2,000 to 3,000 ft beyond the reach. The way home on the airfield sequence goes round the
+rings. No margin beyond the ring's edge is added after it is out. Label: fitted (agent), unchanged.
+
+| Point | Before | Now | Label |
+| --- | --- | --- | --- |
+| (a) A target a known SAM covers, no release from outside: stand-off stores | Not attacked ([SA6-ABORT](#update-sa6-abort-2026-12-19-defended-targets)): another target or out of the ring | Unchanged | opinionated (John, 2026-12-19) |
+| (a) The same, unguided stores (bombs, rockets, a gun) | Pressed into the ring on the first pass ([SA6-ABORT](#update-sa6-abort-2026-12-19-defended-targets), "Unchanged"); since the follow-through it went home only at the turn back | Not attacked: a known land site whose missiles reach the target makes it defended unless a level pass's release from here (the host's impact if released now: the bombs' throw ahead of it) and its turn away (two turn radii) stand outside every ring; any other pass releases over the target, inside the ring. Then the SA6-ABORT way: another target, or out of the ring, "Target defended, RTB". A gun's ring or a ship's does not count | rule opinionated (John, 2026-12-27); missiles only, ships out, the throw test opinionated (agent) |
+| (a) Choosing before the ring | The pass was chosen 10 nm from the target, so a ring wider than that was flown into first | In the ingress a striker also chooses once the edge of a known land ring over its target is within two turn radii (or it is inside already), so the stand-off plan or the defended target is decided outside the ring | fitted (agent) |
+| (a) Already inside when it learns the site | Straight away from the site (the shortest way out of one ring), then home | Unchanged; a defence it must fly first (a launch) still turns it, as before | opinionated (agent), unchanged |
+| (b) A target it can hit from outside: the release | Planned and released outside every ring ([stand-off reach](#stand-off-reach)), then the exit away from the target | Unchanged | opinionated (John, 2026-10-29) |
+| (b) Afterwards: the watch's circle | A circle about the target at the release range, which could cut into a ring that does not cover the target | The circle bends round a ring: the nearest heading (10 degree steps) whose next two turn radii stay outside every ring | fitted (agent) |
+| (b) Afterwards: waiting for the wing outside the rings | A level left-hand turn where it came out, which could carry it back in at the ring's edge | The same bend round the rings | fitted (agent) |
+| (c) Only its own picture | The rings come from its picture only | Unchanged | opinionated (John, 2026-10-29) |
+
+**Open, for John.**
+
+- Rings ignore height: a B-52 at 30,000 ft now leaves a target that a shoulder-fired team it knows covers, as the safe
+  test already did at the turn back. A height band on the rings is a design question.
+- Attack jets with bombs, rockets or the gun now leave SAM-covered targets too (the F/A-18D of `ai-strike-defended`):
+  John's words name the bomber; the coordinator's brief names fixed wing. The pop-up chosen under threat Missiles is now
+  flown only where the SAMs cover the release run but not the target.
+- With no home runway the mission puts a striker that is done in formation on its leader (or a leader holds at its
+  home point), and that flight does not read rings: in the B-52 Mk 82 run against the 2S6 it then flew within 4,691 ft
+  of the site (`SITEHOME`). With a runway the way home goes round the rings. Formation flying is the mission's, not
+  changed here.
+- 2,000 ft beyond the launch reach is the whole margin after leaving.
+
+## Update SAM CHECK CORRECTIONS (2026-12-27): heavies only, height, the way home
+
+The coordinator's corrections of the same day to the [SAM check](#sam-covered-targets-fixed-wing-the-check-of-2026-12-27),
+on John's words "keep the AI as is" and "the bomber", and "it should try to escape at a safe distance". This section
+supersedes the SAM check's rows and open items it names; they stand as the record of what was built first.
+
+**Heavies only.** The defended-target rule for unguided stores and the early choice at a known ring's edge apply to
+the heavy class only. Fighters and attack aircraft choose their pass as they did before the SAM check (6cf11584): the
+F/A-18D of `ai-strike-defended` flies its pop-up under the column's SAMs again. The watch and wait circles' bend round
+the rings stays for all fixed wing. Label: opinionated (the coordinator, 2026-12-27, on John's words).
+
+**Height.** A site's records give the highest above the launcher each weapon may engage: the launch zone's (`zone1`)
+maximum relative altitude, and the surface launch gate holds every launch to it, under the energy rules too (they lift
+only the range). Some values (spec-derived, the records): 2S6 9,500 ft (SA-19) and 9,000 ft (guns), SA-7 6,000,
+SA-13 10,000, SA-9 and SA-14 15,000, SA-15 18,000, SA-6 30,000, SA-3 36,000, SA-2 50,000; ship missiles such as the
+Sea Sparrow give none. The ground picture now carries, for each site it knows, its missiles' and its guns' highest
+ceiling (`DefenseFacts::missile_ceiling_ft`, `gun_ceiling_ft`; none when a record gives no limit).
+
+| Rule | Value | Label |
+| --- | --- | --- |
+| A heavy's unguided pass | A site whose missiles cannot be launched at the bomber's height over the site's ground, with 2,000 ft to spare, does not cover the target; a ring whose site can fire nothing that high does not block the release or the turn | rule opinionated (John, 2026-12-27: "If it can attack outside attack range that is fine"); the margin fitted (agent): the rings' own margin, for the launcher's height over its ground, the level pass's height keeping and a defence's sink |
+| A heavy's safe test at the turn back | The same: a site that cannot reach its height does not stop the next pass | opinionated (agent, to match) |
+| Not changed | The stand-off planner's rings, the helicopters' rings, the egress and the way home (they keep every ring), and fighters and attack aircraft | opinionated (the coordinator, 2026-12-27) |
+
+Checked in a run (`ai-strike-b52-2s6`): a B-52 with Mk 82 at 20,000 ft over the 2S6 bombs (eight Mk 82 from
+21,931 ft) and the 2S6 never fires at it; at 9,000 ft, inside the 2S6's height, it calls "target defended, RTB" and
+never enters the ring. `ai-strike-b52-defended-mk82` (the SA-6, 30,000 ft, at 20,000 ft) still aborts. In `ai-strike-b52-jammer` (the
+column's heavy defences) the B-52 at 20,000 ft no longer aborts at 78 s on the 2S6, which cannot reach it; it presses on
+until it learns the SA-6 on its lock at 112 s, inside the SA-6's ring, and leaves then (the SA-6 fires on it from
+48,267 ft at 117 s; it fired on it in the earlier builds too, after the abort).
+
+**The way home.** A striker whose strike is over and that the mission flies by formation or its return to base, not a
+landing sequence, goes round the rings it knows (`Strike::way_home`): the airfield sequence's own detour
+(`threat_route::detour`, 1,000 ft outside a ring), the shortest way out first when inside one.
+
+| Rule | Value | Label |
+| --- | --- | --- |
+| Who | A fixed-wing AI striker (fighter, attack, heavy) or AI helicopter whose strike is over, not a takeover or the gunship; not with a landing sequence or order (that routes round the rings itself), not with a human leading its wing, not with a human at its controls | opinionated (the coordinator, 2026-12-27) |
+| Where to | A wingman: its AI leader. A leader: its home point, only while the controller flies it home (its mission complete, or bingo fuel) | opinionated (agent) |
+| How | The way to it round the known rings; with the way clear, the mission flies it as before. With its leader (or home) inside a ring, it waits outside on a level left-hand circle that bends round the rings. A helicopter flies it masked at its strike speed | rule opinionated (the coordinator, 2026-12-27); the shapes reused (agent) |
+| Flown | As a strike steer, below a defence; flown while it recovers too (`Order::homeward`), when the controller flies no other strike steer | fitted (agent) |
+| A wingman that only had a lead's order | Keeps the order, and its picture of the rings, while its way home goes round a ring; then rejoins as before | opinionated (agent) |
+
+**What the SITEHOME runs showed.** The 4,691 and 4,734 ft passes over the 2S6, and the B-52 shot at after aborting in
+`ai-strike-b52-jammer`, are not a way home: the driver's striker leads its wing with an order the driver gives it. When
+its strike ends the order is cleared, and a leader whose order ended is not sent home, so it flies on with no task
+(shown "In formation", the activity a neutral aircraft with nothing to do reports). That is unchanged: sending such a
+leader home would change what an AI wing does after a human's order. Open for John: whether a wing leader whose
+ground order ends goes home, holds, or resumes its role.
+
+**Checkpoint.** `DefenseFacts` gains `missile_ceiling_ft` and `gun_ceiling_ft` (optional f64), the strike gains
+`homeward` (bool). Additive, same-build; `SIMULATION_VERSION` 12 and `PROTOCOL_VERSION` 84 stay.

@@ -21,15 +21,18 @@
 pub mod airfield;
 // Exact checkpoints (docs/formats/checkpoint.md).
 pub mod awareness;
+pub mod bomber;
 mod checkpoint;
 pub mod controller;
 pub mod damage;
 pub mod defense;
 pub mod engagement;
+pub mod envelope;
 pub mod experience;
 pub mod fitted;
 pub mod formation;
 pub mod geometry;
+pub mod gunner;
 pub mod gunnery;
 pub mod helicopter_ahead;
 pub mod helicopter_defense;

@@ -43,6 +43,7 @@ fn launcher_after(seconds: f64) -> Launcher {
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     }
 }
 
@@ -58,6 +59,7 @@ fn scene() -> State {
     config.stations = vec![
         gun,
         Station {
+            slew: Default::default(),
             weapon: gbu10(),
             mount: [0.; 3],
             count: 4,

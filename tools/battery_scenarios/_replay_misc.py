@@ -365,8 +365,10 @@ def validate_scenarios() -> list[Scenario]:
             name="replay-validate-creator",
             lane="replay",
             args=["--validate-creator"],
-            # The menus lane's input fuzz made this take about eight minutes in a debug build.
-            timeout=1800,
+            # The menus lane's input fuzz made this take about eight minutes in a debug build. Update
+            # 2026-12-19: with 72 aircraft and the bay-row transfer sweep it takes 40 minutes under a full
+            # battery's load (2,390 s in the menus lane), so it gets the menus lane's hour.
+            timeout=3600,
         ),
         Scenario(name="replay-sensor-summary", lane="replay", args=["--sensor-summary"], timeout=120),
         Scenario(name="replay-help", lane="replay", args=["--help"], expect=[r"Mission recordings:", r"--replay-menu"]),

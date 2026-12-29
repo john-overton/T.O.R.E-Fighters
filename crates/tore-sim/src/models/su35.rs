@@ -11,9 +11,11 @@ pub struct Su35FlightModel {
 }
 impl Su35FlightModel {
     pub fn from_aircraft(a: &tore_formats::aircraft::Aircraft) -> tore_formats::Result<Self> {
-        let supported = a.id == tore_formats::aircraft::AircraftId::Su35
+        // The forest skin flies this model (VAR-1, 2026-12-18; John's decision
+        // 5), on its own shape.
+        let supported = a.id.base() == tore_formats::aircraft::AircraftId::Su35
             && a.name == "Su-35"
-            && a.shape == "SU35.SH";
+            && a.shape == format!("{}.SH", a.id.stem());
         if !supported {
             return Err(std::io::Error::other(
                 "aircraft identity does not match Su35FlightModel",
@@ -41,7 +43,7 @@ impl Su35FlightModel {
             control_seconds: 0.1,
             throttle_rate_per_second: 0.35,
             afterburner_throttle: 0.95,
-            ground_clearance_ft: 7.333333333333,
+            ground_clearance_ft: 7.333333333333 + super::gear_low_offset_ft(a.id),
         };
         Ok(Self {
             configuration: Arc::new(Configuration::from_aircraft(a, tuning, equipment)?),

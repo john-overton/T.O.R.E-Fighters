@@ -32,6 +32,7 @@ fn pave_spike() -> SightSensor {
 fn config(weapon: Weapon, designator: bool) -> Configuration {
     let mut config = fixture(false).own().configuration().clone();
     config.stations = vec![Station {
+        slew: Default::default(),
         weapon,
         mount: [2., -3., 1.],
         count: 4,
@@ -59,6 +60,7 @@ fn launcher() -> Launcher {
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     }
 }
 
@@ -528,6 +530,7 @@ fn the_ai_judges_a_bomb_where_its_path_meets_the_terrain_not_the_ground_under_it
     let ground = |_: f64, z: f64| if z > 8_000. { 600. } else { 0. };
     let bombs = config(mk82(), false);
     let mut robot = ai(mk82(), false);
+    robot.devices.wind = [20., 0., 0.];
     tick(&mut robot, false);
     let solution = robot
         .strike_delivery(0, &bombs, &launcher(), next(&robot, &bombs), false, &ground)
@@ -540,12 +543,19 @@ fn the_ai_judges_a_bomb_where_its_path_meets_the_terrain_not_the_ground_under_it
         .find(|t| t.id == TANK)
         .unwrap()
         .position;
-    let plateau = crate::combat::ballistics::impact_at(ccip.release, 600.).unwrap();
+    let plateau =
+        crate::combat::ballistics::impact_at(ccip.release, 600., robot.devices.wind).unwrap();
+    assert!(ccip.impact[0] > ccip.release.position[0] + 20.);
     assert!((ccip.impact[2] - plateau.position[2]).abs() < 1e-3);
-    assert_eq!(solution.cue(600.).map(|c| c.position), Some(ccip.impact));
+    assert_eq!(
+        solution.cue(600., robot.devices.wind).map(|c| c.position),
+        Some(ccip.impact)
+    );
     // Retail's reading, over the sea-level ground under the release, lands
     // 600 to 800 ft beyond it.
-    let flat = crate::combat::ballistics::predict_impact_flat(ccip.release, ground).unwrap();
+    let flat =
+        crate::combat::ballistics::predict_impact_flat(ccip.release, robot.devices.wind, ground)
+            .unwrap();
     let long = flat.position[2] - plateau.position[2];
     assert!(long > 500. && long < 700., "{long}");
     let aim_at = |point: Vector| ReleaseAim {

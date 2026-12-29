@@ -212,6 +212,19 @@ fn defense(
             .map(|w| w.launch.max_range)
             .fold(0., f64::max)
     };
+    // The highest above it each kind may engage (the launch band's maximum
+    // relative altitude, which the launch gate holds to): `None` when a
+    // record gives no limit, or it has none of that kind.
+    let ceiling = |missile: bool| {
+        let tops: Vec<f64> = arms
+            .weapons
+            .iter()
+            .filter(|w| matches!(w.kind, fire::Kind::Missile) == missile)
+            .map(|w| w.launch.max_altitude)
+            .collect();
+        (!tops.is_empty() && tops.iter().all(|t| *t < f64::from(i32::MAX)))
+            .then(|| tops.iter().copied().fold(f64::MIN, f64::max))
+    };
     let alive = |id: u32| state.targets.iter().any(|t| t.id == id && t.hp > 0);
     let working = match arms.battery {
         Some(index) => arsenal
@@ -226,10 +239,14 @@ fn defense(
         missile_reach_ft: reach(true),
         rotor_reach_ft: rotor_reach(arms, state, arsenal, rotor),
         gun_reach_ft: reach(false),
+        missile_band_ft: arms.radar_band_ft(true),
+        gun_band_ft: arms.radar_band_ft(false),
         radar: arms.radar.is_some(),
         working,
         ship: arms.ship,
         heading_deg: forward[0].atan2(forward[2]).to_degrees().rem_euclid(360.),
+        missile_ceiling_ft: ceiling(true),
+        gun_ceiling_ft: ceiling(false),
     }
 }
 

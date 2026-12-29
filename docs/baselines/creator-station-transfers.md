@@ -103,6 +103,60 @@ jobs and one window slot, with an isolated imported profile.
   with zero problems. The creator scenario took 1,088.8 seconds under this
   throttle; the complete focused battery took 1,165 seconds.
 
+## B-2 bay rows (2026-12-19)
+
+Implementation fix on `m3-b2fix` from `m3-aircraft` `c528a0db`, a 0.2.3 release
+blocker. The sweep stopped at the B-2 with `station transfer mismatch: B- 2 Spirit
+MK82.JT slots 0->2`: one Mk 82 dragged from the left bay's Mk 82 row (row 5, 32 stores)
+into the same bay's Paveway III row (row 7, capacity 4 for the Mk 82) moved, and then
+`Loadout::transfer` emptied row 5 because the two rows of a bay are alternatives
+([B-2 weapon bays](../spec/stores-on-pylons.md#b-2-weapon-bays-b2-5-2026-11-15)):
+31 stores vanished. The B-2 is a TORE addition to the sweep and the alternatives rule is
+opinionated, so no retail behaviour decides this; the checker's conservation expectation
+was right and the game was wrong.
+
+A station drag now never empties a third station (agent decision, opinionated). Into a
+bay row whose other row would still hold stores it is refused with a message and every
+field stays equal; a drag of a row's last stores into its own bay's other row moves.
+The checker expects exactly that.
+
+| Aircraft/store | Source row | Destination row | Before drag | After drag | Result |
+| --- | --- | --- | --- | --- | --- |
+| B2.PT / MK82.JT | 5, left bay Mk 82, 32 | 6, right bay Mk 82, capacity 32 | [32, 0] | [31, 1] | Moved one |
+| B2.PT / MK82.JT | 5, left bay Mk 82, 32 | 7, left bay Paveway, capacity 4 | [32, 0] | [32, 0] | Refused: row 5 would keep 31 |
+| B2.PT / MK82.JT | 5, left bay Mk 82, 32 | 8, right bay Paveway, capacity 4 | [32, 0] | [32, 0] | Refused: row 6 holds 32 |
+
+The full `tore-app --validate-creator --no-audio` run (debug build, isolated copy of the
+imported profile, nice 19) exited 0 with no problem lines: 72 identities passed the
+loadout checks, 97 same-page transfers on 55 aircraft were checked (89 moves, 8 correct
+refusals: the five pair refusals, the Su-35B's, and the two B-2 bay rows above), one
+F-111F cross-page case skipped, 17,508 creator setups started (361 refused with a
+message), 859 pictures, 252,000 creator and 76,000 screen input events, all with zero
+problems. The B-52 reports 0 transfers checked, as expected: its first external weapon
+row is the Harpoon pylon pair (row 7), and its only other external rows, the three bay
+rows, refuse the `AGM84E.JT` by name (`aircraft_stations::B52_BAY_REFUSED`). Its bay to
+bay drags are not exercised by this sweep.
+
+Update (2026-12-19, branch `m3-bombertests`): the sweep now also takes every editable bay
+row with a mount (`bays::station`: the F-22A, F-22N, F/A-XX, F-117, B-2, B-52, B-1B,
+Tu-160, Tu-26 and Tu-95 bays) as a source, loaded through the catalog first when it starts
+empty, and drags it to every other station that takes its store. The loadout stage
+(`TORE_CREATOR_STAGE=loadouts tore-app --validate-creator --no-audio`, debug build,
+isolated profile copy) exited 0 with no problem lines: 138 transfers checked (97 before),
+12 of them correct refusals. The B-52 now checks 9 from its three bay rows (the Mk 82 into
+another bay row moves one, into the pylon pair two); the B-2's bay rows add the Paveway
+III row 7 to row 8 and back, both refused because the other bay's Mk 82 row keeps its 32;
+the B-1B checks every pair of its three bay rows, the Tu-160 its row 5 bay to row 4. The
+Tu-95 and Tu-26 bays were already the first external row.
+
+| Aircraft/store | Source row | Destination row | Before drag | After drag | Result |
+| --- | --- | --- | --- | --- | --- |
+| B52.PT / MK82.JT | 3, bay, 9 | 5, bay, capacity 9 | [9, 0] | [8, 1] | Moved one |
+| B52.PT / MK82.JT | 3, bay, 9 | 7, pylon pair, capacity 18 | [9, 0] | [7, 2] | Moved two |
+| B2.PT / PAVEWA3.JT | 7, left bay Paveway, 4 | 8, right bay Paveway, capacity 4 | [4, 0] | [4, 0] | Refused: row 6 holds 32 |
+| B1.PT / MK82AIR.JT | 6, bay, 4 | 7, bay, capacity 4 | [4, 0] | [3, 1] | Moved one |
+| TU160.PT / AS16.JT | 5, bay, 6 | 4, bay, capacity 6 | [6, 0] | [5, 1] | Moved one |
+
 ## Evidence and limits
 
 The failing run used the task's isolated imported profile and a diagnostic-only

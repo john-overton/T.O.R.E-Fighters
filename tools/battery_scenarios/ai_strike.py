@@ -39,8 +39,10 @@ from __future__ import annotations
 import dataclasses
 import math
 import re
+from collections.abc import Callable
+from statistics import median
 
-from battery import Scenario, Step
+from battery import Drive, Scenario, Step
 from battery_scenarios.a2g_guided import IMPACT as A2G_IMPACT, KILL as A2G_KILL, RELEASE as A2G_RELEASE, SIGHT as A2G_SIGHT, TARGET as A2G_TARGET
 from battery_scenarios.a2g_missiles import STRAIGHT_FLUSH
 
@@ -72,6 +74,27 @@ AIM_SLACK_FT = 1.0
 # A rocket or a guided weapon is judged by the target, not a miss distance.
 SKILLS = (0, 1, 2, 3)
 EVENT_KINDS = ("RELEASE", "IMPACT", "KILL", "EGRESS", "LOST")
+# LINEUP (2026-12-21): the most bank swings across 10 degrees each way a line-up may make before its
+# release: John's climbing B-2 (20 before LINEUP, none after) and a B-52's level
+# capture from 30,000 ft off the line (6 before, 1 after).
+LINEUP_CLIMB_SWINGS = 4
+LINEUP_LEVEL_SWINGS = 2
+# Flat rudder turns (2026-12-21): the most bank a level bomb run may hold in the last
+# 20 s before its release (a B-52's late correction banked 25 degrees before, a quarter
+# of a degree with the rudder), and the least pedal it must have used there.
+FLAT_TURN_LAST_S = 20.0
+FLAT_TURN_MAX_BANK_DEG = 3.0
+FLAT_TURN_MIN_PEDAL = 0.05
+# Light rudder (2026-12-21): the other attack runs' fine corrections use half the pedal. A gun run's
+# bank from three seconds before its first burst to its last (an A-10's weaved across 5 degrees each
+# way three times, up to 15 degrees, before; within 1 with the rudder), a straight rocket run's bank
+# in the last six seconds before its release (within half a degree with the rudder), and the least
+# pedal each must have used.
+LIGHT_RUDDER_GUN_MAX_BANK_DEG = 5.0
+LIGHT_RUDDER_ROCKET_MAX_BANK_DEG = 3.0
+LIGHT_RUDDER_LEAD_S = 3.0
+LIGHT_RUDDER_LAST_S = 6.0
+LIGHT_RUDDER_MIN_PEDAL = 0.02
 
 
 @dataclasses.dataclass
@@ -610,10 +633,18 @@ def strike_problems(output: str, runs_wanted: list[dict]) -> list[str]:
                 limit = min(limit, MISS_FT_INSIDE[want["skill"]])
             # A rocket's or gun's own spread in place of the bomb's scatter.
             limit += want.get("spread", SCATTER_FT) - SCATTER_FT
+        # A stick (`stick=True`, 2026-12-21): each later bomb may land as much farther on as the
+        # aircraft flew between the first release and its own. The C-130's eight-bomb stick is about
+        # 450 ft long, so its last bomb passed or failed on its scatter draw alone.
+        flown = {}
+        if want.get("stick") and run.of("RELEASE"):
+            first_range = number(run.of("RELEASE")[0].get("range_ft"))
+            flown = {r.get("n"): max(first_range - number(r.get("range_ft")), 0.0) for r in run.of("RELEASE")}
         for impact in run.of("IMPACT") if limit is not None else []:
             miss = number(impact.get("miss_ft"))
-            if not miss <= limit:
-                problems.append(f"{label}: impact {impact.get('miss_ft')} ft from the target, want at most {limit:.0f}")
+            allowed = limit + flown.get(impact.get("n"), 0.0)
+            if not miss <= allowed:
+                problems.append(f"{label}: impact {impact.get('miss_ft')} ft from the target, want at most {allowed:.0f}")
         problems += maneuver_problems(run, label, want)
         lost_allowed = run.of("LOST") and want.get("may_lose")
         # A helicopter leaves too slowly for the driver's one-mile EGRESS inside its settle time.
@@ -920,6 +951,60 @@ def laser_self_problems(output: str) -> list[str]:
             + laser_self_run_problems(runs[1], "Su-25 built-in designator", cone=True))
 
 
+# F117-9 (2026-11-15): the AI F-117A flies the retail strike pass (decision 28: the level pass
+# at 5,000 ft, no `strike_class` override; its class is Attack), lases with its own IRADS turret,
+# releases a GBU-27 from its bay and goes home. The release altitude window around the 5,000 ft
+# pass (the pass settles within a few hundred feet).
+F117_PASS_FT = (4500.0, 5500.0)
+
+
+def f117_strike_problems(output: str) -> list[str]:
+    """`ai-strike-f117`: two runs. (1) An AI F-117 on a GBU-27 from its left bay station, against
+    the Ukraine armored column: the level pass (no pop-up, no dive), lased from its own IRADS (the
+    spot is its own), released from the bay, the tank destroyed, egress, not lost. (2) A Quick
+    Mission with the factory as the ground target: the wingman F-117 takes the Strike role, and
+    lases and releases on its own spot, then egresses."""
+    runs = parse_runs(output)
+    if len(runs) != 2:
+        return [f"{len(runs)} runs finished, want 2"]
+    problems: list[str] = []
+    for index, (run, label) in enumerate(zip(runs, ("own pass", "quick wing"))):
+        problems += consistency_problems(run, label)
+        problems += bay_door_problems(run, label)
+        if run.setup.get("aircraft") != "F117" or run.setup.get("load") != "PAVEWA3.JT":
+            problems.append(f"{label}: flew {run.setup.get('aircraft')} with {run.setup.get('load')}, want an F117 with PAVEWA3.JT")
+        plane = (run.first("start") or {}).get("plane", "0")
+        named = [f.get("name") for k, f in run.lines if k == "PROFILE"]
+        if "level" not in named or any(n in ("dive", "popup") for n in named):
+            problems.append(f"{label}: profiles {named}, want the level pass only")
+        release, impact = run.first("RELEASE"), run.first("IMPACT")
+        if release is None or impact is None:
+            problems.append(f"{label}: no release or no impact")
+            continue
+        if release.get("weapon") != "PAVEWA3.JT":
+            problems.append(f"{label}: released {release.get('weapon')}, want a GBU-27 (PAVEWA3.JT)")
+        if release.get("guided") != "Guiding" or release.get("spot_owner") != plane:
+            problems.append(f"{label}: the bomb was {release.get('guided')} on aircraft "
+                            f"{release.get('spot_owner')}'s spot, want guiding on its own IRADS spot ({plane})")
+        altitude = number(release.get("alt_ft"))
+        if not F117_PASS_FT[0] <= altitude <= F117_PASS_FT[1]:
+            problems.append(f"{label}: released at {release.get('alt_ft')} ft, want the 5,000 ft level pass")
+        if not run.of("EGRESS"):
+            problems.append(f"{label}: no EGRESS")
+        if run.of("LOST"):
+            problems.append(f"{label}: the striker was lost")
+        if index == 0:
+            if not number(impact.get("miss_ft")) <= GUIDED_MISS_FT:
+                problems.append(f"{label}: landed {impact.get('miss_ft')} ft from the target, want at most {GUIDED_MISS_FT:.0f}")
+            if not _target_hurt(run):
+                problems.append(f"{label}: the target is unhurt ({run.summary.get('target_hp')})")
+        else:
+            role = (run.first("ROLE") or {}).get("role")
+            if role != "strike":
+                problems.append(f"{label}: the wing was given role {role}, want strike")
+    return problems
+
+
 def laser_buddy_problems(output: str) -> list[str]:
     """`ai-strike-laser-buddy`: three runs. (1) An AI F-16C lases for a player's F/A-18D (the driver
     gives the order the wing order "Lase my target" gives), which drops a GBU-10 on its spot; the
@@ -1067,6 +1152,1739 @@ def no_laze_problems(output: str) -> list[str]:
     return problems
 
 
+# The B-2's bay grids (B2-5, B2-9: `combat::bays::GRIDS`, `hardpoints::grid_point`): the left bay's
+# centre x -5.333 ft, the right's +4.667; a 4 abreast row outermost first alternating sides, the Mk 82s
+# 4 abreast, 2 long (forward 10.44 then 2.89 ft), bottom tier first (up -2.95 ft), the Paveway III
+# 4 abreast, 1 long (forward 6.67 ft, up -1.79 ft). The openings run -3.0 to +16.33 ft forward.
+B2_COLUMNS = (-1.95, 1.95, -0.65, 0.65)
+B2_BAY_X = {"left": -5.333, "right": 4.667}
+B2_OPENING_FORWARD = (-3.0, 16.33)
+ORIGIN_LINE = re.compile(r"^ai-strike: ORIGIN t=(\S+) n=(\d+) station=(\d+) right=(\S+) up=(\S+) forward=(\S+)$", re.M)
+
+
+# BMB-AI (2026-11-16): an AI release from a bay waits for the doors, as a human's does. The doors
+# read open from 0.95 and shut again at 0.05; a bay release holds them open a second and they
+# take a second to close, so they read shut about 1.9 s after the last bomb (a little earlier or
+# later by the tick the check samples).
+BAY_READY = 0.95
+BAY_SHUT_AFTER_S = (1.5, 6.0)
+
+
+def bay_door_problems(run: Run, label: str) -> list[str]:
+    """Every RELEASE line of a bay aircraft says `bay=` at least [`BAY_READY`], the doors opened
+    (a BAY open line) before the first release, and read shut again 1.5 to 6 s after the last."""
+    problems: list[str] = []
+    releases = run.of("RELEASE")
+    if not releases:
+        return problems
+    for r in releases:
+        if not number(r.get("bay")) >= BAY_READY:
+            problems.append(f"{label}: released with the bay doors at {r.get('bay')}, want {BAY_READY} or more")
+    opens = [float(f["t"]) for f in run.of("BAY") if f.get("state") == "open"]
+    shuts = [float(f["t"]) for f in run.of("BAY") if f.get("state") == "shut"]
+    first, last = run.times("RELEASE")[0], run.times("RELEASE")[-1]
+    if not opens:
+        problems.append(f"{label}: the bay doors never opened")
+    elif opens[0] > first:
+        problems.append(f"{label}: the doors opened at {opens[0]:.2f} s, after the first release at {first:.2f} s")
+    after = [t for t in shuts if t >= last]
+    if not after:
+        problems.append(f"{label}: the bay doors never closed after the last release")
+    elif not BAY_SHUT_AFTER_S[0] <= after[0] - last <= BAY_SHUT_AFTER_S[1]:
+        problems.append(f"{label}: the doors shut {after[0] - last:.1f} s after the last release, want {BAY_SHUT_AFTER_S[0]} to {BAY_SHUT_AFTER_S[1]} s")
+    return problems
+
+
+def b2_mk82_cells(bay: str, count: int) -> list[tuple[float, float, float]]:
+    """The first `count` Mk 82 places of a B-2 bay: (right, up, forward) feet."""
+    x = B2_BAY_X[bay]
+    cells = []
+    for tier in range(4):
+        for row in (10.44, 2.89):
+            for column in B2_COLUMNS:
+                cells.append((x + column, -2.95 + 1.3 * tier, row))
+    return cells[:count]
+
+
+def b2_stick_problems(output: str) -> list[str]:
+    """`ai-strike-b2-stick`: an AI B-2 at 20,000 ft drops a stick of eight Mk 82 from its left bay grid
+    (B2-9): one every 0.25 s from the grid's own first eight places, egress after the last."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run = runs[0]
+    problems = consistency_problems(run, "B-2 stick")
+    problems += bay_door_problems(run, "B-2 stick")
+    releases = run.of("RELEASE")
+    if len(releases) != 8:
+        problems.append(f"{len(releases)} releases, want a stick of 8")
+    times = run.times("RELEASE")
+    if any(abs((b - a) - 0.25) > 0.02 for a, b in zip(times, times[1:])):
+        problems.append(f"the stick is not 0.25 s apart: {times}")
+    origins = [(float(r["right"]), float(r["up"]), float(r["forward"]))
+               for r in (dict(zip(("t", "n", "station", "right", "up", "forward"), m)) for m in ORIGIN_LINE.findall(output))]
+    if len(origins) != len(releases):
+        problems.append(f"{len(origins)} origin lines for {len(releases)} releases")
+    for n, (origin, want) in enumerate(zip(origins, b2_mk82_cells("left", 8))):
+        if abs(origin[0] - want[0]) > 0.1 or abs(origin[1] - want[1]) > 0.1 or abs(origin[2] - want[2]) > 1.0:
+            problems.append(f"bomb {n + 1} left from {origin}, the grid's place is {want}")
+        lo, hi = B2_OPENING_FORWARD
+        if not lo < origin[2] < hi or not -9.333 < origin[0] < -1.333:
+            problems.append(f"bomb {n + 1} left from {origin}, outside the left opening")
+    if len(set(origins)) != len(origins):
+        problems.append("two bombs left from one place")
+    if any(number(r.get("alt_ft")) < 15000 for r in releases):
+        problems.append("released below the 15,000 ft this run's threat floor")
+    if not run.of("IMPACT"):
+        problems.append("no bomb landed")
+    if not run.of("EGRESS"):
+        problems.append("no EGRESS after the stick")
+    if run.of("LOST"):
+        problems.append("the B-2 was lost")
+    if run.setup.get("aircraft") != "B2":
+        problems.append(f"flew {run.setup.get('aircraft')}, want B2")
+    return problems
+
+
+# B1B-6 (2026-11-16): the B-1B's three bays, one centre line each (B1B-5): 4 abreast, 1 long, the bottom
+# tier 0.62 ft under the reference and 1.3 ft a tier; the forward bay's mount is 35.30 ft ahead, the
+# intermediate's 19.97 and the aft bay's -13.03 ft. The opening of each is 8 ft wide.
+B1B_BAYS = {0: (35.30, 29.33, 42.67), 1: (19.97, 13.33, 28.00), 2: (-13.03, -19.83, -4.83)}
+
+
+def b1b_origins(output: str) -> list[tuple[float, float, float]]:
+    return [(float(m[3]), float(m[4]), float(m[5])) for m in ORIGIN_LINE.findall(output)]
+
+
+def b1b_bay_stick_problems(run: Run, output: str, label: str, bay: int = 0) -> list[str]:
+    """A B-1B bay stick: eight Mk 82 from the first eight places of bay row `bay`'s grid (4 abreast, outermost
+    first, bottom tier then the next), 0.25 s apart, the doors open before the first and shut after the last,
+    impacts, egress, not lost, the Heavy class's level profile (B1B-9)."""
+    problems = consistency_problems(run, label)
+    problems += bay_door_problems(run, label)
+    releases = run.of("RELEASE")
+    if len(releases) != 8:
+        problems.append(f"{label}: {len(releases)} releases, want a stick of 8")
+    times = run.times("RELEASE")
+    if any(abs((b - a) - 0.25) > 0.02 for a, b in zip(times, times[1:])):
+        problems.append(f"{label}: the stick is not 0.25 s apart: {times}")
+    origins = b1b_origins(output)
+    if len(origins) != len(releases):
+        problems.append(f"{label}: {len(origins)} origin lines for {len(releases)} releases")
+    forward, lo, hi = B1B_BAYS[bay]
+    for n, origin in enumerate(origins[:8]):
+        want = (B2_COLUMNS[n % 4], -0.62 + 1.3 * (n // 4), forward)
+        if abs(origin[0] - want[0]) > 0.1 or abs(origin[1] - want[1]) > 0.1 or abs(origin[2] - want[2]) > 1.0:
+            problems.append(f"{label}: bomb {n + 1} left from {origin}, the grid's place is {want}")
+        if not lo < origin[2] < hi or not -4.0 < origin[0] < 4.0:
+            problems.append(f"{label}: bomb {n + 1} left from {origin}, outside bay {bay}'s opening")
+    if len(set(origins)) != len(origins):
+        problems.append(f"{label}: two bombs left from one place")
+    if any(r.get("station") != str(bay) for r in releases):
+        problems.append(f"{label}: released from stations {sorted({r.get('station') for r in releases})}, want bay row {bay}")
+    if not run.of("IMPACT"):
+        problems.append(f"{label}: no bomb landed")
+    if not run.of("EGRESS"):
+        problems.append(f"{label}: no EGRESS after the stick")
+    if run.of("LOST"):
+        problems.append(f"{label}: the B-1B was lost")
+    if run.setup.get("aircraft") != "B1b":
+        problems.append(f"{label}: flew {run.setup.get('aircraft')}, want B1b")
+    # The strike class is the rule's (maximum takeoff 477,000 lb: Heavy), and a Heavy flies the level run.
+    chosen = {p.get("name") for p in run.of("PROFILE") if p.get("name") not in (None, "none")}
+    if chosen and chosen != {"level"}:
+        problems.append(f"{label}: flew the {sorted(chosen)} profile, the Heavy class's is level")
+    return problems
+
+
+def b1b_stick_problems(output: str) -> list[str]:
+    """`ai-strike-b1b-stick`: an AI B-1B at 20,000 ft drops a stick of eight Mk 82 from its forward bay's
+    grid, one every 0.25 s from the grid's own first eight places (B1B-6): the cells a human's press
+    leaves from (`a2g-release-origin-b1b`)."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    return b1b_bay_stick_problems(runs[0], output, "B-1B stick", 0)
+
+
+def b1b_bay_row_problems(bay: int, label: str) -> Callable[[str], list[str]]:
+    """`ai-strike-b1b-mid` and `-aft` (B1B-9): the same stick from the intermediate (row 1) or aft (row 2) bay."""
+    def check(output: str) -> list[str]:
+        runs = parse_runs(output)
+        if len(runs) != 1:
+            return [f"expected one strike run, got {len(runs)}"]
+        return b1b_bay_stick_problems(runs[0], output, label, bay)
+    return check
+
+
+def b1b_quick_wing_problems(output: str) -> list[str]:
+    """`ai-strike-b1b-quick-wing`: a Quick Mission with the Ukraine factory as the ground target: the B-1B
+    wing takes the Strike role (the Heavy class's default) and flies the same stick from its forward bay
+    at the 5,000 ft heavy floor."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    problems = b1b_bay_stick_problems(runs[0], output, "B-1B quick wing", 0)
+    role = (runs[0].first("ROLE") or {}).get("role")
+    if role != "strike":
+        problems.append(f"B-1B quick wing: the wing was given role {role}, want strike")
+    return problems
+
+
+def b1b_pack_problems(output: str) -> list[str]:
+    """`ai-strike-b1b-pack`: the default load's seven-packs leave the forward bay a pack at a time, the
+    first bomb of each pack from the grid's own place (columns -1.95, +1.95, -0.65, +0.65 ft)."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run = runs[0]
+    problems = consistency_problems(run, "B-1B pack")
+    problems += bay_door_problems(run, "B-1B pack")
+    origins = b1b_origins(output)
+    if len(origins) % 7 or len(origins) < 28:
+        problems.append(f"{len(origins)} bombs, want whole packs of seven, four packs")
+    forward = B1B_BAYS[0][0]
+    for pack in range(len(origins) // 7):
+        first = origins[pack * 7]
+        want = (B2_COLUMNS[pack % 4], -0.62, forward)
+        if abs(first[0] - want[0]) > 0.1 or abs(first[1] - want[1]) > 0.1 or abs(first[2] - want[2]) > 1.0:
+            problems.append(f"pack {pack + 1} left from {first}, the row's place is {want}")
+    if not run.of("IMPACT"):
+        problems.append("no bomb landed")
+    if run.of("LOST"):
+        problems.append("the B-1B was lost")
+    return problems
+
+
+def tu160_stick_problems(output: str) -> list[str]:
+    """`ai-strike-tu160-stick` (T160-6): an AI Tu-160 at 20,000 ft drops the six Mk 82 of its forward bay from
+    the grid's own places (four abreast, outermost first, the forward row then the back one), the same cells
+    `a2g-release-origin-tu160` reads off a human's release; doors open for it, the bombs fall and it leaves."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run = runs[0]
+    problems = consistency_problems(run, "Tu-160 stick")
+    problems += bay_door_problems(run, "Tu-160 stick")
+    releases = run.of("RELEASE")
+    if len(releases) != 6:
+        problems.append(f"{len(releases)} releases, want the bay's six")
+    origins = [(float(r), float(u), float(f), st) for _, _, st, r, u, f in ORIGIN_LINE.findall(output)]
+    if len(origins) != len(releases):
+        problems.append(f"{len(origins)} origin lines for {len(releases)} releases")
+    columns = (-1.95, 1.95, -0.65, 0.65)
+    rows = (45.73, 38.18)
+    for n, (right, up, forward, station) in enumerate(origins):
+        want = (columns[n % 4], -1.95, rows[(n // 4) % 2])
+        if abs(right - want[0]) > 0.1 or abs(up - want[1]) > 0.1 or abs(forward - want[2]) > 0.5:
+            problems.append(f"bomb {n + 1} left from {right} {up} {forward}, the grid's place is {want}")
+        if station != "0":
+            problems.append(f"bomb {n + 1} left station {station}, want the forward bay's row 0")
+    if len(set(origins)) != len(origins):
+        problems.append("two bombs left from one place")
+    if not run.of("IMPACT"):
+        problems.append("no bomb landed")
+    if not run.of("EGRESS"):
+        problems.append("no EGRESS after the stick")
+    if run.of("LOST"):
+        problems.append("the Tu-160 was lost")
+    if run.setup.get("aircraft") != "Tu160":
+        problems.append(f"flew {run.setup.get('aircraft')}, want Tu160")
+    return problems
+
+
+# The Tu-160's aft bay row (station 1, T160-9): Mk 82 four abreast, 0.72 ft up (the flat belly; the forward row
+# stands on the keel skin at -1.95), the back row 5.60 ft and the next 13.15 ft aft of the mount.
+TU160_AFT_COLUMNS = (-1.95, 1.95, -0.65, 0.65)
+TU160_AFT_ROWS = (-5.60, -13.15)
+
+
+def tu160_aft_problems(output: str) -> list[str]:
+    """`ai-strike-tu160-aft` (T160-9): the six Mk 82 of the aft bay row (station 1) leave from the grid's own
+    places, four abreast then two, doors open for the release, and the pass leaves."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run, label = runs[0], "Tu-160 aft bay"
+    problems = consistency_problems(run, label)
+    problems += bay_door_problems(run, label)
+    releases = run.of("RELEASE")
+    if len(releases) != 6:
+        problems.append(f"{label}: {len(releases)} releases, want the row's six")
+    origins = [(float(r), float(u), float(f), st) for _, _, st, r, u, f in ORIGIN_LINE.findall(output)]
+    if len(origins) != len(releases):
+        problems.append(f"{label}: {len(origins)} origin lines for {len(releases)} releases")
+    for n, (right, up, forward, station) in enumerate(origins):
+        want = (TU160_AFT_COLUMNS[n % 4], 0.72, TU160_AFT_ROWS[(n // 4) % 2])
+        if abs(right - want[0]) > 0.1 or abs(up - want[1]) > 0.1 or abs(forward - want[2]) > 0.5:
+            problems.append(f"{label}: bomb {n + 1} left from {right} {up} {forward}, the grid's place is {want}")
+        if station != "1":
+            problems.append(f"{label}: bomb {n + 1} left station {station}, want the aft bay's row 1")
+    if not run.of("IMPACT"):
+        problems.append(f"{label}: no bomb landed")
+    if not run.of("EGRESS"):
+        problems.append(f"{label}: no EGRESS after the stick")
+    if run.of("LOST"):
+        problems.append(f"{label}: the Tu-160 was lost")
+    return problems
+
+
+def tu160_quick_wing_problems(output: str) -> list[str]:
+    """`ai-strike-tu160-quick-wing` (T160-9): a Quick Mission with the Ukraine factory as the ground target: the
+    Tu-160 wing takes the Strike role (the mission's bomber-class default) and flies the forward bay's stick."""
+    problems = tu160_stick_problems(output)
+    runs = parse_runs(output)
+    role = (runs[0].first("ROLE") or {}).get("role") if len(runs) == 1 else None
+    if role != "strike":
+        problems.append(f"Tu-160 quick wing: the wing was given role {role}, want strike")
+    return problems
+
+
+def tu160_as16_problems(output: str, target: str, label: str, kill: bool, rounds: int = 1) -> list[str]:
+    """An AI Tu-160's AS-16 (T160-9): it leaves the forward bay row's first place (three abreast, -1.59 ft), the
+    doors open for it, it hits its target (a ship: the missile's own radar; or a tank), and the pass leaves.
+    Before T160-9 the AI never fired it: a high flier's seeker could not lock inside its fire range."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run = runs[0]
+    problems = consistency_problems(run, label)
+    problems += bay_door_problems(run, label)
+    releases = run.of("RELEASE")
+    if len(releases) != rounds or any(r.get("weapon") != "AS16.JT" or r.get("station") != "0" for r in releases):
+        problems.append(f"{label}: releases {[(r.get('weapon'), r.get('station')) for r in releases]}, want {rounds} AS16.JT from station 0")
+    origins = [(float(r), float(u), float(f)) for _, _, _, r, u, f in ORIGIN_LINE.findall(output)]
+    if origins and (abs(origins[0][0] + 1.59) > 0.1 or abs(origins[0][2] - 38.61) > 0.5):
+        problems.append(f"{label}: the AS-16 left from {origins[0]}, the grid's first place is (-1.59, -1.09, 38.61)")
+    if releases and not number(releases[0].get("range_ft")) >= 20_000:
+        problems.append(f"{label}: released at {releases[0].get('range_ft')} ft, want a stand-off shot")
+    if len(run.of("IMPACT")) != rounds:
+        problems.append(f"{label}: {len(run.of('IMPACT'))} impacts, want {rounds}")
+    now, _, start = run.summary.get("target_hp", "").partition("/")
+    if not now or not start or int(now) >= int(start):
+        problems.append(f"{label}: the target is unhurt ({run.summary.get('target_hp')})")
+    if kill and not any(k.get("victim") == target for k in run.of("KILL")):
+        problems.append(f"{label}: the target ({target}) was not destroyed")
+    if run.setup.get("target") != target:
+        problems.append(f"{label}: aimed at {run.setup.get('target')}, want {target}")
+    if run.setup.get("aircraft") != "Tu160":
+        problems.append(f"{label}: flew {run.setup.get('aircraft')}, want Tu160")
+    return problems
+
+
+def tu160_antiship_problems(output: str) -> list[str]:
+    """`ai-strike-tu160-antiship`: an AI Tu-160 with its AS-16 loaded fires one at the Krivak of the Ukraine
+    surface fleet from the forward bay (T160-9; the AS-16 is an active radar surface missile, so it wants a
+    ship). The run stops at 115 s: the missile hits at 109 s (the ship left with 150 of 500) and the fleet
+    shoots the Tu-160 down at about 119 s.
+
+    Update FOLLOW-THROUGH (0.2.3, John 2026-12-27): two AS-16 leave 0.25 s apart (what the Krivak needs), both hit
+    at 109 s and the Krivak is destroyed."""
+    return tu160_as16_problems(output, KRIVAK_ID, "Tu-160 AS-16 at the Krivak", kill=True, rounds=KRIVAK_AS16_ROUNDS)
+
+
+def tu160_as16_tank_problems(output: str) -> list[str]:
+    """`ai-strike-tu160-as16-tank`: the same AS-16 against the T-90 of the column kills it."""
+    return tu160_as16_problems(output, "0x50000001", "Tu-160 AS-16 at the T-90", kill=True)
+
+
+# The Tu-26's bay (T26-6, 2026-11-16; T26-5's grid): the Mk 82s hang four abreast at 1.3 ft (outermost left,
+# right, then the inner pair), the first row 27.18 ft forward, the second 19.63 ft, 3.29 ft under the
+# reference point; the release-origin scenario `a2g-release-origin-tu26` shows the human's trigger leaves from
+# the same cells.
+TU26_MK82_CELLS = [(x, -3.29, f) for f in (27.18, 19.63) for x in (-1.95, 1.95, -0.65, 0.65)]
+TU26_OPENING_FORWARD = (12.5, 35.5)
+
+
+def tu26_stick_problems(output: str) -> list[str]:
+    """`ai-strike-tu26-stick`: an AI Tu-26 (a Heavy) at 20,000 ft drops a stick of eight Mk 82 from its belly bay
+    grid (T26-6): one every 0.25 s from the grid's own eight places, the doors opened for the release and shut
+    after, egress after the last; each place is the one the human's trigger uses."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run = runs[0]
+    problems = consistency_problems(run, "Tu-26 stick")
+    problems += bay_door_problems(run, "Tu-26 stick")
+    releases = run.of("RELEASE")
+    if len(releases) != 8:
+        problems.append(f"{len(releases)} releases, want a stick of 8")
+    times = run.times("RELEASE")
+    if any(abs((b - a) - 0.25) > 0.02 for a, b in zip(times, times[1:])):
+        problems.append(f"the stick is not 0.25 s apart: {times}")
+    origins = [(float(r), float(u), float(f)) for _, _, _, r, u, f in ORIGIN_LINE.findall(output)]
+    if len(origins) != len(releases):
+        problems.append(f"{len(origins)} origin lines for {len(releases)} releases")
+    for n, (origin, want) in enumerate(zip(origins, TU26_MK82_CELLS)):
+        if abs(origin[0] - want[0]) > 0.1 or abs(origin[1] - want[1]) > 0.1 or abs(origin[2] - want[2]) > 1.0:
+            problems.append(f"bomb {n + 1} left from {origin}, the grid's place is {want}")
+        lo, hi = TU26_OPENING_FORWARD
+        if not lo < origin[2] < hi or not abs(origin[0]) < 2.95:
+            problems.append(f"bomb {n + 1} left from {origin}, outside the opening")
+    if len(set(origins)) != len(origins):
+        problems.append("two bombs left from one place")
+    if not run.of("IMPACT"):
+        problems.append("no bomb landed")
+    if not run.of("EGRESS"):
+        problems.append("no EGRESS after the stick")
+    if run.of("LOST"):
+        problems.append("the Tu-26 was lost")
+    if run.setup.get("aircraft") != "Tu26":
+        problems.append(f"flew {run.setup.get('aircraft')}, want Tu26")
+    return problems
+
+
+# The Tu-26's glove pylons (T26-9; T26-5's rows 7 and 8, stations 2 and 3 of the run): a store hangs 10.6 to
+# 12.0 ft out of the centre line, 4.33 ft forward of the reference point, 4.1 to 4.7 ft under it (the Mk 82s
+# in a 3 abreast beam, the Harpoon at the outermost place of the same row); the left and the right glove
+# alternate, the left first. The belly doors do not move for a pylon release.
+TU26_GLOVE_OUT_FT = (10.5, 12.1)
+TU26_GLOVE_FORWARD = 4.33
+TU26_GLOVE_UP_FT = (-4.8, -4.0)
+
+
+def tu26_glove_problems(run: Run, output: str, label: str, count: int, weapon: str | None = None) -> list[str]:
+    """The release cells of `count` stores from a glove row: forward 4.33 ft, 10.5 to 12.1 ft out, the sides
+    alternating from the left, the belly doors untouched."""
+    problems: list[str] = []
+    releases = run.of("RELEASE")
+    if len(releases) != count:
+        problems.append(f"{label}: {len(releases)} releases, want {count}")
+    if weapon and any(r.get("weapon") != weapon for r in releases):
+        problems.append(f"{label}: released {sorted({r.get('weapon') for r in releases})}, want {weapon}")
+    origins = [(float(r), float(u), float(f)) for _, _, _, r, u, f in ORIGIN_LINE.findall(output)]
+    if len(origins) != len(releases):
+        problems.append(f"{label}: {len(origins)} origin lines for {len(releases)} releases")
+    for n, (right, up, forward) in enumerate(origins):
+        side = -1.0 if n % 2 == 0 else 1.0
+        if right * side <= 0 or not TU26_GLOVE_OUT_FT[0] <= abs(right) <= TU26_GLOVE_OUT_FT[1]:
+            problems.append(f"{label}: store {n + 1} left {right} ft out, want {'left' if side < 0 else 'right'}, "
+                            f"{TU26_GLOVE_OUT_FT[0]} to {TU26_GLOVE_OUT_FT[1]} ft")
+        if abs(forward - TU26_GLOVE_FORWARD) > 0.5 or not TU26_GLOVE_UP_FT[0] <= up <= TU26_GLOVE_UP_FT[1]:
+            problems.append(f"{label}: store {n + 1} left from up {up}, forward {forward}, the glove's place is forward "
+                            f"{TU26_GLOVE_FORWARD}, up {TU26_GLOVE_UP_FT}")
+    if any(r.get("station") != "2" for r in releases):
+        problems.append(f"{label}: released from stations {sorted({r.get('station') for r in releases})}, want the glove row (2)")
+    if any(number(r.get("bay")) > 0.05 for r in releases) or run.of("BAY"):
+        problems.append(f"{label}: the bay doors moved for a glove release")
+    if run.of("LOST"):
+        problems.append(f"{label}: the Tu-26 was lost")
+    if run.setup.get("aircraft") != "Tu26":
+        problems.append(f"{label}: flew {run.setup.get('aircraft')}, want Tu26")
+    return problems
+
+
+def tu26_pylon_problems(output: str) -> list[str]:
+    """`ai-strike-tu26-pylon`: six Mk 82 on the inner glove row (station 2) leave one every 0.25 s from the two
+    gloves, left and right alternating, with the belly doors untouched, then impact and egress."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run, label = runs[0], "Tu-26 pylon"
+    problems = consistency_problems(run, label) + tu26_glove_problems(run, output, label, 6, "MK82.JT")
+    times = run.times("RELEASE")
+    if any(abs((b - a) - 0.25) > 0.02 for a, b in zip(times, times[1:])):
+        problems.append(f"{label}: the stick is not 0.25 s apart: {times}")
+    if not run.of("IMPACT"):
+        problems.append(f"{label}: no bomb landed")
+    if not run.of("EGRESS"):
+        problems.append(f"{label}: no EGRESS")
+    return problems
+
+
+def tu26_quick_wing_problems(output: str) -> list[str]:
+    """`ai-strike-tu26-quick-wing`: a Quick Mission with the Ukraine factory as the ground target: the Tu-26
+    wing takes the Strike role (the mission's bomber-class default) and flies the same stick from its belly bay
+    as the plain run does, doors and all."""
+    problems = tu26_stick_problems(output)
+    runs = parse_runs(output)
+    if len(runs) == 1:
+        role = (runs[0].first("ROLE") or {}).get("role")
+        if role != "strike":
+            problems.append(f"Tu-26 quick wing: the wing was given role {role}, want strike")
+    return problems
+
+
+def tu26_antiship_problems(output: str) -> list[str]:
+    """`ai-strike-tu26-antiship`: an AI Tu-26 with two AGM-84E on its inner glove row sinks the Krivak of the
+    Ukraine surface fleet from 15 nm: one Harpoon leaves each glove, the doors stay shut, both hit and the ship
+    is destroyed. (The Tu-26's own AS-16 is not flown by the AI at a ship or a ground vehicle: the radar missile
+    path of T160-9, docs/formats/aircraft-variety.md, T26-9.)"""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run, label = runs[0], "Tu-26 Harpoon"
+    problems = consistency_problems(run, label) + tu26_glove_problems(run, output, label, 2, "AGM84E.JT")
+    if len(run.of("IMPACT")) != 2:
+        problems.append(f"{label}: {len(run.of('IMPACT'))} impacts, want 2")
+    if not any(k.get("victim") == KRIVAK_ID for k in run.of("KILL")):
+        problems.append(f"{label}: the Krivak ({KRIVAK_ID}) was not destroyed")
+    if run.setup.get("target") != KRIVAK_ID:
+        problems.append(f"{label}: aimed at {run.setup.get('target')}, want the Krivak")
+    return problems
+
+
+# The Su-34's first cells (SU34-6, 2026-11-16): where a human's first press leaves each row's store
+# (`a2g-release-origin-su34`), (right, up, forward) feet at the SU34-5 station positions. The AI's
+# release takes the same cells (`tore_world::ai_wings::release`).
+SU34_CELLS = {
+    "AS14.JT": (1, (-4.50, -2.05, 8.90)),
+    "AT12.JT": (2, (-18.00, -1.78, -3.40)),
+    "LAU61.JT": (2, (-18.00, -2.02, -3.40)),
+}
+
+
+def su34_origin_problems(output: str) -> list[str]:
+    """`ai-strike-su34-origin`: an AI Su-34 on the Ukraine column with an AS-14 (fuselage row), an
+    AT-12 and a LAU-61 pod (wing row): each release leaves from the cell a human's first press
+    leaves from, the missiles guide onto their own laser spot, the rocket lands, and it egresses."""
+    runs = parse_runs(output)
+    if len(runs) != len(SU34_CELLS):
+        return [f"{len(runs)} runs finished, want {len(SU34_CELLS)}"]
+    problems: list[str] = []
+    for run, (weapon, (station, want)) in zip(runs, SU34_CELLS.items()):
+        label = f"Su-34 {weapon}"
+        problems += consistency_problems(run, label)
+        if run.setup.get("aircraft") != "Su34" or run.setup.get("load") != weapon:
+            problems.append(f"{label}: flew {run.setup.get('aircraft')} with {run.setup.get('load')}")
+        release, impact = run.first("RELEASE"), run.first("IMPACT")
+        if release is None or impact is None:
+            problems.append(f"{label}: no release or no impact")
+            continue
+        if release.get("weapon") != weapon or release.get("station") != str(station):
+            problems.append(f"{label}: released {release.get('weapon')} from station {release.get('station')}")
+        origin = run.first("ORIGIN")
+        if origin is None:
+            problems.append(f"{label}: no ORIGIN line")
+            continue
+        right, up, forward = origin.get("right"), origin.get("up"), origin.get("forward")
+        for name, got, expect, tol in zip(("right", "up", "forward"), (right, up, forward), want, (0.05, 0.05, 0.5)):
+            if abs(float(got) - expect) > tol:
+                problems.append(f"{label}: left {name} {got}, a human's first press leaves from {expect}")
+        if weapon != "LAU61.JT":
+            if release.get("guided") != "Guiding" or release.get("spot_owner") != (run.first("start") or {}).get("plane", "0"):
+                problems.append(f"{label}: {release.get('guided')} on aircraft {release.get('spot_owner')}'s spot, want guiding on its own")
+            if not number(impact.get("miss_ft")) <= GUIDED_MISS_FT:
+                problems.append(f"{label}: landed {impact.get('miss_ft')} ft from the target")
+        if weapon == "AS14.JT" and not run.of("KILL"):
+            problems.append(f"{label}: no KILL")
+        if not run.of("EGRESS"):
+            problems.append(f"{label}: no EGRESS")
+        if run.of("LOST"):
+            problems.append(f"{label}: the Su-34 was lost")
+    return problems
+
+
+# SU34-9 (2026-11-16): the cells an AI Su-34's Mk 82 leaves from, one a station row: the cells a human's first
+# press of the same store leaves from (`a2g-release-origin` run by hand on the SU34-5 station positions: row 6
+# the fuselage pair under the intake duct, row 7 the outer wing pylon). (right, up, forward) in feet.
+SU34_MK82_CELLS = {1: (-4.50, -3.46, 6.15), 2: (-18.00, -1.78, -3.40)}
+# The cell an AGM-84E leaves the outer wing pylon from (a missile hangs 0.11 ft lower than the bomb).
+SU34_HARPOON_CELL = (-18.00, -1.89, -3.40)
+
+
+def su34_bombs_problems(output: str) -> list[str]:
+    """`ai-strike-su34-bombs`: an AI Su-34 (strike class Fighter: the fighter passes, one bomb a pass) drops a Mk 82
+    from each of its two bomb rows, the fuselage row (station 1, under the intake ducts) and the wing row
+    (station 2, the outer pylon): a level pass at 5,000 ft, the bomb leaving the cell a human's first press
+    leaves from, the bay doors untouched (no bay), a landing inside the skill's circle and gate, an egress."""
+    runs = parse_runs(output)
+    wanted = [
+        dict(label=f"Su-34 Mk 82 row {station}", profile="level", skill=1, miss=MISS_FT_MAX[1],
+             min_alt=4500.0, max_alt=5500.0)
+        for station in SU34_MK82_CELLS
+    ]
+    problems = strike_problems(output, wanted)
+    if len(runs) != len(wanted):
+        return problems
+    for run, (station, want) in zip(runs, SU34_MK82_CELLS.items()):
+        label = f"Su-34 Mk 82 row {station}"
+        if run.setup.get("aircraft") != "Su34" or run.setup.get("load") != "MK82.JT":
+            problems.append(f"{label}: flew {run.setup.get('aircraft')} with {run.setup.get('load')}")
+        release, origin = run.first("RELEASE"), run.first("ORIGIN")
+        if release is None or origin is None:
+            continue
+        if release.get("station") != str(station):
+            problems.append(f"{label}: released from station {release.get('station')}")
+        if number(release.get("bay")) > 0.05 or run.of("BAY"):
+            problems.append(f"{label}: a bay door moved on a jet with no bay")
+        got = tuple(float(origin[k]) for k in ("right", "up", "forward"))
+        for name, g, w, tol in zip(("right", "up", "forward"), got, want, (0.05, 0.05, 0.5)):
+            if abs(g - w) > tol:
+                problems.append(f"{label}: left {name} {g}, a human's first press leaves from {w}")
+        if not run.of("EGRESS"):
+            problems.append(f"{label}: no EGRESS")
+    return problems
+
+
+def su34_default_problems(output: str) -> list[str]:
+    """`ai-strike-su34-default`: an AI Su-34 on the default load picks its own store (`--choose-store`): a laser
+    store it can guide (the AS-14 or the AT-12, never the AA-11 or the gun), releases it guided on its own spot,
+    lands it within the guided limit, destroys the tank and egresses."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"{len(runs)} runs finished, want 1"]
+    run, label = runs[0], "Su-34 default load"
+    problems = consistency_problems(run, label)
+    if run.setup.get("aircraft") != "Su34":
+        problems.append(f"{label}: flew {run.setup.get('aircraft')}")
+    plane = (run.first("start") or {}).get("plane", "0")
+    release, impact = run.first("RELEASE"), run.first("IMPACT")
+    if release is None or impact is None:
+        return problems + [f"{label}: no release or no impact"]
+    if release.get("weapon") not in ("AS14.JT", "AT12.JT"):
+        problems.append(f"{label}: released {release.get('weapon')}, want an AS-14 or an AT-12 of the default load")
+    selected = run.first("SELECTION") or {}
+    if selected.get("kind") != "Laser":
+        problems.append(f"{label}: selected a {selected.get('kind')} store, want a laser one")
+    if release.get("guided") != "Guiding" or release.get("spot_owner") != plane:
+        problems.append(f"{label}: {release.get('guided')} on aircraft {release.get('spot_owner')}'s spot, want guiding on its own ({plane})")
+    if not number(impact.get("miss_ft")) <= GUIDED_MISS_FT:
+        problems.append(f"{label}: landed {impact.get('miss_ft')} ft from the target, want at most {GUIDED_MISS_FT:.0f}")
+    if not _target_hurt(run):
+        problems.append(f"{label}: the target is unhurt ({run.summary.get('target_hp')})")
+    if not run.of("EGRESS"):
+        problems.append(f"{label}: no EGRESS")
+    if run.of("LOST"):
+        problems.append(f"{label}: the Su-34 was lost")
+    return problems
+
+
+def su34_quick_wing_problems(output: str) -> list[str]:
+    """`ai-strike-su34-quick-wing`: a Quick Mission with the Ukraine factory as the ground target: a Su-34 wing is
+    bomber class (the record's class word 0x4000), takes the Strike role, flies the strike from the default
+    load's AS-14 row on its own laser spot, lands the missile within the guided limit and egresses."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run, label = runs[0], "Su-34 quick wing"
+    problems = consistency_problems(run, label)
+    role = run.first("ROLE") or {}
+    if role.get("role") != "strike":
+        problems.append(f"{label}: the wing was given role {role.get('role')}, want strike")
+    if run.setup.get("aircraft") != "Su34" or run.setup.get("load") != "AS14.JT":
+        problems.append(f"{label}: flew {run.setup.get('aircraft')} with {run.setup.get('load')}, want the default AS-14")
+    release, impact = run.first("RELEASE"), run.first("IMPACT")
+    if release is None or impact is None:
+        return problems + [f"{label}: no release or no impact"]
+    if release.get("weapon") != "AS14.JT" or release.get("station") != "1":
+        problems.append(f"{label}: released {release.get('weapon')} from station {release.get('station')}")
+    if release.get("guided") != "Guiding" or release.get("spot_owner") != role.get("plane"):
+        problems.append(f"{label}: {release.get('guided')} on aircraft {release.get('spot_owner')}'s spot, want guiding on the wing's own ({role.get('plane')})")
+    if not number(impact.get("miss_ft")) <= GUIDED_MISS_FT:
+        problems.append(f"{label}: landed {impact.get('miss_ft')} ft from the target, want at most {GUIDED_MISS_FT:.0f}")
+    if not run.of("KILL"):
+        problems.append(f"{label}: the missile destroyed nothing")
+    if not run.of("EGRESS"):
+        problems.append(f"{label}: no EGRESS")
+    if run.of("LOST"):
+        problems.append(f"{label}: the Su-34 was lost")
+    return problems
+
+
+def su34_antiship_problems(output: str) -> list[str]:
+    """`ai-strike-su34-antiship`: an AI Su-34 with two AGM-84E on its outer wing pylons (row 7) sinks the Krivak of
+    the Ukraine surface fleet from 15 nm: one Harpoon leaves each wing, both hit and the ship is destroyed. The
+    run stops at 40 s: after the kill the AI flies on towards the fleet and is shot down at about 52 s, a known
+    limit (the B-52's run has the same, docs/formats/aircraft-variety.md, SU34-9)."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run, label = runs[0], "Su-34 Harpoon"
+    problems = consistency_problems(run, label)
+    releases = run.of("RELEASE")
+    if len(releases) != 2 or any(r.get("weapon") != "AGM84E.JT" or r.get("station") != "2" for r in releases):
+        problems.append(f"{label}: releases {[(r.get('weapon'), r.get('station')) for r in releases]}, want two AGM84E.JT from station 2")
+    rights = sorted(float(o.get("right", "nan")) for o in run.of("ORIGIN"))
+    if rights != [-18.0, 18.0]:
+        problems.append(f"{label}: the Harpoons left from {rights} ft out, want one a wing at 18 ft")
+    for origin in run.of("ORIGIN"):
+        for name, want in zip(("up", "forward"), SU34_HARPOON_CELL[1:]):
+            if abs(float(origin.get(name, "nan")) - want) > 0.1:
+                problems.append(f"{label}: a Harpoon left {name} {origin.get(name)}, the pylon's cell is {want}")
+    if any(number(r.get("bay")) > 0.05 for r in releases) or run.of("BAY"):
+        problems.append(f"{label}: a bay door moved on a jet with no bay")
+    if len(run.of("IMPACT")) != 2:
+        problems.append(f"{label}: {len(run.of('IMPACT'))} impacts, want 2")
+    if not any(k.get("victim") == KRIVAK_ID for k in run.of("KILL")):
+        problems.append(f"{label}: the Krivak ({KRIVAK_ID}) was not destroyed")
+    if run.of("LOST"):
+        problems.append(f"{label}: the Su-34 was lost inside the 40 s window")
+    if run.setup.get("target") != KRIVAK_ID:
+        problems.append(f"{label}: aimed at {run.setup.get('target')}, want the Krivak")
+    return problems
+
+
+def b2_climb_problems(output: str) -> list[str]:
+    """`ai-strike-b2-climb`: from 5,000 ft 30 nm out an AI B-2 climbs to its release floor (10,000 ft
+    or more) before it bombs, then bombs and gets out; it never gets low."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run = runs[0]
+    problems = consistency_problems(run, "B-2 climb")
+    releases = run.of("RELEASE")
+    if not releases:
+        return problems + ["no release from 5,000 ft over 30 nm"]
+    if any(number(r.get("alt_ft")) < 9000 for r in releases):
+        problems.append(f"released at {releases[0].get('alt_ft')} ft, under its floor")
+    if number(run.summary.get("min_agl_ft")) < 4000:
+        problems.append(f"flew down to {run.summary.get('min_agl_ft')} ft above the ground")
+    if not run.of("IMPACT"):
+        problems.append("no bomb landed")
+    if not run.of("EGRESS"):
+        problems.append("no EGRESS after the stick")
+    if run.of("LOST"):
+        problems.append("the B-2 was lost")
+    return problems
+
+
+def b2_paveway_problems(output: str) -> list[str]:
+    """`ai-strike-b2-paveway`: an AI B-2's Paveway III leaves the first place of its left bay's grid
+    (4 abreast, outermost first) and kills the tank on its laser spot (B2-9)."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run = runs[0]
+    problems = consistency_problems(run, "B-2 Paveway")
+    problems += bay_door_problems(run, "B-2 Paveway")
+    origins = ORIGIN_LINE.findall(output)
+    if len(origins) != 1:
+        return problems + [f"{len(origins)} origin lines, want 1"]
+    _, _, station, right, up, forward = origins[0]
+    for name, got, want, tol in (("right", right, -7.28, 0.1), ("up", up, -1.79, 0.1), ("forward", forward, 6.67, 1.0)):
+        if abs(float(got) - want) > tol:
+            problems.append(f"Paveway left {name} {got}, the grid's first place is {want}")
+    if station != "2":
+        problems.append(f"released from station {station}, want the left bay's Paveway row 2")
+    if not run.of("KILL"):
+        problems.append("the laser bomb did not kill its target")
+    if not run.of("EGRESS"):
+        problems.append("no EGRESS")
+    return problems
+
+
+# The B-52's bay and pylon places (B52-5 and B52-9; `combat::bays::GRIDS`, `Location::Beam`). Bay row 3 is
+# station 2 of the run, at 13.87 ft forward: a 4 abreast row (outermost first, alternating sides), three
+# tiers (up -5.29 ft for the bottom one, 1.31 ft between tiers). Pylon row 7 is station 1: a beam three
+# abreast on each wing (17.33 ft out, 1.37 ft between stores), 10.33 ft forward, 2.43 ft up for a Mk 82,
+# the left and the right wing alternating; a Harpoon hangs 2.32 ft up.
+B52_COLUMNS = (-1.95, 1.95, -0.65, 0.65)
+B52_ROW3_FORWARD = 13.87
+B52_ROW3_BOTTOM_UP = -5.29
+B52_TIER_UP_FT = 1.31
+B52_BEAM_OUT_FT = (15.96, 18.70, 17.33)
+B52_PYLON_FORWARD = 10.33
+
+
+def b52_row3_cells(count: int) -> list[tuple[float, float, float]]:
+    """The first `count` Mk 82 places of the B-52's forward bay row: (right, up, forward) feet."""
+    cells = [(column, B52_ROW3_BOTTOM_UP + B52_TIER_UP_FT * tier, B52_ROW3_FORWARD)
+             for tier in range(3) for column in B52_COLUMNS]
+    return cells[:count]
+
+
+def b52_origins(output: str) -> list[tuple[float, float, float]]:
+    return [(float(m[3]), float(m[4]), float(m[5])) for m in ORIGIN_LINE.findall(output)]
+
+
+def b52_bay_stick_problems(run: Run, output: str, label: str) -> list[str]:
+    """A B-52 bay stick: eight Mk 82 from the forward row's first eight places, 0.25 s apart, the doors
+    open before the first and shut after the last, impacts, egress, not lost."""
+    problems = consistency_problems(run, label)
+    problems += bay_door_problems(run, label)
+    releases = run.of("RELEASE")
+    if len(releases) != 8:
+        problems.append(f"{label}: {len(releases)} releases, want a stick of 8")
+    times = run.times("RELEASE")
+    if any(abs((b - a) - 0.25) > 0.02 for a, b in zip(times, times[1:])):
+        problems.append(f"{label}: the stick is not 0.25 s apart: {times}")
+    origins = b52_origins(output)
+    if len(origins) != len(releases):
+        problems.append(f"{label}: {len(origins)} origin lines for {len(releases)} releases")
+    for n, (origin, want) in enumerate(zip(origins, b52_row3_cells(8))):
+        if abs(origin[0] - want[0]) > 0.1 or abs(origin[1] - want[1]) > 0.1 or abs(origin[2] - want[2]) > 0.5:
+            problems.append(f"{label}: bomb {n + 1} left from {origin}, the row's place is {want}")
+    if len(set(origins)) != len(origins):
+        problems.append(f"{label}: two bombs left from one place")
+    if any(r.get("station") != "2" for r in releases):
+        problems.append(f"{label}: released from stations {sorted({r.get('station') for r in releases})}, want the forward bay row (2)")
+    if not run.of("IMPACT"):
+        problems.append(f"{label}: no bomb landed")
+    if not run.of("EGRESS"):
+        problems.append(f"{label}: no EGRESS after the stick")
+    if run.of("LOST"):
+        problems.append(f"{label}: the B-52 was lost")
+    if run.setup.get("aircraft") != "B52":
+        problems.append(f"{label}: flew {run.setup.get('aircraft')}, want B52")
+    return problems
+
+
+def b52_stick_problems(output: str) -> list[str]:
+    """`ai-strike-b52-stick`: an AI B-52 at 20,000 ft drops a stick of eight Mk 82 from its forward bay
+    row's grid (B52-9): the doors open for it (BMB-AI), one bomb every 0.25 s from the first eight
+    places, egress after the last."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    problems = b52_bay_stick_problems(runs[0], output, "B-52 stick")
+    if any(number(r.get("alt_ft")) < 15000 for r in runs[0].of("RELEASE")):
+        problems.append("released below the 15,000 ft this run's threat floor")
+    return problems
+
+
+def b52_quick_wing_problems(output: str) -> list[str]:
+    """`ai-strike-b52-quick-wing`: a Quick Mission with the Ukraine factory as the ground target: the B-52
+    wing takes the Strike role (the mission's bomber-class default) and flies the same stick from its bay."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    problems = b52_bay_stick_problems(runs[0], output, "B-52 quick wing")
+    role = (runs[0].first("ROLE") or {}).get("role")
+    if role != "strike":
+        problems.append(f"B-52 quick wing: the wing was given role {role}, want strike")
+    return problems
+
+
+def b52_pylon_problems(output: str) -> list[str]:
+    """`ai-strike-b52-pylon`: six Mk 82 from the wing pylons (row 7, station 1) leave one every 0.25 s from
+    the beams, left and right alternating, three abreast a wing, with the bay doors untouched."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return ["expected one strike run, got %d" % len(runs)]
+    run, label = runs[0], "B-52 pylon"
+    problems = consistency_problems(run, label)
+    releases = run.of("RELEASE")
+    if len(releases) != 6:
+        problems.append(f"{label}: {len(releases)} releases, want a stick of 6")
+    times = run.times("RELEASE")
+    if any(abs((b - a) - 0.25) > 0.02 for a, b in zip(times, times[1:])):
+        problems.append(f"{label}: the stick is not 0.25 s apart: {times}")
+    origins = b52_origins(output)
+    if len(origins) != len(releases):
+        problems.append(f"{label}: {len(origins)} origin lines for {len(releases)} releases")
+    for n, origin in enumerate(origins):
+        side = -1.0 if n % 2 == 0 else 1.0
+        want = (side * B52_BEAM_OUT_FT[n // 2 % 3], None, B52_PYLON_FORWARD)
+        if abs(origin[0] - want[0]) > 0.1 or abs(origin[2] - want[2]) > 0.5 or not 2.0 <= origin[1] <= 3.0:
+            problems.append(f"{label}: bomb {n + 1} left from {origin}, the beam's place is right {want[0]} forward {want[2]}")
+    if any(r.get("station") != "1" for r in releases):
+        problems.append(f"{label}: released from stations {sorted({r.get('station') for r in releases})}, want the pylon row (1)")
+    if any(number(r.get("bay")) > 0.05 for r in releases) or run.of("BAY"):
+        problems.append(f"{label}: the bay doors moved for a pylon release")
+    if not run.of("IMPACT"):
+        problems.append(f"{label}: no bomb landed")
+    if not run.of("EGRESS"):
+        problems.append(f"{label}: no EGRESS")
+    if run.of("LOST"):
+        problems.append(f"{label}: the B-52 was lost")
+    return problems
+
+
+KRIVAK_ID = "0x50000003"
+# FOLLOW-THROUGH (0.2.3, John 2026-12-27): the AS-16s the Krivak needs, 350 of its 500 hit points each.
+KRIVAK_AS16_ROUNDS = 2
+
+
+def b52_antiship_problems(output: str) -> list[str]:
+    """`ai-strike-b52-antiship`: an AI B-52 with two AGM-84E on its pylons sinks the Krivak of the Ukraine
+    surface fleet: both Harpoons leave the wing pylons (one a wing), the doors stay shut, both hit and the
+    ship is destroyed. The run stops at 60 s: after the kill the AI goes on searching and is lost within
+    8,000 ft of the fleet (about 137 s), a known limit (docs/formats/aircraft-variety.md, B52-9)."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run, label = runs[0], "B-52 Harpoon"
+    problems = consistency_problems(run, label)
+    releases = run.of("RELEASE")
+    if len(releases) != 2 or any(r.get("weapon") != "AGM84E.JT" or r.get("station") != "1" for r in releases):
+        problems.append(f"{label}: releases {[(r.get('weapon'), r.get('station')) for r in releases]}, want two AGM84E.JT from station 1")
+    origins = b52_origins(output)
+    if sorted(round(o[0], 1) for o in origins) != [-17.3, 17.3] or any(abs(o[2] - B52_PYLON_FORWARD) > 0.5 for o in origins):
+        problems.append(f"{label}: the Harpoons left from {origins}, want one a wing at 17.33 ft out, 10.33 ft forward")
+    if any(number(r.get("bay")) > 0.05 for r in releases) or run.of("BAY"):
+        problems.append(f"{label}: the bay doors moved for a pylon release")
+    if len(run.of("IMPACT")) != 2:
+        problems.append(f"{label}: {len(run.of('IMPACT'))} impacts, want 2")
+    if not any(k.get("victim") == KRIVAK_ID for k in run.of("KILL")):
+        problems.append(f"{label}: the Krivak ({KRIVAK_ID}) was not destroyed")
+    if run.of("LOST"):
+        problems.append(f"{label}: the B-52 was lost")
+    if run.setup.get("target") != KRIVAK_ID:
+        problems.append(f"{label}: aimed at {run.setup.get('target')}, want the Krivak")
+    return problems
+
+
+
+# FOLLOW-THROUGH (0.2.3, John 2026-12-27; docs/spec/ai-strike.md "Update FOLLOW-THROUGH"): a fixed-wing striker
+# fires only what a target needs, watches its guided rounds land, attacks again after a miss or takes the next
+# target while that is safe, and goes home when none is left; winchester, it stays only to guide a round that needs
+# it, otherwise it leaves the known rings at once and goes home; a wing goes home together. `--follow-through` keeps
+# a run going until the striker's strike is over and no round of its flies.
+FOLLOW_CADENCE_S = 0.2
+# A finished strike: the striker's last phase is Home, or the mission has taken its strike back (the run's last
+# activity is a way home or the formation the mission sends it to). The driver's `name=` field is read to its first
+# space: "Returning to base", "Landing", "In formation".
+HOME_ACTIVITIES = ("Returning", "Landing", "In")
+
+
+def _released_at(run: Run) -> list[tuple[float, str | None]]:
+    """Each release's time and the target the striker held then (its latest `TARGET`)."""
+    out, target = [], None
+    for kind, f in run.lines:
+        if kind == "TARGET":
+            target = f.get("target")
+        elif kind == "RELEASE":
+            out.append((number(f.get("t")), target))
+    return out
+
+
+def _home_at(run: Run) -> float | None:
+    """When the striker's strike ended: its `PHASE name=Home`, else its first way-home activity after its last
+    release."""
+    home = [t for t, name in _phases(run) if name == "Home"]
+    if home:
+        return home[0]
+    last = max(run.times("RELEASE"), default=0.0)
+    ways = [number(f.get("t")) for f in run.of("ACTIVITY")
+            if f.get("name") in HOME_ACTIVITIES and number(f.get("t")) >= last]
+    return ways[0] if ways else None
+
+
+def follow_quick_problems(output: str) -> list[str]:
+    """`ai-strike-b52-quick-agm84`: John's replay of 2026-12-24 (a B-52 fired eleven AGM-84E at one factory in
+    0.5 s). A Quick Mission B-52 wing with twelve AGM-84E on the Ukraine factories: one round a factory (100 hit
+    points, an AGM-84E does 100), each at a different factory, at the store's cadence; every round destroys its
+    factory; the striker is home after its last release and releases nothing after; its wing mate goes home with
+    it."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run, label = runs[0], "B-52 quick AGM-84E"
+    problems = consistency_problems(run, label)
+    released = _released_at(run)
+    if len(released) < 2:
+        problems.append(f"{label}: {len(released)} releases, want one at each of at least two factories")
+    targets = [target for _, target in released]
+    if len(set(targets)) != len(targets):
+        problems.append(f"{label}: more than one round at one factory: {targets}")
+    times = [t for t, _ in released]
+    if any(b - a < FOLLOW_CADENCE_S for a, b in zip(times, times[1:])):
+        problems.append(f"{label}: releases closer than the store's cadence (the salvo): {times}")
+    if len(run.of("KILL")) != len(released):
+        problems.append(f"{label}: {len(run.of('KILL'))} kills for {len(released)} rounds, want each to destroy its factory")
+    home = _home_at(run)
+    if home is None:
+        problems.append(f"{label}: never went home")
+    elif any(t > home for t in times):
+        problems.append(f"{label}: released after it went home at {home}")
+    mates = [number(f.get("t")) for f in run.of("MATE") if f.get("phase") == "Home"]
+    if home is not None and mates and abs(mates[0] - home) > 0.1:
+        problems.append(f"{label}: its wing mate went home at {mates[0]}, it at {home}: not together")
+    if run.of("LOST"):
+        problems.append(f"{label}: the B-52 was lost")
+    return problems
+
+
+def follow_miss_problems(output: str) -> list[str]:
+    """`ai-strike-follow-miss`: an F-15E with four AGM-65G against the Ukraine column's lead tank, a lone 2S6 that
+    the driver's SEAD destroys at 45 s: it releases one Maverick (one kills a tank), watches it (`Assess`) without
+    a second release, the Maverick misses, it turns back at once for a second pass, the second Maverick kills the
+    tank, and it goes home with two rounds left."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run, label = runs[0], "F-15E miss then second shot"
+    problems = consistency_problems(run, label)
+    releases = run.of("RELEASE")
+    impacts = run.of("IMPACT")
+    if len(releases) != 2 or len(impacts) != 2:
+        return problems + [f"{label}: {len(releases)} releases and {len(impacts)} impacts, want two of each"]
+    first_impact = number(impacts[0].get("t"))
+    if number(impacts[0].get("miss_ft")) < 100:
+        problems.append(f"{label}: the first Maverick hit ({impacts[0].get('miss_ft')} ft): no miss to follow")
+    if number(releases[1].get("t")) <= first_impact:
+        problems.append(f"{label}: the second Maverick left before the first landed")
+    if releases[1].get("pass") != "2":
+        problems.append(f"{label}: the second Maverick left on pass {releases[1].get('pass')}, want a second pass")
+    phases = _phases(run)
+    watched = [name for t, name in phases if number(releases[0].get("t")) < t < first_impact]
+    if watched[:1] != ["Assess"]:
+        problems.append(f"{label}: after its first release it flew {watched}, want the watch (Assess)")
+    if not any(name == "TurnBack" and abs(t - first_impact) < 0.1 for t, name in phases):
+        problems.append(f"{label}: no turn back at the miss ({first_impact})")
+    if not any(k.get("victim") == run.setup.get("target") for k in run.of("KILL")):
+        problems.append(f"{label}: the tank was not destroyed")
+    if _home_at(run) is None:
+        problems.append(f"{label}: never went home")
+    if run.of("LOST"):
+        problems.append(f"{label}: the F-15E was lost")
+    return problems
+
+
+def follow_winchester_problems(output: str) -> list[str]:
+    """`ai-strike-winchester-ff`: winchester on fire-and-forget rounds. A B-52 with one AGM-84E at the Ukraine
+    factory, no ring known: home within a second of its release, no egress, and the late kill still counted. A B-52
+    with two AGM-84E at the Ukraine fleet's Krivak, inside the fleet's known rings: the egress (out of the rings by
+    the shortest way) within a second of its last release, then home, and the kill counted."""
+    runs = parse_runs(output)
+    if len(runs) != 2:
+        return [f"expected two strike runs, got {len(runs)}"]
+    problems = []
+    for run, label, ring in ((runs[0], "winchester, no ring", False), (runs[1], "winchester, the Krivak's rings", True)):
+        problems += consistency_problems(run, label)
+        last = max(run.times("RELEASE"), default=None)
+        if last is None:
+            problems.append(f"{label}: no release")
+            continue
+        phases = [(t, name) for t, name in _phases(run) if t > last]
+        egress = [t for t, name in phases if name == "Egress"]
+        if ring and not (egress and egress[0] - last <= 1.0):
+            problems.append(f"{label}: no egress within a second of its last release: {phases}")
+        if not ring and egress:
+            problems.append(f"{label}: an egress with no ring known: {phases}")
+        if any(name in ("Exit", "TurnBack", "Attack", "Assess") for _, name in phases):
+            problems.append(f"{label}: stayed on the strike winchester: {phases}")
+        home = _home_at(run)
+        if home is None or (not ring and home - last > 1.0):
+            problems.append(f"{label}: home at {home}, its last release at {last}")
+        if not run.of("KILL"):
+            problems.append(f"{label}: the late kill was not counted")
+        if run.of("LOST"):
+            problems.append(f"{label}: the B-52 was lost")
+    return problems
+
+
+def follow_laser_problems(output: str) -> list[str]:
+    """`ai-strike-winchester-laser`: an F-16C with one GBU-10 and nothing else lases its own spot to the impact
+    (`Lase` throughout the bomb's fall) and then, winchester, goes home: no exit and no turn back."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run, label = runs[0], "F-16C own laser, winchester"
+    problems = consistency_problems(run, label)
+    releases, impacts = run.times("RELEASE"), run.times("IMPACT")
+    if len(releases) != 1 or len(impacts) != 1:
+        return problems + [f"{label}: {len(releases)} releases and {len(impacts)} impacts, want one of each"]
+    phases = _phases(run)
+    falling = [name for t, name in phases if releases[0] < t < impacts[0]]
+    lasing = [name for t, name in phases if t <= releases[0]]
+    if lasing[-1:] != ["Lase"] or falling:
+        problems.append(f"{label}: phases {phases}, want Lase from the release to the impact")
+    after = [name for t, name in phases if t >= impacts[0]]
+    if any(name in ("Exit", "TurnBack", "Attack") for name in after):
+        problems.append(f"{label}: after the impact it flew {after}, want home")
+    home = _home_at(run)
+    if home is None or home - impacts[0] > 1.0:
+        problems.append(f"{label}: home at {home}, the impact at {impacts[0]}")
+    if not run.of("KILL"):
+        problems.append(f"{label}: the tank was not destroyed")
+    return problems
+
+
+def heli_follow_problems(output: str) -> list[str]:
+    """`ai-strike-heli-follow` (HELICOPTER FOLLOW-THROUGH, John 2026-12-27: "Yes lets make the same changes for
+    helicopters as well"): a Mi-24 with one AT-2 and nothing else guides it to the impact (its exit starts only
+    then) and, winchester, goes home from its exit's end without turning back over the column; a Mi-24 with two
+    AGM-65G, fire and forget, fires the one the T-90 needs, leaves within a second (no guiding hold), and with the
+    tank destroyed goes home with its second round. Neither is lost."""
+    runs = parse_runs(output)
+    if len(runs) != 2:
+        return [f"expected two strike runs, got {len(runs)}"]
+    at2, mav = runs
+    problems = consistency_problems(at2, "Mi-24 AT-2") + consistency_problems(mav, "Mi-24 AGM-65G")
+    releases, impacts = at2.times("RELEASE"), at2.times("IMPACT")
+    if len(releases) != 1 or len(impacts) != 1:
+        problems.append(f"Mi-24 AT-2: {len(releases)} releases and {len(impacts)} impacts, want one of each")
+    else:
+        phases = [(t, name) for t, name in _phases(at2) if t > releases[0]]
+        exits = [t for t, name in phases if name == "Exit"]
+        if not exits or exits[0] < impacts[0] - 0.1:
+            problems.append(f"Mi-24 AT-2: exit at {exits[:1]} before the AT-2's impact at {impacts[0]}: not guided")
+        if any(name in ("TurnBack", "Attack") for _, name in phases):
+            problems.append(f"Mi-24 AT-2: turned back winchester: {phases}")
+        if _home_at(at2) is None:
+            problems.append("Mi-24 AT-2: never went home")
+    releases = mav.times("RELEASE")
+    if len(releases) != 1:
+        problems.append(f"Mi-24 AGM-65G: {len(releases)} releases, want the one the T-90 needs")
+    else:
+        exits = [t for t, name in _phases(mav) if name == "Exit" and t >= releases[0]]
+        if not exits or exits[0] - releases[0] > 1.0:
+            problems.append(f"Mi-24 AGM-65G: exit at {exits[:1]}, its release at {releases[0]}: held a fire-and-forget round")
+        if not mav.of("KILL"):
+            problems.append("Mi-24 AGM-65G: the T-90 was not destroyed")
+        if _home_at(mav) is None:
+            problems.append("Mi-24 AGM-65G: never went home")
+    for label, run in (("Mi-24 AT-2", at2), ("Mi-24 AGM-65G", mav)):
+        if run.of("LOST"):
+            problems.append(f"{label}: lost")
+    return problems
+
+
+def b52_defended_mk82_problems(output: str) -> list[str]:
+    """`ai-strike-b52-defended-mk82` (SAM check, John 2026-12-27: "If something can't be attacked due to SAM
+    coverage and the bomber is aware of it, it should try to escape at a safe distance"): a B-52 with nine Mk 82
+    at the Ukraine column from 20 nm, the lone SA-6 4,000 ft beyond it. It learns the SA-6 when the site locks it,
+    already inside the ring; its bombs cannot be released outside the ring, so it says "target defended, RTB" on
+    the SA-6 before the site's first launch, releases nothing, and is not lost. Before, it pressed on and was shot
+    at from 62,617 ft."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run = runs[0]
+    problems = consistency_problems(run, "B-52 Mk 82")
+    if run.of("RELEASE"):
+        problems.append("B-52 Mk 82: released under the SA-6")
+    sa6 = next((f.get("id") for f in run.of("SITE") if f.get("name") == "SA-6"), None)
+    shots = [number(f.get("t")) for f in run.of("SHOT") if f.get("site") == sa6]
+    calls = run.of("THREAT")
+    if not calls:
+        problems.append("B-52 Mk 82: no threat call, want 'target defended, RTB' on the SA-6")
+    elif calls[0].get("decision") != "threat_home" or calls[0].get("ring") != sa6:
+        problems.append(f"B-52 Mk 82: first threat call {calls[0]}, want threat_home on the SA-6 ({sa6})")
+    elif shots and not number(calls[0].get("t")) <= shots[0]:
+        problems.append(f"B-52 Mk 82: called the abort at {calls[0].get('t')} s, after the first launch at {shots[0]} s")
+    if run.of("LOST"):
+        problems.append("B-52 Mk 82: lost")
+    return problems
+
+
+B52_2S6_RING_FT = 23_600
+
+
+def b52_2s6_problems(output: str) -> list[str]:
+    """`ai-strike-b52-2s6` (SAM check, John 2026-12-27: "If something can't be attacked due to SAM coverage and
+    the bomber is aware of it, it should try to escape at a safe distance. If it can attack outside attack range
+    that is fine"): a B-52 from 14 nm at the column a lone 2S6 covers (surface seed 8), its ring 23,600 ft for the
+    B-52; the 2S6's SA-19 launches no higher than 9,500 ft over it and its guns fire no higher than 9,000 ft (the
+    records' launch zones). It sees the 2S6 on its way in, about 46,600 ft from it.
+    - AGM-65G at 20,000 ft: plans and releases from outside the ring, kills the tank, never inside the ring.
+    - Mk 82 at 20,000 ft: above everything the 2S6 has, so it bombs (8 Mk 82, from 21,931 ft) and the 2S6 never
+      fires at it, as before 0.2.3.
+    - Mk 82 at 9,000 ft: inside the 2S6's height, so the target is defended: "target defended, RTB" on the 2S6,
+      no release, and never inside the ring on its strike."""
+    runs = parse_runs(output)
+    if len(runs) != 3:
+        return [f"expected three strike runs, got {len(runs)}"]
+    mav, high, low = runs
+    problems = (consistency_problems(mav, "B-52 AGM-65G") + consistency_problems(high, "B-52 Mk 82 high")
+                + consistency_problems(low, "B-52 Mk 82 low"))
+    sa19 = next((f.get("id") for f in low.of("SITE") if f.get("name") == "2S6"), None)
+    plans = mav.of("PLAN")
+    if not plans or not min(number(f.get("range_ft")) for f in plans) >= B52_2S6_RING_FT:
+        problems.append(f"B-52 AGM-65G: plans {[f.get('range_ft') for f in plans]}, want all outside the 2S6's ring")
+    releases = mav.of("RELEASE")
+    if not releases or not min(number(f.get("range_ft")) for f in releases) >= B52_2S6_RING_FT:
+        problems.append(f"B-52 AGM-65G: releases {[f.get('range_ft') for f in releases]}, want all outside the ring")
+    if not mav.of("KILL"):
+        problems.append("B-52 AGM-65G: the tank was not destroyed")
+    if not high.of("RELEASE"):
+        problems.append("B-52 Mk 82 high: no release above the 2S6's reach")
+    if any(f.get("decision") == "threat_home" for f in high.of("THREAT")):
+        problems.append("B-52 Mk 82 high: called the target defended though the 2S6 cannot reach 20,000 ft")
+    shots = [f for f in high.of("SHOT") if f.get("site") == sa19]
+    if shots:
+        problems.append(f"B-52 Mk 82 high: the 2S6 fired at it {len(shots)} times, want never (above its reach)")
+    if low.of("RELEASE"):
+        problems.append("B-52 Mk 82 low: released under the 2S6")
+    calls = low.of("THREAT")
+    if not calls or calls[0].get("decision") != "threat_home" or calls[0].get("ring") != sa19:
+        problems.append(f"B-52 Mk 82 low: first threat call {calls[:1]}, want threat_home on the 2S6 ({sa19})")
+    for label, run in (("B-52 AGM-65G", mav), ("B-52 Mk 82 low", low)):
+        near = site_pass(run, "2S6")
+        if not near >= B52_2S6_RING_FT:
+            problems.append(f"{label}: came {near} ft from the 2S6 on its strike, inside its {B52_2S6_RING_FT} ft ring")
+    for label, run in (("B-52 AGM-65G", mav), ("B-52 Mk 82 high", high), ("B-52 Mk 82 low", low)):
+        if run.of("LOST"):
+            problems.append(f"{label}: lost")
+    return problems
+
+
+def follow_wing_problems(output: str) -> list[str]:
+    """`ai-strike-wing-home-together` (FOLLOW-THROUGH): a Quick Mission B-52 wing on the Ukraine factories, the
+    driver's B-52 with Mk 82 in its bay, its wing mate with its default AGM-84E. The mate fires one Harpoon a
+    factory; the Mk 82 B-52 takes no factory those rounds will destroy and, with every factory covered, has nothing
+    left to bomb. The mate, winchester, waits outside the rings (`Egress`) while the other is still on the strike,
+    and the two go home together."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run, label = runs[0], "B-52 quick wing"
+    problems = consistency_problems(run, label)
+    role = (run.first("ROLE") or {}).get("role")
+    if role != "strike":
+        problems.append(f"{label}: the wing was given role {role}, want strike")
+    mate = [(number(f.get("t")), f.get("phase")) for f in run.of("MATE")]
+    waits = [t for t, phase in mate if phase == "Egress"]
+    mate_home = [t for t, phase in mate if phase == "Home"]
+    home = _home_at(run)
+    if not waits or not mate_home or home is None:
+        return problems + [f"{label}: the mate {mate}, the striker home at {home}: want the mate to wait, then both home"]
+    striking = _phase_at(run, waits[-1]) not in (None, "Home")
+    if mate_home[0] - waits[-1] < 1.0 or not striking:
+        problems.append(f"{label}: the mate waited {waits[-1]} to {mate_home[0]} with the striker {_phases(run)}")
+    if abs(mate_home[0] - home) > 0.1:
+        problems.append(f"{label}: the mate went home at {mate_home[0]}, the striker at {home}: not together")
+    if run.of("RELEASE") and any(number(t) > home for t in (f.get("t") for f in run.of("RELEASE"))):
+        problems.append(f"{label}: released after going home")
+    if run.of("LOST"):
+        problems.append(f"{label}: a B-52 was lost")
+    return problems
+
+
+# F111-9 (2026-11-16): the AI flies the F-111F (an Attack class by BMB-B1's override, not a Heavy: one release a
+# pass, no stick) from every kind of station it has. The cells are where a store leaves (`ORIGIN`: right, up and
+# forward feet of the reference point) with the wing HELD at 26 degrees by the default load's stores on the outer
+# pylons: the inner pylons (rows 5 and 6, swivelling) and the outer ones (rows 7 and 8, carried) have swept to it,
+# and the first two are the human's own held cells at 650 knots (`a2g-release-origin-f111`: -8.41 / -0.50 / 2.22 and
+# -15.28 / -0.35 / -0.08), so the AI's racks are swept as the human's. A free wing at the pass's 393 knots would sit
+# at 36 degrees and every forward figure would be about 1 ft more aft. The bay row's first place is the shared grid's
+# (B-2 and B-52 grids, F111-5).
+F111_CELLS = {
+    # station: (store, right, up, forward) on the left (the first release is the left side's)
+    0: ("GBU28.JT", -8.41, -0.50, 2.22),
+    1: ("MK82.JT", -11.71, -0.35, 1.11),
+    2: ("MK82.JT", -15.28, -0.35, -0.08),
+    3: ("MK82.JT", -18.30, -0.35, -1.09),
+    4: ("MK82.JT", -0.65, -2.59, 16.54),
+}
+F111_PASS_FT = (4500.0, 5500.0)
+
+
+def f111_cell_problems(run: Run, label: str, station: int) -> list[str]:
+    """The first RELEASE left its station, from the cell the held wing puts it at (`F111_CELLS`)."""
+    weapon, right, up, forward = F111_CELLS[station]
+    problems: list[str] = []
+    releases = run.of("RELEASE")
+    if not releases:
+        return [f"{label}: nothing was released"]
+    first = releases[0]
+    if first.get("station") != str(station) or first.get("weapon") != weapon:
+        problems.append(f"{label}: released {first.get('weapon')} from station {first.get('station')}, "
+                        f"want {weapon} from {station}")
+    origins = [o for o in run.of("ORIGIN") if o.get("n") == "1"]
+    if not origins:
+        return problems + [f"{label}: no ORIGIN line for the first release"]
+    got = tuple(number(origins[0].get(k)) for k in ("right", "up", "forward"))
+    if (abs(got[0] - right) > 0.15 or abs(got[1] - up) > 0.15 or abs(got[2] - forward) > 0.3):
+        problems.append(f"{label}: the store left from {got}, the held wing's cell is ({right}, {up}, {forward})")
+    return problems
+
+
+def f111_run_problems(run: Run, label: str, station: int, *, bay: bool, guided: bool = False) -> list[str]:
+    """A level F-111F pass at the Ukraine column: one release (the Attack class's one a pass) from the station's
+    cell, the doors shut for a pylon and open for the bay, the target hit, egress, not lost."""
+    problems = consistency_problems(run, label)
+    problems += f111_cell_problems(run, label, station)
+    if run.setup.get("aircraft") != "F111":
+        problems.append(f"{label}: flew {run.setup.get('aircraft')}, want F111")
+    named = [f.get("name") for k, f in run.lines if k == "PROFILE"]
+    if "level" not in named:
+        problems.append(f"{label}: profiles {named}, want the level pass")
+    releases = run.of("RELEASE")
+    if len(releases) != 1:
+        problems.append(f"{label}: {len(releases)} releases, want the Attack class's one a pass")
+    elif not F111_PASS_FT[0] <= number(releases[0].get("alt_ft")) <= F111_PASS_FT[1]:
+        problems.append(f"{label}: released at {releases[0].get('alt_ft')} ft, want the 5,000 ft level pass")
+    if bay:
+        problems += bay_door_problems(run, label)
+    elif any(number(r.get("bay")) > 0.05 for r in releases) or run.of("BAY"):
+        problems.append(f"{label}: the bay doors moved for a pylon release")
+    if guided:
+        release = releases[0] if releases else {}
+        if release.get("guided") != "Guiding" or release.get("spot_owner") != (run.first("start") or {}).get("plane", "0"):
+            problems.append(f"{label}: the bomb was {release.get('guided')} on aircraft {release.get('spot_owner')}'s "
+                            "spot, want guiding on the F-111F's own spot")
+        if not any(f.get("state") == "Lasing" for f in run.of("LASER")):
+            problems.append(f"{label}: the F-111F never lased")
+        if not run.of("KILL"):
+            problems.append(f"{label}: the laser bomb killed nothing")
+    if not run.of("IMPACT"):
+        problems.append(f"{label}: no bomb landed")
+    if not run.of("EGRESS"):
+        problems.append(f"{label}: no EGRESS")
+    if run.of("LOST"):
+        problems.append(f"{label}: the F-111F was lost")
+    return problems
+
+
+def f111_laser_problems(output: str) -> list[str]:
+    """`ai-strike-f111-laser`: an AI F-111F's GBU-28 from the inner wing pylon (row 5, station 0) on its own spot:
+    the Pave Tack pod (the bay's, with the doors shut) and the fixed laser light the tank, the bomb guides, the
+    tank dies, the doors never move."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    return f111_run_problems(runs[0], "F-111F GBU-28", 0, bay=False, guided=True)
+
+
+def f111_pylon_problems(output: str) -> list[str]:
+    """`ai-strike-f111-pylon`: an AI F-111F's Mk 82 from the three other wing rows in three runs, each from its
+    own held-wing cell: the inner pylon that swivels (row 6, station 1) and the two outer pylons the wing carries
+    (rows 7 and 8, stations 2 and 3)."""
+    runs = parse_runs(output)
+    if len(runs) != 3:
+        return [f"{len(runs)} runs finished, want 3"]
+    problems: list[str] = []
+    for run, station in zip(runs, (1, 2, 3)):
+        problems += f111_run_problems(run, f"F-111F Mk 82 station {station}", station, bay=False)
+    return problems
+
+
+def f111_bay_problems(output: str) -> list[str]:
+    """`ai-strike-f111-bay`: an AI F-111F's Mk 82 from the bay row (station 4; the Pave Tack gives way to them):
+    the doors open before the release, the bomb leaves the grid's first place, the doors shut after."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    return f111_run_problems(runs[0], "F-111F bay Mk 82", 4, bay=True)
+
+
+def f111_maverick_problems(output: str) -> list[str]:
+    """`ai-strike-f111-maverick`: the default load's four AGM-65G on the outer pylon pair (row 7, station 2) fly
+    the fast high pass: the missile leaves the held wing's cell and kills the tank, the doors stay shut."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run, label = runs[0], "F-111F Maverick"
+    problems = consistency_problems(run, label)
+    releases = run.of("RELEASE")
+    if len(releases) != 1 or releases[0].get("weapon") != "AGM65G.JT" or releases[0].get("station") != "2":
+        problems.append(f"{label}: releases {[(r.get('weapon'), r.get('station')) for r in releases]}, "
+                        "want one AGM65G.JT from station 2")
+    origins = b52_origins(output)
+    if len(origins) != 1 or abs(origins[0][0] + 16.13) > 0.15 or abs(origins[0][2] + 0.08) > 0.3:
+        problems.append(f"{label}: the missile left from {origins}, want the outer pylon's held cell (-16.13, -0.40, -0.08)")
+    if not any(k.get("target") == "yes" for k in run.of("KILL")):
+        problems.append(f"{label}: the tank was not destroyed")
+    if any(number(r.get("bay")) > 0.05 for r in releases) or run.of("BAY"):
+        problems.append(f"{label}: the bay doors moved for a pylon release")
+    if run.of("LOST"):
+        problems.append(f"{label}: the F-111F was lost")
+    return problems
+
+
+def f111_antiship_problems(output: str) -> list[str]:
+    """`ai-strike-f111-antiship`: an AI F-111F with two AGM-84E on its outer pylon pair sinks the Krivak of the
+    Ukraine surface fleet from 15 nm: one Harpoon a wing from the held wing's cells, doors shut, both hit and the
+    ship is destroyed."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run, label = runs[0], "F-111F Harpoon"
+    problems = consistency_problems(run, label)
+    releases = run.of("RELEASE")
+    if len(releases) != 2 or any(r.get("weapon") != "AGM84E.JT" or r.get("station") != "2" for r in releases):
+        problems.append(f"{label}: releases {[(r.get('weapon'), r.get('station')) for r in releases]}, "
+                        "want two AGM84E.JT from station 2")
+    origins = b52_origins(output)
+    if (sorted(round(o[0], 1) for o in origins) != [-15.3, 15.3]
+            or any(abs(o[2] + 0.08) > 0.3 for o in origins)):
+        problems.append(f"{label}: the Harpoons left from {origins}, want one a wing at 15.28 ft out, 0.08 ft aft "
+                        "(the outer pylons carried to the held wing)")
+    if any(number(r.get("bay")) > 0.05 for r in releases) or run.of("BAY"):
+        problems.append(f"{label}: the bay doors moved for a pylon release")
+    if len(run.of("IMPACT")) != 2:
+        problems.append(f"{label}: {len(run.of('IMPACT'))} impacts, want 2")
+    if not any(k.get("victim") == KRIVAK_ID for k in run.of("KILL")):
+        problems.append(f"{label}: the Krivak ({KRIVAK_ID}) was not destroyed")
+    if run.of("LOST"):
+        problems.append(f"{label}: the F-111F was lost")
+    if run.setup.get("target") != KRIVAK_ID:
+        problems.append(f"{label}: aimed at {run.setup.get('target')}, want the Krivak")
+    return problems
+
+
+def f111_quick_wing_problems(output: str) -> list[str]:
+    """`ai-strike-f111-quick-wing`: a Quick Mission with the Ukraine armored column as the ground target: the
+    F-111F wingman takes the Strike role from the mission's bomber-class default and, with the wing's standard
+    load, picks the plain bomb first (the laser GBU-28 and the Mavericks come after it in the store order): the
+    retarded Mk 82 pack of the second inner row (station 1), laid down low, all six at once from one pass."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run, label = runs[0], "F-111F quick wing"
+    problems = consistency_problems(run, label)
+    role = (run.first("ROLE") or {}).get("role")
+    if role != "strike":
+        problems.append(f"{label}: the wing was given role {role}, want strike")
+    releases = run.of("RELEASE")
+    if len(releases) != 6 or any(r.get("weapon") != "MK82P.JT" or r.get("station") != "1" for r in releases):
+        problems.append(f"{label}: releases {[(r.get('weapon'), r.get('station')) for r in releases]}, "
+                        "want the six MK82P.JT of station 1")
+    named = [f.get("name") for k, f in run.lines if k == "PROFILE"]
+    if "laydown" not in named:
+        problems.append(f"{label}: profiles {named}, want the retarded bombs' laydown")
+    if len(run.of("IMPACT")) != 6:
+        problems.append(f"{label}: {len(run.of('IMPACT'))} impacts, want 6")
+    if not any(k.get("target") == "yes" for k in run.of("KILL")):
+        problems.append(f"{label}: the target was not destroyed")
+    if not run.of("EGRESS"):
+        problems.append(f"{label}: no EGRESS")
+    if run.of("LOST"):
+        problems.append(f"{label}: the F-111F wingman was lost")
+    return problems
+
+
+# The Tu-95's bay (T95-5 and T95-9; `combat::bays::GRIDS`, row 7 = station 1) lays Mk 82 four abreast, 1.3 ft
+# apart (the outer pair 1.95 ft out, the inner 0.65 ft), the first row 16.19 ft ahead of the reference
+# point and the second 8.64 ft ahead, all 2.98 ft under it; the human's own run leaves from the same places
+# (`a2g-run --station 1 --load MK82`, checked once by hand in T95-9). The wing beams (row 8, station 2) take
+# the AS-16 only, so there is no bomb stick from them.
+TU95_BAY_COLUMNS = (-1.95, 1.95, -0.65, 0.65)
+TU95_BAY_ROWS_FORWARD = (16.19, 8.64)
+TU95_BAY_UP = -2.98
+
+
+def tu95_bay_cells(count: int) -> list[tuple[float, float, float]]:
+    """The first `count` Mk 82 places of the Tu-95's bay row: (right, up, forward) feet."""
+    cells = [(column, TU95_BAY_UP, forward) for forward in TU95_BAY_ROWS_FORWARD for column in TU95_BAY_COLUMNS]
+    return cells[:count]
+
+
+def tu95_bay_stick_problems(run: Run, output: str, label: str) -> list[str]:
+    """A Tu-95 bay stick: all six Mk 82 of the bay row leave 0.25 s apart from the row's own places, the
+    doors open before the first and shut after the last, impacts, egress, not lost."""
+    problems = consistency_problems(run, label)
+    problems += bay_door_problems(run, label)
+    releases = run.of("RELEASE")
+    if len(releases) != 6:
+        problems.append(f"{label}: {len(releases)} releases, want a stick of 6")
+    times = run.times("RELEASE")
+    if any(abs((b - a) - 0.25) > 0.02 for a, b in zip(times, times[1:])):
+        problems.append(f"{label}: the stick is not 0.25 s apart: {times}")
+    origins = b52_origins(output)
+    if len(origins) != len(releases):
+        problems.append(f"{label}: {len(origins)} origin lines for {len(releases)} releases")
+    for n, (origin, want) in enumerate(zip(origins, tu95_bay_cells(6))):
+        if abs(origin[0] - want[0]) > 0.1 or abs(origin[1] - want[1]) > 0.1 or abs(origin[2] - want[2]) > 0.5:
+            problems.append(f"{label}: bomb {n + 1} left from {origin}, the row's place is {want}")
+    if len(set(origins)) != len(origins):
+        problems.append(f"{label}: two bombs left from one place")
+    # The bay is station 3 since the upper and lower turrets (stations 1 and 2) came back (2026-12-19).
+    if any(r.get("station") != "3" for r in releases):
+        problems.append(f"{label}: released from stations {sorted({r.get('station') for r in releases})}, want the bay row (3)")
+    if not run.of("IMPACT"):
+        problems.append(f"{label}: no bomb landed")
+    if not run.of("EGRESS"):
+        problems.append(f"{label}: no EGRESS after the stick")
+    if run.of("LOST"):
+        problems.append(f"{label}: the Tu-95 was lost")
+    if run.setup.get("aircraft") != "Tu95":
+        problems.append(f"{label}: flew {run.setup.get('aircraft')}, want Tu95")
+    return problems
+
+
+def tu95_stick_problems(output: str) -> list[str]:
+    """`ai-strike-tu95-stick`: an AI Tu-95 at 20,000 ft drops the six Mk 82 of its belly bay (T95-9): the
+    doors open for it (BMB-AI), one bomb every 0.25 s from the row's six places (front row first, outermost
+    first), the doors shut after the last, egress."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    problems = tu95_bay_stick_problems(runs[0], output, "Tu-95 stick")
+    if any(number(r.get("alt_ft")) < 15000 for r in runs[0].of("RELEASE")):
+        problems.append("released below the 15,000 ft this run's threat floor")
+    return problems
+
+
+def tu95_quick_wing_problems(output: str) -> list[str]:
+    """`ai-strike-tu95-quick-wing`: a Quick Mission with the Ukraine factory as the ground target: the Tu-95
+    wing takes the Strike role (the mission's bomber-class default) and flies the same stick from its bay."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    problems = tu95_bay_stick_problems(runs[0], output, "Tu-95 quick wing")
+    role = (runs[0].first("ROLE") or {}).get("role")
+    if role != "strike":
+        problems.append(f"Tu-95 quick wing: the wing was given role {role}, want strike")
+    return problems
+
+
+def as16_antiship_problems(output: str, aircraft: str, label: str, station: str, cell: tuple, doors: bool) -> list[str]:
+    """An AI bomber's AS-16 at the Krivak of the Ukraine surface fleet (round 7, 2026-11-16): the AI picks the radar
+    missile, flies at the ship and fires one from stand-off range (at least 20,000 ft) out of `station`'s cell
+    `cell` (right, up, forward feet), with the bay doors open for it on a bay row (`doors`) and no door moving on
+    a row with no bay; it hits (the ship is hurt) and the bomber is not lost. Before T160-9 the shared fire range
+    could not be met from a bomber's height and no AS-16 was ever released.
+
+    Update FOLLOW-THROUGH (0.2.3, John 2026-12-27): it fires the rounds the ship needs, not one: an AS-16 does 350
+    of the Krivak's 500 hit points, so two leave at the store's cadence (0.25 s apart), both hit and the Krivak is
+    destroyed (before, one hit and left it with 150)."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run = runs[0]
+    problems = consistency_problems(run, label)
+    selections = run.of("SELECTION")
+    if not selections or selections[0].get("kind") != "RadarAgm" or selections[0].get("station") != station:
+        problems.append(f"{label}: selected {[(f.get('kind'), f.get('station')) for f in selections[:1]]}, want a RadarAgm from station {station}")
+    releases = run.of("RELEASE")
+    if len(releases) != KRIVAK_AS16_ROUNDS or any(r.get("weapon") != "AS16.JT" or r.get("station") != station for r in releases):
+        problems.append(f"{label}: releases {[(r.get('weapon'), r.get('station')) for r in releases]}, want {KRIVAK_AS16_ROUNDS} AS16.JT from station {station}")
+    if doors:
+        problems += bay_door_problems(run, label)
+    elif any(number(r.get("bay")) > 0.05 for r in releases) or run.of("BAY"):
+        problems.append(f"{label}: a bay door moved on a row with no bay")
+    origins = [(float(r), float(u), float(f)) for _, _, _, r, u, f in ORIGIN_LINE.findall(output)]
+    if origins and any(abs(a - b) > tol for a, b, tol in zip(origins[0], cell, (0.1, 0.1, 0.5))):
+        problems.append(f"{label}: the AS-16 left from {origins[0]}, the row's cell is {cell}")
+    if releases and not number(releases[0].get("range_ft")) >= 20_000:
+        problems.append(f"{label}: released at {releases[0].get('range_ft')} ft, want a stand-off shot")
+    if len(run.of("IMPACT")) != KRIVAK_AS16_ROUNDS:
+        problems.append(f"{label}: {len(run.of('IMPACT'))} impacts, want {KRIVAK_AS16_ROUNDS}")
+    now, _, start = run.summary.get("target_hp", "").partition("/")
+    if not now or not start or int(now) >= int(start):
+        problems.append(f"{label}: the target is unhurt ({run.summary.get('target_hp')})")
+    if not any(k.get("victim") == KRIVAK_ID for k in run.of("KILL")):
+        problems.append(f"{label}: the Krivak was not destroyed ({run.summary.get('target_hp')})")
+    if run.of("LOST"):
+        problems.append(f"{label}: the {aircraft} was lost inside the window")
+    if run.setup.get("target") != KRIVAK_ID:
+        problems.append(f"{label}: aimed at {run.setup.get('target')}, want the Krivak")
+    if run.setup.get("aircraft") != aircraft or run.setup.get("load") != "AS16.JT":
+        problems.append(f"{label}: flew {run.setup.get('aircraft')} with {run.setup.get('load')}, want {aircraft} with AS16.JT")
+    return problems
+
+
+# Where a Tu-95's AS-16 leaves (round 7 measured, T95-6's rows): the bay row's first place and the beam row's.
+# The bay row is station 3 and the beams station 4 since the turrets came back (2026-12-19; 1 and 2 before).
+TU95_AS16_CELLS = {"3": (-1.59, -2.12, 8.64), "4": (-12.00, -0.58, 9.00)}
+
+
+def tu95_antiship_problems(station: str):
+    """`ai-strike-tu95-antiship` and `-antiship-beams` (T95-9, rewritten in round 7, 2026-11-16): an AI Tu-95 with
+    two AS-16 on the bay row (station 3, the doors open for the shot) or the wing beams (station 4, no door
+    moves) fires one at the Krivak from about 27,500 ft at 108 s and hits it (150 of 500 left), and is still
+    flying when the run stops at 135 s. T95-9 pinned "no release in 90 s" (the AI could not fire the missile
+    from a bomber's height); T160-9's `seeker_fire_range` lifted that for every aircraft, and the Tu-95, slower
+    than the Tu-160, reaches the fire range 6 s later than the Tu-26's 102 s."""
+
+    def check(output: str) -> list[str]:
+        return as16_antiship_problems(
+            output, "Tu95", f"Tu-95 AS-16 station {station}", station, TU95_AS16_CELLS[station], doors=station == "3"
+        )
+
+    return check
+
+
+# The Tu-26's AS-16 on its intake row (round 7 measured): the first place, no bay.
+TU26_AS16_CELL = (-6.33, -4.91, 9.67)
+
+
+def tu26_as16_problems(output: str) -> list[str]:
+    """`ai-strike-tu26-as16` (round 7, 2026-11-16): an AI Tu-26 with only the AS-16 loaded (the default load's
+    intake pair, station 1) fires one at the Krivak from 27,480 ft at 102 s, hits it at 118.6 s (150 of 500 left)
+    with no door moving, and is still flying when the run stops at 125 s. The AI could not fire it before
+    T160-9's `seeker_fire_range` (T26-9 recorded the Tu-26's AS-16 as waiting on it)."""
+    return as16_antiship_problems(output, "Tu26", "Tu-26 AS-16", "1", TU26_AS16_CELL, doors=False)
+
+
+# SAM-3 (2026-11-16): stealth against threat rings (docs/spec/ai-strike.md, "Stealth against threat
+# rings"). An SA-6 radar band is 80,000 ft; a PT signature-1 aircraft at the worst aspect (4 times) is
+# detected at 0.2 of it, 16,000 ft, so its ring is 18,000 ft with the 2,000 ft margin, and 1.5 times the
+# signature with a bay open (the root, 1.2247, on the range) makes it 19,596 + 2,000 = 21,596 ft.
+STEALTH_RING_FT = 18_000.0
+STEALTH_BAY_RING_FT = 21_596.0
+# A signature-100 aircraft's SA-6 ring is its whole 75,000 ft launch reach plus the margin.
+SA6_FULL_RING_FT = 77_000.0
+# The 2S6's (SA-19 record) 24,000 ft reach plus the margin.
+SA19_FULL_RING_FT = 26_000.0
+
+
+def site_pass(run: Run, name: str) -> float:
+    """The nearest the striker came to the hostile site `name` (a SITEPASS line), feet; nan if none."""
+    for f in run.of("SITEPASS"):
+        if f.get("name") == name:
+            return number(f.get("closest_ft"))
+    return math.nan
+
+
+def stealth_sa6_problems(output: str) -> list[str]:
+    """`ai-strike-stealth-sa6`: four runs on `~QUCOL` with one SA-6 left standing 4,000 ft beyond the
+    target and an AGM-65G (a bay store on the B-2 and F-117, a pylon one on the others), 14 nm out: a
+    B-2, an F-117, a B-52 and an F-15E. The two stealth aircraft release and are not lost, and the
+    B-2, which plans a stand-off release (a PLAN line) from outside the ring its own signature makes
+    (18,000 ft, 21,596 with the doors open), stays outside it. The B-52 and the F-15E, signature 100,
+    see the SA-6's whole 77,000 ft ring: no stand-off release is possible and no PLAN is made.
+
+    Update SA6-ABORT (0.2.3, John 2026-12-19): the B-52 and the F-15E no longer fly on into the ring
+    and die without a release. Each learns the SA-6 when it locks them (the F-15E sees it on its A-G
+    radar at the same moment), finds the target defended (no release of the AGM-65G outside the ring)
+    and says "target defended, RTB" (a THREAT line naming the SA-6) before the SA-6's first launch,
+    then turns out of the ring and goes home with no release. The B-52 comes home; the F-15E, hit
+    while it defends inside the ring, is not required to (in this harness a damaged jet with no home
+    airfield circles where it was hit)."""
+    runs = parse_runs(output)
+    if len(runs) != 4:
+        return [f"expected four strike runs, got {len(runs)}"]
+    b2, f117, b52, f15e = runs
+    problems: list[str] = []
+    for label, run in (("B-2", b2), ("F-117", f117)):
+        if not run.of("RELEASE"):
+            problems.append(f"{label}: no release")
+        if run.of("LOST"):
+            problems.append(f"{label}: lost to the SA-6")
+        if not run.of("KILL"):
+            problems.append(f"{label}: did not destroy its target")
+    if not b2.of("PLAN"):
+        problems.append("B-2: made no stand-off plan against a ring its signature shrinks")
+    # Update RADAR-MERGE (2026-11-17): the B-2 runs its jammer inside the SA-6's ring, so it plans with the
+    # jammed ring (10,537 ft; 12,456 with the doors open), and says so; the F-117 has no jammer.
+    for label, run, want in (("B-2", b2, (STEALTH_RING_FT, B2_JAMMED_RING_FT, "yes")),
+                             ("F-117", f117, (STEALTH_RING_FT, STEALTH_RING_FT, "no"))):
+        rings = site_rings(run, "SA-6")
+        if not rings:
+            problems.append(f"{label}: no SITERING line for the SA-6")
+        elif abs(rings[0][0] - want[0]) > 1 or abs(rings[0][1] - want[1]) > 50 or rings[0][2] != want[2]:
+            problems.append(f"{label}: SA-6 ring {rings[0]}, want {want}")
+    near = site_pass(b2, "SA-6")
+    if not near >= B2_JAMMED_RING_FT:
+        problems.append(f"B-2: came {near} ft from the SA-6, inside the {B2_JAMMED_RING_FT:.0f} ft ring it plans with")
+    for f in b2.of("BAY"):
+        if f.get("state") == "open" and not number(f.get("sam_ft")) >= B2_JAMMED_BAY_RING_FT:
+            problems.append(f"B-2: opened its doors {f.get('sam_ft')} ft from the SA-6, inside {B2_JAMMED_BAY_RING_FT:.0f} ft")
+    # Update FOLLOW-THROUGH (0.2.3, John 2026-12-27): the F-117 no longer flies its exit straight on over the target
+    # and the site (1,303 ft from it before); it watches its Maverick land from a circle outside the ring it plans
+    # with and then goes home. It must still not be lost (above).
+    if not site_pass(f117, "SA-6") >= STEALTH_RING_FT:
+        problems.append(f"F-117: came {site_pass(f117, 'SA-6')} ft from the SA-6, inside the {STEALTH_RING_FT:.0f} ft ring it plans with")
+    for label, run in (("B-52", b52), ("F-15E", f15e)):
+        if run.of("PLAN"):
+            problems.append(f"{label}: made a stand-off plan under a full-size SA-6 ring")
+        if run.of("RELEASE"):
+            problems.append(f"{label}: released inside the SA-6's ring")
+        if not site_pass(run, "SA-6") >= 20_000:
+            problems.append(f"{label}: came {site_pass(run, 'SA-6')} ft from the SA-6, want 20,000 or more")
+        # SA6-ABORT: the target is defended, said on the radio before the SA-6's first launch.
+        sa6 = next((f.get("id") for f in run.of("SITE") if f.get("name") == "SA-6"), None)
+        shots = [number(f.get("t")) for f in run.of("SHOT") if f.get("site") == sa6]
+        calls = run.of("THREAT")
+        if not calls:
+            problems.append(f"{label}: no threat call, want 'target defended, RTB' on the SA-6")
+        elif calls[0].get("decision") != "threat_home" or calls[0].get("ring") != sa6:
+            problems.append(f"{label}: first threat call {calls[0]}, want threat_home on the SA-6 ({sa6})")
+        elif shots and not number(calls[0].get("t")) <= shots[0]:
+            problems.append(f"{label}: called the abort at {calls[0].get('t')} s, after the SA-6's first launch "
+                            f"at {shots[0]} s")
+    if b52.of("LOST"):
+        problems.append("B-52: lost after it aborted")
+    return problems
+
+
+def stealth_bay_problems(output: str) -> list[str]:
+    """`ai-strike-stealth-b2-bay`: an AI B-2 with an AGM-65G in its bay, an SA-6 8,000 ft short of the
+    target on its line in. Its usual release (28,289 ft out) is 20,289 ft from the SA-6: outside the
+    18,000 ft ring its closed bay makes and inside the 21,596 ft ring its open doors make. It plans its
+    release farther out, and opens the doors outside the open-bay ring (a BAY line with `sam_ft`), then
+    releases from outside it too, and is not lost.
+
+    Update RADAR-MERGE (2026-11-17): a B-2 with a working jammer now plans with the jammed rings (10,537 ft
+    closed, 12,456 open), which no AGM-65G release (28,289 ft out) can sit between with the target covered.
+    This run therefore starts with the B-2's ECM failed (`--ecm-failed`, as damage leaves it): no jammer,
+    so the clean SAM-3 rings, which its SITERING line shows."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run = runs[0]
+    problems: list[str] = []
+    rings = site_rings(run, "SA-6")
+    if not run.of("ECM") or not rings or rings[0] != (STEALTH_RING_FT, STEALTH_RING_FT, "no"):
+        problems.append(f"want the ECM failed and the clean 18,000 ft SA-6 ring, got {rings[:1]}")
+    plans = run.of("PLAN")
+    if not plans:
+        problems.append("no stand-off plan")
+    elif not max(number(f.get("range_ft")) for f in plans) > 29_500:
+        problems.append(f"plans only to {max(number(f.get('range_ft')) for f in plans)} ft: the open-bay ring should push it past 29,500")
+    opens = [f for f in run.of("BAY") if f.get("state") == "open"]
+    if not opens:
+        problems.append("the doors never opened")
+    for f in opens:
+        if not number(f.get("sam_ft")) >= STEALTH_BAY_RING_FT:
+            problems.append(f"the doors opened {f.get('sam_ft')} ft from the SA-6, inside the {STEALTH_BAY_RING_FT:.0f} ft open-bay ring")
+    if not run.of("RELEASE"):
+        problems.append("no release")
+    if run.of("LOST"):
+        problems.append("lost to the SA-6")
+    if not run.of("KILL"):
+        problems.append("did not destroy its target")
+    near = site_pass(run, "SA-6")
+    if not near >= STEALTH_RING_FT:
+        problems.append(f"came {near} ft from the SA-6, inside its {STEALTH_RING_FT:.0f} ft ring")
+    return problems
+
+
+def stealth_control_problems(output: str) -> list[str]:
+    """`ai-strike-stealth-control-2s6`: an F-15E (signature 100) with an AGM-65G against a target a
+    lone 2S6 covers (24,000 ft reach, a 26,000 ft ring) stands off as before: a plan outside the full
+    ring, the release from outside it, never nearer the site than its reach, and is not lost."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run = runs[0]
+    problems: list[str] = []
+    plans = run.of("PLAN")
+    if not plans:
+        problems.append("no stand-off plan")
+    elif not min(number(f.get("range_ft")) for f in plans) >= SA19_FULL_RING_FT:
+        problems.append(f"planned a release at {min(number(f.get('range_ft')) for f in plans)} ft, inside the 2S6's full-size ring")
+    releases = run.of("RELEASE")
+    if not releases:
+        problems.append("no release")
+    elif not number(releases[0].get("range_ft")) >= SA19_FULL_RING_FT:
+        problems.append(f"released {releases[0].get('range_ft')} ft out, inside the 2S6's full-size ring")
+    if run.of("LOST"):
+        problems.append("lost")
+    near = site_pass(run, "2S6")
+    if not near >= SA19_FULL_RING_FT - 2_000:
+        problems.append(f"came {near} ft from the 2S6, inside its 24,000 ft reach")
+    return problems
+
+
+# RADAR-MERGE (2026-11-17): a jamming aircraft plans each radar's ring at the range that radar burns through its
+# own jammer (docs/spec/ai-strike.md, "Update RADAR-MERGE (2026-11-17)"). Against the SA-6 (80,000 ft band,
+# 75,000 ft reach) at the worst aspect: the B-52 (signature 100, B52.ECM) and the F-15E (100, F15.ECM) stay
+# above the noise out to the whole band, so their ring stays 77,000 ft; the B-1B (40, F18.ECM) is seen only
+# to 53,996 ft, a 55,996 ft ring; the B-2 (1, F18.ECM) to 8,537 ft, a 10,537 ft ring (18,000 clean).
+JAMMED_RING_FT = {"B-52": 77_000.0, "B-1B": 55_996.0, "F-15E": 77_000.0}
+B2_JAMMED_RING_FT = 10_537.0
+# The B-2's open-bay ring, jammed: 10,456 + 2,000 (19,596 clean).
+B2_JAMMED_BAY_RING_FT = 12_456.0
+
+
+def site_rings(run: Run, name: str) -> list[tuple[float, float, str]]:
+    """The SITERING lines of the run for the site `name`: (clean_ft, ring_ft, jammer)."""
+    return [(number(f.get("clean_ft")), number(f.get("ring_ft")), f.get("jammer", ""))
+            for f in run.of("SITERING") if f.get("name") == name]
+
+
+def jammer_ring_problems(output: str) -> list[str]:
+    """`ai-strike-jammer-rings`: a B-1B and an F-15E, each with its working jammer, 14 nm from the Ukraine
+    column with one SA-6 beyond it. Each reports the SA-6 ring it plans with and the ring it would plan with
+    its jammer off (SITERING). The F-15E's echo stays above its jammer's noise out to the SA-6's whole band,
+    so its ring is the clean one; the B-1B's is held to the 53,996 ft the SA-6 burns through its jammer at,
+    a 55,996 ft ring, well inside the clean one. (The B-52 would keep its ring too, but in this geometry it
+    never learns of the SA-6 before it is shot down; a unit test pins its numbers.)"""
+    runs = parse_runs(output)
+    if len(runs) != 2:
+        return [f"expected two strike runs, got {len(runs)}"]
+    problems: list[str] = []
+    for label, run in zip(("B-1B", "F-15E"), runs):
+        rings = site_rings(run, "SA-6")
+        if not rings:
+            problems.append(f"{label}: no SITERING line for the SA-6")
+            continue
+        clean, ring, jammer = rings[0]
+        if jammer != "yes":
+            problems.append(f"{label}: planned without its jammer ({rings[0]})")
+        if label == "F-15E" and abs(ring - clean) > 1:
+            problems.append(f"F-15E: jammed SA-6 ring {ring:.0f} ft, want the clean {clean:.0f}")
+        if label == "B-1B" and not (abs(ring - JAMMED_RING_FT["B-1B"]) <= 50 and ring < clean - 5_000):
+            problems.append(f"B-1B: SA-6 ring {ring:.0f} ft (clean {clean:.0f}), want {JAMMED_RING_FT['B-1B']:.0f}")
+    return problems
+
+
 def _runs(skills_and_profiles, miss=True, **extra) -> list[dict]:
     wanted = []
     for skill, profile in skills_and_profiles:
@@ -1100,6 +2918,195 @@ STRAFE_UNIT = "0x50000003"
 # Static and moving targets for the lead comparison: the Ukraine column (moving, about 50 ft/s)
 # and the Ukraine factory (standing).
 LEAD_STEMS = (("QUCOL", True), ("QUFACT", False))
+
+
+# SAM-2 (2026-11-16, docs/radar.md "Update SAM-2 (2026-11-16)"): an AI aircraft's jammer is on while a hostile
+# radar locks it, a radar missile guides on it, or it is inside a hostile radar's clean detection ring
+# (`JAMMER ... rings=distance/ring,...`, nautical miles, nearest first), and off otherwise. The review runs
+# every quarter second and the rings are read after the tick's surface step, so a switch may lie this far
+# past a ring's edge.
+JAMMER_RING_SLACK_NM = 0.15
+
+
+def _rings(line: dict[str, str]) -> list[tuple[float, float]]:
+    text = line.get("rings", "none")
+    if text == "none":
+        return []
+    return [(float(d), float(r)) for d, r in (pair.split("/") for pair in text.split(","))]
+
+
+def b52_jammer_problems(output: str) -> list[str]:
+    """`ai-strike-b52-jammer`: an AI B-52 starts outside every SAM ring with its jammer off, switches it on
+    only inside a ring (or under a lock or a radar missile), and any switch off happens outside every ring."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run = runs[0]
+    problems = consistency_problems(run, "B-52 jammer")
+    lines = run.of("JAMMER")
+    if not lines:
+        return problems + ["the B-52's jammer never came on"]
+    if lines[0].get("state") != "on" or number(lines[0].get("t")) < 1.0:
+        problems.append(f"the first JAMMER line is {lines[0]}, want the jammer coming on after the start")
+    for line in lines:
+        rings = _rings(line)
+        inside = any(d <= r + JAMMER_RING_SLACK_NM for d, r in rings)
+        outside = all(d > r - JAMMER_RING_SLACK_NM for d, r in rings)
+        cued = line.get("locked") == "yes" or line.get("guided") == "yes"
+        if line.get("state") == "on" and line.get("threat") == "yes" and not inside:
+            problems.append(f"t={line.get('t')}: on for a threat ring with none reached ({line.get('rings')})")
+        if line.get("state") == "on" and line.get("threat") != "yes" and not cued:
+            problems.append(f"t={line.get('t')}: on with no cue")
+        if line.get("state") == "off" and not outside:
+            problems.append(f"t={line.get('t')}: off inside a ring ({line.get('rings')})")
+    return problems
+
+
+def bank_swings(steers: list[dict[str, str]], beyond: float = 10.0) -> int:
+    """How often the bank swung from beyond `beyond` degrees one way to beyond it the other: one
+    S-turn leg each."""
+    swings, side = 0, 0
+    for steer in steers:
+        bank = number(steer.get("bank"))
+        now = 1 if bank > beyond else -1 if bank < -beyond else 0
+        if now and side and now != side:
+            swings += 1
+        if now:
+            side = now
+    return swings
+
+
+def lineup_check(max_swings: int, release: bool) -> Callable[[str], list[str]]:
+    """LINEUP (2026-12-21): the run's `--steer-trace` before its first release (all of it when it
+    has none) swings its bank across from beyond 10 degrees one way to beyond 10 the other at most
+    `max_swings` times; with `release`, it releases on its first pass."""
+
+    def check(output: str) -> list[str]:
+        runs = parse_runs(output)
+        if len(runs) != 1:
+            return [f"expected one strike run, got {len(runs)}"]
+        run = runs[0]
+        first = run.first("RELEASE")
+        until = number(first.get("t")) if first else math.inf
+        steers = [s for s in run.of("STEER") if s.get("activity") == "Attacking" and number(s.get("t")) < until]
+        problems = []
+        if not steers:
+            problems.append("no steering trace before the release")
+        swings = bank_swings(steers)
+        if swings > max_swings:
+            problems.append(f"the line-up swung its bank across {swings} times, want at most {max_swings}")
+        if release and (first is None or first.get("pass") != "1"):
+            problems.append(f"no release on the first pass ({first.get('pass') if first else 'none'})")
+        return problems
+
+    return check
+
+
+def flat_turn_problems(output: str) -> list[str]:
+    """Flat rudder turns (T.O.R.E, John, 2026-12-21): a level bomb run's last
+    FLAT_TURN_LAST_S seconds before its first release, released on the first pass, hold the bank
+    within FLAT_TURN_MAX_BANK_DEG and steer on the pedal (at least FLAT_TURN_MIN_PEDAL)."""
+    runs = parse_runs(output)
+    if len(runs) != 1:
+        return [f"expected one strike run, got {len(runs)}"]
+    run = runs[0]
+    first = run.first("RELEASE")
+    if first is None or first.get("pass") != "1":
+        return [f"no release on the first pass ({first.get('pass') if first else 'none'})"]
+    until = number(first.get("t"))
+    steers = [s for s in run.of("STEER")
+              if s.get("activity") == "Attacking" and until - FLAT_TURN_LAST_S <= number(s.get("t")) < until]
+    if not steers:
+        return ["no steering trace before the release"]
+    problems = []
+    bank = max(abs(number(s.get("bank"))) for s in steers)
+    if bank > FLAT_TURN_MAX_BANK_DEG:
+        problems.append(f"banked {bank:.1f} degrees in the last {FLAT_TURN_LAST_S:.0f} s, want at most "
+                        f"{FLAT_TURN_MAX_BANK_DEG}")
+    pedal = max(abs(number(s.get("yaw", "0"))) for s in steers)
+    if pedal < FLAT_TURN_MIN_PEDAL:
+        problems.append(f"the most pedal in the last {FLAT_TURN_LAST_S:.0f} s was {pedal:.3f}, want at least "
+                        f"{FLAT_TURN_MIN_PEDAL}")
+    return problems
+
+
+def light_rudder_problems(gun: bool) -> Callable[[str], list[str]]:
+    """Light rudder (T.O.R.E, John, 2026-12-21): the run releases on its first pass and steers on the
+    pedal (at least LIGHT_RUDDER_MIN_PEDAL). A gun run (`gun`) from LIGHT_RUDDER_LEAD_S seconds before
+    its first burst to its last: its bank stays within LIGHT_RUDDER_GUN_MAX_BANK_DEG, never swinging
+    across 5 degrees each way, and the target is hurt. Otherwise the pedal is read on the attack
+    before the first release and the bank in the last LIGHT_RUDDER_LAST_S seconds before it stays
+    within LIGHT_RUDDER_ROCKET_MAX_BANK_DEG."""
+
+    def check(output: str) -> list[str]:
+        runs = parse_runs(output)
+        if len(runs) != 1:
+            return [f"expected one strike run, got {len(runs)}"]
+        run = runs[0]
+        releases = run.times("RELEASE")
+        first = run.first("RELEASE")
+        if first is None or first.get("pass") != "1":
+            return [f"no release on the first pass ({first.get('pass') if first else 'none'})"]
+        attack = [st for st in run.of("STEER") if st.get("activity") == "Attacking"]
+        if gun:
+            pedalled = held = [st for st in attack
+                               if releases[0] - LIGHT_RUDDER_LEAD_S <= number(st.get("t")) < releases[-1]]
+            most_bank = LIGHT_RUDDER_GUN_MAX_BANK_DEG
+        else:
+            pedalled = [st for st in attack if number(st.get("t")) < releases[0]]
+            held = [st for st in pedalled if number(st.get("t")) >= releases[0] - LIGHT_RUDDER_LAST_S]
+            most_bank = LIGHT_RUDDER_ROCKET_MAX_BANK_DEG
+        if not held:
+            return ["no steering trace before the release"]
+        problems = []
+        pedal = max(abs(number(st.get("yaw", "0"))) for st in pedalled)
+        if pedal < LIGHT_RUDDER_MIN_PEDAL:
+            problems.append(f"the most pedal was {pedal:.3f}, want at least {LIGHT_RUDDER_MIN_PEDAL}")
+        bank = max(abs(number(st.get("bank"))) for st in held)
+        if bank > most_bank:
+            problems.append(f"banked {bank:.1f} degrees, want at most {most_bank}")
+        if gun:
+            swings = bank_swings(held, 5.0)
+            if swings:
+                problems.append(f"the bank swung across 5 degrees each way {swings} times while tracking")
+            if not _target_hurt(run):
+                problems.append(f"the target is unhurt ({run.summary.get('target_hp')})")
+        return problems
+
+    return check
+
+
+def level_wind_problems(calm: str, windy: str) -> list[str]:
+    """Compare the same eight-store level pass with and without a crosswind."""
+    medians = []
+    for label, output, east in (("calm", calm, 0), ("wind", windy, 20)):
+        runs = parse_runs(output)
+        if len(runs) != 1:
+            return [f"{label}: want one level run, got {len(runs)}"]
+        run = runs[0]
+        wind = run.first("WIND") or {}
+        if number(wind.get("east_fps")) != east:
+            return [f"{label}: expected {east} ft/s eastward wind, got {wind}"]
+        if (run.first("PROFILE") is None or run.of("PROFILE")[-1].get("name") != "level"
+                or len(run.of("RELEASE")) != 8 or run.of("LOST")):
+            return [f"{label}: expected a surviving level pass with eight releases"]
+        misses = [number(i.get("miss_ft")) for i in run.of("IMPACT")]
+        if len(misses) != 8 or not all(math.isfinite(m) and m >= 0 for m in misses):
+            return [f"{label}: expected eight measured impacts, got {misses}"]
+        medians.append(median(misses))
+    # Allow one Experienced aim radius for the different release ticks and scatter draws.
+    if abs(medians[1] - medians[0]) > CIRCLE_FT[2]:
+        return [f"median miss changed from {medians[0]:.1f} ft in calm to {medians[1]:.1f} ft in wind"]
+    return []
+
+
+def drive_level_wind(d: Drive) -> None:
+    def fly(label: str, speed: int) -> str:
+        d.env["TORE_WIND"] = f"90,{speed}"
+        return d.run(label, [d.app, *d.scenario.args], timeout=450).text()
+
+    for problem in level_wind_problems(fly("calm", 0), fly("wind", 20)):
+        d.problem(problem)
 
 
 def pilot_run(theater: str, stem: str, *rest: str) -> list[str]:
@@ -1332,7 +3339,8 @@ def scenarios() -> list[Scenario]:
     heavy = [(pilot_run("UKR", "QUFACT", "--aircraft", "c130", "--load", "MK82", "--station", "0", "--count", "8",
                         "--mission-altitude", "10000", "--altitude", "7000", "--speed", "250", "--from", "8",
                         "--seconds", "360", "--skill", "2", "--profile", "level"),
-              want(2, "level", min_alt=9500, moving=False, label="heavy level from the 10,000 ft mission height"))]
+              want(2, "level", min_alt=9500, moving=False, stick=True,
+                   label="heavy level from the 10,000 ft mission height"))]
     offsets = [(forced(2, p, *a4e_bombs, "--offset", str(off), "--seconds", "150"),
                 want(2, p, first_pass=True, label=f"{p} {off} ft off the line"))
                for p in ("level", "dive") for off in (1000, 3000)]
@@ -1360,7 +3368,7 @@ def scenarios() -> list[Scenario]:
          "fuze and the fragments (under 1,000 ft), released level with a lead on the column."),
         ("ai-strike-heavy-level", heavy, 900,
          "A C-130 with a bay of Mk 82 on the factory: its release floor is the 10,000 ft Quick Mission "
-         "altitude, not the 5,000 ft base."),
+         "altitude, not the 5,000 ft base. B2-9 (2026-11-15): its eight bombs now leave as a stick."),
         ("ai-strike-offset", offsets, 900,
          "Level and dive Mk 82 passes starting 1,000 and 3,000 ft off the attack line: the sideways law lays "
          "the track on the aim and releases on the first pass."),
@@ -1375,6 +3383,607 @@ def scenarios() -> list[Scenario]:
         first, steps, wants = run_list(entries)
         extra.append(Scenario(name=name, lane="flight", args=first, timeout=timeout, then=steps,
                               check=lambda out, wants=wants: strike_problems(out, wants), notes=notes))
+    extra.append(Scenario(
+        name="ai-strike-level-wind", lane="flight", args=heavy[0][0], timeout=900, driver=drive_level_wind,
+        notes="The same C-130 level stick in calm and a 20 ft/s crosswind. Median misses must stay "
+              "within one Experienced aim radius of each other.",
+    ))
+    # B2-9: the first heavy bomber with its own bays (docs/formats/aircraft-variety.md, "B-2 ordnance,
+    # missions, multiplayer and replay").
+    extra.append(Scenario(
+        name="ai-strike-b2-stick", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b2", "--load", "MK82", "--altitude", "20000", "--from", "12",
+                       "--seconds", "200", "--follow-egress"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"EGRESS"], check=b2_stick_problems,
+        notes="An AI B-2 (a Heavy) on the column at 20,000 ft, 12 nm out: a stick of eight Mk 82 from the left "
+              "bay's grid, 0.25 s apart, from the grid's own first eight places (front row, bottom tier, "
+              "outermost first), then egress. Doors stay shut for the AI's release (coordinator decision).",
+    ))
+    # LINEUP (2026-12-21): John's wavy line-up. A pointed cue's miss was divided by the cue's range, so
+    # far short of the aim the track turned several times too far and swung from side to side.
+    extra.append(Scenario(
+        name="ai-strike-lineup-climb", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b2", "--load", "MK82", "--altitude", "4000", "--speed", "260",
+                       "--from", "14", "--seconds", "180", "--steer-trace"),
+        timeout=600, expect=[r"STEER", r"RELEASE"], check=lineup_check(max_swings=LINEUP_CLIMB_SWINGS, release=True),
+        notes="John's replay of 2026-12-19: an AI B-2 climbing from 4,000 ft at 260 kt toward the column 14 nm "
+              "out. The far-thrown cue's pointing no longer S-turns it: before LINEUP the bank swung across "
+              "20 times before the release at 45 to 55 degrees on full aileron, and now not at all. It releases "
+              "on its first pass at about 157 s at 10,000 ft, before and after LINEUP.",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-lineup-level", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b52", "--load", "MK82", "--station", "2", "--count", "9",
+                       "--altitude", "20000", "--from", "12", "--seconds", "120", "--offset", "30000",
+                       "--steer-trace"),
+        timeout=600, expect=[r"STEER", r"RELEASE"], check=lineup_check(max_swings=LINEUP_LEVEL_SWINGS, release=True),
+        notes="An AI B-52 level run at 20,000 ft starting 30,000 ft off the attack line: one smooth capture onto "
+              "the line with no S-turns, and the release on the first pass.",
+    ))
+    # Flat rudder turns (T.O.R.E, John, 2026-12-21): a committed level bomb run makes its fine
+    # corrections on the rudder with the wings level.
+    extra.append(Scenario(
+        name="ai-strike-flat-rudder", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b52", "--load", "MK82", "--station", "2", "--count", "9",
+                       "--altitude", "20000", "--from", "12", "--seconds", "100", "--offset", "5000",
+                       "--steer-trace"),
+        timeout=600, expect=[r"STEER", r"RELEASE"], check=flat_turn_problems,
+        notes="An AI B-52 level Mk 82 run at 20,000 ft, 12 nm out and 5,000 ft off the line. About 8 s before "
+              "the release the moving column's aim jumps about 300 ft across: before the flat turns the B-52 "
+              "banked 25 degrees for it, now it yaws onto the line on the rudder with the wings within a "
+              "quarter of a degree of level, and releases on the first pass.",
+    ))
+    # Light rudder (T.O.R.E, John, 2026-12-21: "yes lightly, and within reason"): the other attack runs'
+    # fine corrections use half the pedal.
+    extra.append(Scenario(
+        name="ai-strike-rudder-strafe", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--unit", STRAFE_UNIT, "--aircraft", "a10", "--load", "GAU8",
+                       "--seconds", "90", "--skill", "2", "--profile", "strafe", "--steer-trace"),
+        timeout=600, expect=[r"STEER", r"RELEASE", r"IMPACT"], check=light_rudder_problems(gun=True),
+        notes="An AI A-10's GAU-8 gun run on the column's lighter vehicle at skill 2. Its tracking trims the "
+              "last degree on the rudder: before, the roll and pull weaved the bank across 5 degrees each "
+              "way three times, up to 15 degrees, while the bursts walked on; now the bank stays within "
+              "1 degree with no swing, and the vehicle is hurt as before (killed since the rudder).",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-rudder-rockets", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "a4e", "--load", "LAU61", "--seconds", "120", "--skill", "2",
+                       "--profile", "straight", "--offset", "1500", "--steer-trace"),
+        timeout=600, expect=[r"STEER", r"RELEASE"], check=light_rudder_problems(gun=False),
+        notes="An AI A-4E's straight LAU-61 run at skill 2, starting 1,500 ft off the attack line. Before the "
+              "light rudder its cue never settled into the circle and it fired nothing; now the rudder "
+              "damps its capture of the line, its wings are within half a degree of level in the last 6 s "
+              "and it fires on its first pass.",
+    ))
+    # T26-6: the Tu-26's belly bay (T26-5) with its own grid; the AI's cells are the human's.
+    extra.append(Scenario(
+        name="ai-strike-tu26-stick", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "tu26", "--load", "MK82", "--station", "4", "--count", "8",
+                       "--altitude", "20000", "--from", "12", "--seconds", "200", "--follow-egress"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"EGRESS"], check=tu26_stick_problems,
+        notes="An AI Tu-26 (a Heavy) on the column at 20,000 ft, 12 nm out: a stick of eight Mk 82 from the belly "
+              "bay's grid (loaded into the bay row, station 4), 0.25 s apart, from the grid's own eight places, "
+              "the same cells a human's trigger uses (`a2g-release-origin-tu26`), then egress.",
+    ))
+    # T26-9: the glove pylons, the Quick Mission wing and the anti-ship strike.
+    extra.append(Scenario(
+        name="ai-strike-tu26-pylon", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "tu26", "--load", "MK82", "--station", "2", "--count", "6",
+                       "--altitude", "20000", "--from", "12", "--seconds", "200", "--follow-egress"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"EGRESS"], check=tu26_pylon_problems,
+        notes="An AI Tu-26 with six Mk 82 on its inner glove row (row 7, station 2): a stick of six leaves 0.25 s "
+              "apart from the two gloves, left and right alternating, with the belly doors shut throughout, then "
+              "egress.",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-tu26-quick-wing", lane="flight",
+        args=pilot_run("UKR", "QUFACT", "--aircraft", "tu26", "--load", "MK82", "--station", "4", "--count", "8",
+                       "--quick-wing", "--seconds", "400", "--follow-egress"),
+        timeout=900, expect=[r"ROLE", r"RELEASE", r"IMPACT", r"EGRESS"], check=tu26_quick_wing_problems,
+        notes="A Quick Mission with the Ukraine factory as the ground target: a Tu-26 wing gets the Strike role from "
+              "the mission's bomber-class default, opens its belly doors and drops the stick of eight from the "
+              "bay row, then egresses.",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-tu26-antiship", lane="flight",
+        args=pilot_run("UKR", "QUSFLT", "--unit", KRIVAK_ID, "--aircraft", "tu26", "--load", "AGM84E",
+                       "--station", "2", "--count", "2", "--altitude", "20000", "--from", "15", "--seconds", "60"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"KILL"], check=tu26_antiship_problems,
+        notes="An AI Tu-26 with two AGM-84E on its inner glove row, 15 nm from the Ukraine surface fleet at 20,000 "
+              "ft: one Harpoon leaves each glove, the doors stay shut, both hit the Krivak and it is destroyed. "
+              "The Tu-26's own AS-16 is the T160-9 dependency (no AI release at a ship or a vehicle yet).",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-b1b-stick", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b1b", "--load", "MK82", "--count", "20", "--altitude", "20000",
+                       "--from", "12", "--seconds", "200", "--follow-egress"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"EGRESS"], check=b1b_stick_problems,
+        notes="An AI B-1B (a Heavy) on the column at 20,000 ft, 12 nm out, 20 Mk 82 in its forward bay: a stick of "
+              "eight 0.25 s apart from the grid's own first eight places (4 abreast, outermost first, bottom tier "
+              "then the next), the cells a human's press leaves from, then egress (B1B-6).",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-b1b-pack", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b1b", "--load", "MK82AIR", "--altitude", "20000",
+                       "--from", "12", "--seconds", "200", "--follow-egress"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT"], check=b1b_pack_problems,
+        notes="An AI B-1B with the default load's seven-packs (four in the forward bay): four packs of seven, the first "
+              "bomb of each from the row's own place, doors read open at every release (B1B-6).",
+    ))
+    # B1B-9 (2026-11-16): the other two bays, and a Quick Mission wing strike (docs/formats/aircraft-variety.md,
+    # "B-1B Lancer AI, missions, multiplayer and replay"). The B-1B carries no anti-ship store (the Load
+    # Ordnance page admits four unguided bombs), so there is no anti-ship scenario for it.
+    extra.append(Scenario(
+        name="ai-strike-b1b-mid", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b1b", "--load", "MK82", "--station", "1", "--count", "20",
+                       "--altitude", "20000", "--from", "12", "--seconds", "200", "--follow-egress"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"EGRESS"], check=b1b_bay_row_problems(1, "B-1B mid bay"),
+        notes="An AI B-1B (a Heavy) with 20 Mk 82 in its intermediate bay (row 1): the doors open before the first "
+              "bomb, a stick of eight leaves 0.25 s apart from that bay's grid (4 abreast, 19.97 ft forward), the "
+              "doors shut after the last, then egress (B1B-9).",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-b1b-aft", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b1b", "--load", "MK82", "--station", "2", "--count", "20",
+                       "--altitude", "20000", "--from", "12", "--seconds", "200", "--follow-egress"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"EGRESS"], check=b1b_bay_row_problems(2, "B-1B aft bay"),
+        notes="An AI B-1B with 20 Mk 82 in its aft bay (row 2, the 15 ft bay behind the wing): the same stick from "
+              "that bay's grid (13.03 ft aft of the reference), doors open for it (B1B-9).",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-b1b-quick-wing", lane="flight",
+        args=pilot_run("UKR", "QUFACT", "--aircraft", "b1b", "--load", "MK82", "--count", "20",
+                       "--quick-wing", "--seconds", "400", "--follow-egress"),
+        timeout=900, expect=[r"ROLE", r"RELEASE", r"IMPACT", r"EGRESS"], check=b1b_quick_wing_problems,
+        notes="A Quick Mission with the Ukraine factory as the ground target: a B-1B wing gets the Strike role from "
+              "the Heavy class's default, opens its doors and drops the stick of eight from its forward bay at the "
+              "5,000 ft heavy floor, then egresses (B1B-9).",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-tu160-stick", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "tu160", "--load", "MK82", "--altitude", "20000", "--from", "10",
+                       "--seconds", "200", "--follow-egress"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"EGRESS"], check=tu160_stick_problems,
+        notes="An AI Tu-160 (a Heavy) on the column at 20,000 ft, 10 nm out (12 nm until T160-8, 2026-11-16, see the "
+              "Tu-160 flight review): the six Mk 82 of the forward bay leave "
+              "from the grid's own places, the same cells a human's release uses (`a2g-release-origin-tu160`), "
+              "with the doors open for the release, then egress (T160-6).",
+    ))
+    # T160-9 (2026-11-16): the Tu-160's bay rows, its AS-16 and the 12 nm start (docs/formats/aircraft-variety.md,
+    # "Tu-160 AI, missions, multiplayer and replay").
+    extra.append(Scenario(
+        name="ai-strike-tu160-stick-12nm", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "tu160", "--load", "MK82", "--altitude", "20000", "--from", "12",
+                       "--seconds", "200", "--follow-egress"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"EGRESS"], check=tu160_stick_problems,
+        notes="The 12 nm start `ai-strike-tu160-stick` lost to the lower corner speed of T160-8, back (T160-9). The "
+              "doors were never the cause: the column turns a corner 5 s before this pass releases, the led aim jumps "
+              "320 ft sideways and the old cue pointing swung 207 ft past it. A heavy's cue now points with a gain of "
+              "0.4 and 3 s of damping, and the six Mk 82 leave with the doors open."))
+    extra.append(Scenario(
+        name="ai-strike-tu160-stick-12nm-factory", lane="flight",
+        args=pilot_run("UKR", "QUFACT", "--aircraft", "tu160", "--load", "MK82", "--altitude", "20000", "--from", "12",
+                       "--seconds", "200", "--follow-egress"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"EGRESS"], check=tu160_stick_problems,
+        notes="The same 12 nm pass over the standing Ukraine factory, which bombed before the cue pointing changed: "
+              "the doors open 0.5 s before the first release and the six Mk 82 leave (T160-9)."))
+    extra.append(Scenario(
+        name="ai-strike-tu160-quick-wing", lane="flight",
+        args=pilot_run("UKR", "QUFACT", "--aircraft", "tu160", "--load", "MK82", "--quick-wing", "--quick-wing-load",
+                       "--seconds", "600", "--follow-egress"),
+        timeout=900, expect=[r"ROLE", r"RELEASE", r"IMPACT", r"EGRESS"], check=tu160_quick_wing_problems,
+        notes="A Quick Mission with the Ukraine factory as the ground target: a Tu-160 wing gets the Strike role from the "
+              "mission's bomber-class default, starts 7.5 nm out at 5,000 ft at about 570 kt (too fast to line up in "
+              "that distance), leaves its first pass to defend, and drops the six Mk 82 of its forward bay at the "
+              "5,000 ft heavy floor, then egresses (T160-9). Re-baselined in LINEUP (2026-12-21): the wing's other "
+              "Tu-160, no longer S-turning, destroys the factory at 305 s just before this one's stick was due "
+              "(324 s before LINEUP), so this one turns to the template's next target and drops the stick there "
+              "(515 s); the run is 600 s, not 400."))
+    extra.append(Scenario(
+        name="ai-strike-tu160-aft", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "tu160", "--load", "MK82", "--station", "1", "--count", "6",
+                       "--altitude", "20000", "--from", "10", "--seconds", "200", "--follow-egress"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"EGRESS"], check=tu160_aft_problems,
+        notes="An AI Tu-160 with six Mk 82 in the aft bay row (station 1): they leave from that row's grid places, "
+              "four abreast then two, on the flat belly, with the doors open for them (T160-9)."))
+    extra.append(Scenario(
+        name="ai-strike-tu160-as16-tank", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "tu160", "--load", "AS16", "--altitude", "20000", "--from", "10",
+                       "--seconds", "100"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"KILL"], check=tu160_as16_tank_problems,
+        notes="An AI Tu-160 with its AS-16 at 20,000 ft against the column's T-90: one missile leaves the forward bay "
+              "from 27,500 ft (the target inside the seeker's 45 degree look-down limit) and kills the tank. Before "
+              "T160-9 the AI overflew the target without a shot (`no release`)."))
+    extra.append(Scenario(
+        name="ai-strike-tu160-antiship", lane="flight",
+        args=pilot_run("UKR", "QUSFLT", "--unit", KRIVAK_ID, "--aircraft", "tu160", "--load", "AS16",
+                       "--altitude", "20000", "--from", "15", "--seconds", "115"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT"], check=tu160_antiship_problems,
+        notes="An AI Tu-160 with its AS-16, 15 nm from the Ukraine surface fleet at 20,000 ft: one missile leaves the "
+              "forward bay at 27,500 ft and hits the Krivak (150 of 500 left). The fleet then shoots the Tu-160 down "
+              "(about 119 s), so the run stops at 115 s."))
+    extra.append(Scenario(
+        name="ai-strike-b2-climb", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b2", "--load", "MK82", "--from", "30", "--seconds", "500",
+                       "--follow-egress"),
+        timeout=900, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"EGRESS"], check=b2_climb_problems,
+        notes="An AI B-2 starting at 5,000 ft 30 nm out climbs to its 10,000 ft release floor before it bombs "
+              "(at its corner speed, under its level-flight minimum, it sank to the ground before B2-9).",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-b2-paveway", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b2", "--load", "PAVEWA3", "--seconds", "120",
+                       "--follow-egress"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"KILL", r"EGRESS"], check=b2_paveway_problems,
+        notes="An AI B-2's Paveway III (GBU-27) leaves the first place of its left bay's 4 abreast grid and kills "
+              "the tank on its own laser spot.",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-su34-origin", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "su34", "--load", "AS14", "--station", "1", "--seconds", "120",
+                       "--follow-egress"),
+        timeout=900,
+        then=[
+            Step(pilot_run("UKR", "QUCOL", "--aircraft", "su34", "--load", "AT12", "--station", "2",
+                           "--seconds", "120", "--follow-egress"), timeout=600),
+            Step(pilot_run("UKR", "QUCOL", "--aircraft", "su34", "--load", "LAU61", "--station", "2",
+                           "--seconds", "120", "--follow-egress"), timeout=600),
+        ],
+        expect=[r"RELEASE", r"ORIGIN", r"IMPACT"], check=su34_origin_problems,
+        notes="An AI Su-34 on the Ukraine column with an AS-14, an AT-12 and a LAU-61 pod: every release leaves from "
+              "the cell a human's first press leaves from (`a2g-release-origin-su34`), the missiles guide on its own "
+              "laser spot and the AS-14 kills the tank (SU34-6).",
+    ))
+    # B52-9: the B-52 flies the heavy stick from its bay rows and its pylon row, and the Harpoons go against a
+    # ship (docs/formats/aircraft-variety.md, "B-52 AI, missions, multiplayer and replay").
+    extra.append(Scenario(
+        name="ai-strike-b52-stick", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b52", "--load", "MK82", "--station", "2", "--count", "9",
+                       "--altitude", "20000", "--from", "12", "--seconds", "200", "--follow-egress"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"EGRESS"], check=b52_stick_problems,
+        notes="An AI B-52 (a Heavy) on the column at 20,000 ft, 12 nm out, nine Mk 82 in its forward bay row: the "
+              "doors open before the first bomb, a stick of eight leaves 0.25 s apart from the row's first eight "
+              "places (bottom tier first, outermost first), the doors shut after the last, then egress.",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-b52-pylon", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b52", "--load", "MK82", "--station", "1", "--count", "6",
+                       "--altitude", "20000", "--from", "12", "--seconds", "200", "--follow-egress"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"EGRESS"], check=b52_pylon_problems,
+        notes="An AI B-52 with six Mk 82 on its wing pylons (row 7): a stick of six leaves 0.25 s apart from the "
+              "two beams, left and right alternating, with the bay doors shut throughout.",
+    ))
+    # FOLLOW-THROUGH (0.2.3, John 2026-12-27): with its default load the wing mate's AGM-84E cover every factory
+    # and the Mk 82 B-52 has nothing left to bomb (`ai-strike-wing-home-together`), so the stick runs fit the
+    # mate with the same Mk 82 (`--quick-wing-load`).
+    extra.append(Scenario(
+        name="ai-strike-b52-quick-wing", lane="flight",
+        args=pilot_run("UKR", "QUFACT", "--aircraft", "b52", "--load", "MK82", "--station", "2", "--count", "9",
+                       "--quick-wing", "--quick-wing-load", "--seconds", "400", "--follow-egress"),
+        timeout=900, expect=[r"ROLE", r"RELEASE", r"IMPACT", r"EGRESS"], check=b52_quick_wing_problems,
+        notes="A Quick Mission with the Ukraine factory as the ground target: a B-52 wing gets the Strike role from "
+              "the mission's bomber-class default, opens its doors and drops the stick of eight from its forward "
+              "bay row at the 5,000 ft heavy floor, then egresses. Both B-52s carry the Mk 82 (`--quick-wing-load`, "
+              "since FOLLOW-THROUGH).",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-wing-home-together", lane="flight",
+        args=pilot_run("UKR", "QUFACT", "--aircraft", "b52", "--load", "MK82", "--station", "2", "--count", "9",
+                       "--quick-wing", "--seconds", "600", "--follow-through"),
+        timeout=900, expect=[r"ROLE", r"MATE .*phase=Egress", r"MATE .*phase=Home"], check=follow_wing_problems,
+        notes="The Quick Mission B-52 wing on the Ukraine factories with the mate's default load: the second B-52 "
+              "fires one AGM-84E a factory; the driver's Mk 82 B-52 takes no factory those rounds will destroy and "
+              "is left with nothing to bomb; the winchester mate waits outside the rings, and the two go home "
+              "together (FOLLOW-THROUGH).",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-b52-quick-agm84", lane="flight",
+        args=pilot_run("UKR", "QUFACT", "--aircraft", "b52", "--load", "AGM84E", "--station", "1", "--count", "12",
+                       "--quick-wing", "--seconds", "400", "--follow-through"),
+        timeout=900, expect=[r"ROLE", r"RELEASE", r"KILL"], check=follow_quick_problems,
+        notes="John's replay of 2026-12-24 (eleven AGM-84E at one factory in 0.5 s): a Quick Mission B-52 wing with "
+              "twelve AGM-84E fires one at each factory it takes, each destroys its factory, and the wing goes home "
+              "together (FOLLOW-THROUGH).",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-follow-miss", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "f15e", "--station", "1", "--load", "AGM65G", "--count", "4",
+                       "--from", "14", "--seconds", "300", "--defenses", "0", "1", "--surface-seed", "8",
+                       "--sead-at", "45", "--follow-through"),
+        timeout=900, expect=[r"RELEASE", r"PHASE .*name=Assess", r"KILL"], check=follow_miss_problems,
+        notes="An F-15E with four AGM-65G against the Ukraine column, its stand-off release planned around a lone "
+              "2S6 that the driver's SEAD then destroys: it watches its Maverick, the Maverick misses, it turns "
+              "back at once and the second kills the tank; then home (FOLLOW-THROUGH).",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-winchester-ff", lane="flight",
+        args=pilot_run("UKR", "QUFACT", "--aircraft", "b52", "--load", "AGM84E", "--station", "1", "--count", "1",
+                       "--sole-store", "--altitude", "20000", "--from", "12", "--seconds", "200", "--follow-through"),
+        then=[Step(pilot_run("UKR", "QUSFLT", "--unit", KRIVAK_ID, "--aircraft", "b52", "--load", "AGM84E",
+                             "--station", "1", "--count", "2", "--sole-store", "--altitude", "20000", "--from", "15",
+                             "--seconds", "200", "--follow-through"), timeout=900)],
+        timeout=900, expect=[r"RELEASE", r"KILL"], check=follow_winchester_problems,
+        notes="Winchester on fire-and-forget rounds: a B-52 with one AGM-84E at the factory and no known ring goes "
+              "home at once; one with two AGM-84E at the Krivak, inside the fleet's known rings, egresses by the "
+              "shortest way out, then goes home. Both kills are counted (FOLLOW-THROUGH).",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-winchester-laser", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "f16c", "--load", "GBU10", "--station", "2", "--count", "1",
+                       "--sole-store", "--altitude", "15000", "--speed", "480", "--from", "6", "--seconds", "300",
+                       "--skill", "2", "--follow-through"),
+        timeout=900, expect=[r"RELEASE", r"PHASE .*name=Lase", r"KILL"], check=follow_laser_problems,
+        notes="An F-16C with one GBU-10 and nothing else lases its own spot until the bomb lands, then goes home: "
+              "no exit and turn back (FOLLOW-THROUGH).",
+    ))
+    heli_ft = ["--altitude", "1500", "--speed", "120", "--seconds", "300", "--sole-store", "--follow-through"]
+    extra.append(Scenario(
+        name="ai-strike-heli-follow", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "mi24", "--load", "AT2", "--count", "1", *heli_ft),
+        timeout=900,
+        then=[Step(pilot_run("UKR", "QUCOL", "--aircraft", "mi24", "--load", "AGM65G", "--station", "1",
+                             "--count", "2", *heli_ft), timeout=900)],
+        expect=[r"RELEASE", r"IMPACT"], check=heli_follow_problems,
+        notes="HELICOPTER FOLLOW-THROUGH (John, 2026-12-27): a Mi-24 with one AT-2 guides it to the impact and, "
+              "winchester, goes home from its exit's end without turning back over the column; a Mi-24 with two "
+              "AGM-65G fires the one the T-90 needs, leaves at once (fire and forget) and goes home once it is "
+              "destroyed.",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-b52-antiship", lane="flight",
+        args=pilot_run("UKR", "QUSFLT", "--unit", KRIVAK_ID, "--aircraft", "b52", "--load", "AGM84E",
+                       "--station", "1", "--count", "2", "--altitude", "20000", "--from", "15", "--seconds", "60"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"KILL"], check=b52_antiship_problems,
+        notes="An AI B-52 with two AGM-84E on its pylons, 15 nm from the Ukraine surface fleet at 20,000 ft: one "
+              "Harpoon leaves each wing, the doors stay shut, both hit the Krivak and it is destroyed.",
+    ))
+    # F111-9: the F-111F (an Attack class) from every kind of station it has: the inner wing pylon with its laser
+    # bomb, the three other wing rows with Mk 82, the bay, the Mavericks and the Harpoons, and a Quick Mission wing.
+    extra.append(Scenario(
+        name="ai-strike-f111-laser", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "f111", "--load", "GBU28", "--station", "0", "--seconds", "120",
+                       "--follow-egress"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"KILL", r"EGRESS"], check=f111_laser_problems,
+        notes="An AI F-111F (an Attack class) on the Ukraine column at 5,000 ft: it lases with its own Pave Tack and "
+              "fixed laser, drops a GBU-28 from the inner wing pylon (the wing held at 26 degrees by the default load's "
+              "outer stores: the pylon's cell is the human's held cell), kills the tank on its own spot, the bay doors "
+              "stay shut, then egresses.",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-f111-pylon", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "f111", "--load", "MK82", "--station", "1", "--count", "2",
+                       "--seconds", "120", "--follow-egress"),
+        timeout=900, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"EGRESS"],
+        then=[Step(pilot_run("UKR", "QUCOL", "--aircraft", "f111", "--load", "MK82", "--station", "2", "--count", "2",
+                             "--seconds", "120", "--follow-egress"), timeout=600),
+              Step(pilot_run("UKR", "QUCOL", "--aircraft", "f111", "--load", "MK82", "--station", "3", "--count", "2",
+                             "--seconds", "120", "--follow-egress"), timeout=600)],
+        check=f111_pylon_problems,
+        notes="An AI F-111F drops a Mk 82 from each of the three other wing rows in turn: the inner pylon that swivels "
+              "(row 6) and the two outer pylons the wing carries (rows 7 and 8), each from its cell on the wing held at "
+              "26 degrees, one bomb a pass, doors shut, then egress.",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-f111-bay", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "f111", "--load", "MK82", "--station", "4", "--count", "2",
+                       "--seconds", "120", "--follow-egress"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"BAY", r"IMPACT", r"EGRESS"], check=f111_bay_problems,
+        notes="An AI F-111F with two Mk 82 in its bay (the Pave Tack gives way to them): the doors open before the "
+              "release, the bomb leaves the shared grid's first place, the doors shut about 2 s after, then egress.",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-f111-maverick", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "f111", "--load", "AGM65G", "--station", "2", "--count", "4",
+                       "--seconds", "120", "--follow-egress"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"KILL"], check=f111_maverick_problems,
+        notes="An AI F-111F with the default load's four AGM-65G on its outer pylon pair: the fast high pass fires one "
+              "from the held wing's cell and kills the tank, the doors stay shut.",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-f111-antiship", lane="flight",
+        args=pilot_run("UKR", "QUSFLT", "--unit", KRIVAK_ID, "--aircraft", "f111", "--load", "AGM84E",
+                       "--station", "2", "--count", "2", "--altitude", "20000", "--from", "15", "--seconds", "60"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"KILL"], check=f111_antiship_problems,
+        notes="An AI F-111F with two AGM-84E on its outer pylon pair, 15 nm from the Ukraine surface fleet at 20,000 ft: "
+              "one Harpoon leaves each wing from the held wing's cells, the doors stay shut, both hit the Krivak and it "
+              "is destroyed.",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-f111-quick-wing", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "f111", "--quick-wing", "--seconds", "300", "--follow-egress"),
+        timeout=900, expect=[r"ROLE", r"RELEASE", r"IMPACT", r"EGRESS"], check=f111_quick_wing_problems,
+        notes="A Quick Mission with the Ukraine column as the ground target: an F-111F wing gets the Strike role from "
+              "the mission's bomber-class default and lays the six retarded Mk 82 of its standard load's second inner "
+              "row on the column in one low pass, then egresses. (The Ukraine factory is not used: the wingman's "
+              "route to it crosses a 730 ft rise and the pass is lost to its own bombs, an open item in "
+              "docs/formats/aircraft-variety.md, F111-9.)",
+    ))
+    # T95-9: the Tu-95 flies its bay stick and the quick-mission strike; the AS-16 runs pin a known limit.
+    extra.append(Scenario(
+        name="ai-strike-tu95-stick", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "tu95", "--load", "MK82", "--station", "3", "--count", "6",
+                       "--altitude", "20000", "--from", "12", "--seconds", "200", "--follow-egress"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"EGRESS"], check=tu95_stick_problems,
+        notes="An AI Tu-95 (a Heavy) on the column at 20,000 ft, 12 nm out, six Mk 82 in its belly bay: the doors "
+              "open before the first bomb, the six leave 0.25 s apart from the row's places (front row of four "
+              "first, outermost first, then the back pair), the doors shut after the last, then egress.",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-tu95-quick-wing", lane="flight",
+        args=pilot_run("UKR", "QUFACT", "--aircraft", "tu95", "--load", "MK82", "--station", "3", "--count", "6",
+                       "--quick-wing", "--quick-wing-load", "--seconds", "500", "--follow-egress"),
+        timeout=900, expect=[r"ROLE", r"RELEASE", r"IMPACT", r"EGRESS"], check=tu95_quick_wing_problems,
+        notes="A Quick Mission with the Ukraine factory as the ground target: a Tu-95 wing gets the Strike role from "
+              "the mission's bomber-class default, opens its doors and drops the six Mk 82 of its belly bay at the "
+              "5,000 ft heavy floor, kills the factory, then egresses.",
+    ))
+    for station, where in (("3", "belly bay"), ("4", "wing beams")):
+        extra.append(Scenario(
+            name="ai-strike-tu95-antiship" + ("" if station == "3" else "-beams"), lane="flight",
+            args=pilot_run("UKR", "QUSFLT", "--unit", KRIVAK_ID, "--aircraft", "tu95", "--load", "AS16",
+                           "--station", station, "--count", "2", "--altitude", "20000", "--from", "15",
+                           "--seconds", "135"),
+            timeout=600, expect=[r"SELECTION", r"RELEASE", r"IMPACT", r"summary"], check=tu95_antiship_problems(station),
+            notes=f"An AI Tu-95 with two AS-16 on its {where}, 15 nm from the Ukraine surface fleet at 20,000 ft: it "
+                  "picks the Krivak with its radar missile, flies at it and fires one from about 27,500 ft at 108 s "
+                  + ("with the bay doors open for it " if station == "3" else "with no door moving ")
+                  + "(150 of 500 left). T95-9 pinned `no release` here (a known limit, 90 s run); T160-9's shared "
+                  "AS-16 fire range lifted it, so the run is a positive one now, 135 s (round 7, 2026-11-16).",
+        ))
+    extra.append(Scenario(
+        name="ai-strike-tu26-as16", lane="flight",
+        args=pilot_run("UKR", "QUSFLT", "--unit", KRIVAK_ID, "--aircraft", "tu26", "--load", "AS16",
+                       "--altitude", "20000", "--from", "15", "--seconds", "125"),
+        timeout=600, expect=[r"SELECTION", r"RELEASE", r"IMPACT", r"summary"], check=tu26_as16_problems,
+        notes="An AI Tu-26 with only the AS-16, 15 nm from the Ukraine surface fleet at 20,000 ft: one missile "
+              "leaves the intake row (station 1) from 27,480 ft at 102 s, no door moving, and hits the Krivak "
+              "(150 of 500 left) at 118.6 s; the Tu-26 is still flying at 125 s. T26-9 left the Tu-26's own "
+              "AS-16 waiting on T160-9's fire range (round 7, 2026-11-16)."))
+    # SU34-9: the Su-34 (strike class Fighter, bomber class word) flies the fighter passes from its fuselage and
+    # wing rows, picks its own store from the default load, takes the Strike role in a Quick Mission and sinks a
+    # ship with two Harpoons on its pylons (docs/formats/aircraft-variety.md, "Su-34 AI, missions, multiplayer
+    # and replay").
+    extra.append(Scenario(
+        name="ai-strike-su34-bombs", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "su34", "--load", "MK82", "--station", "1", "--seconds", "120",
+                       "--follow-egress"),
+        timeout=900,
+        then=[Step(pilot_run("UKR", "QUCOL", "--aircraft", "su34", "--load", "MK82", "--station", "2",
+                             "--seconds", "120", "--follow-egress"), timeout=600)],
+        expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"EGRESS"], check=su34_bombs_problems,
+        notes="An AI Su-34 (a Fighter, one bomb a pass) drops a Mk 82 from its fuselage row (station 1, under the "
+              "intake ducts) and from its wing row (station 2, the outer pylon): the level pass at 5,000 ft, the "
+              "bomb leaving the cell a human's first press leaves from, no bay door moving, then egress (SU34-9).",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-su34-default", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "su34", "--station", "1", "--choose-store", "--seconds", "120",
+                       "--follow-egress"),
+        timeout=600, expect=[r"SELECTION", r"RELEASE", r"IMPACT", r"KILL", r"EGRESS"], check=su34_default_problems,
+        notes="An AI Su-34 on its default load chooses its own store: a guided AS-14, released on its own laser "
+              "spot, which destroys the tank; then egress (SU34-9).",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-su34-quick-wing", lane="flight",
+        args=pilot_run("UKR", "QUFACT", "--aircraft", "su34", "--station", "1", "--quick-wing", "--seconds", "400",
+                       "--follow-egress"),
+        timeout=900, expect=[r"ROLE", r"RELEASE", r"IMPACT", r"EGRESS"], check=su34_quick_wing_problems,
+        notes="A Quick Mission with the Ukraine factory as the ground target: a Su-34 wing carries the bomber "
+              "class word, gets the Strike role, flies the default load's AS-14 on its own laser spot and egresses "
+              "(SU34-9).",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-su34-antiship", lane="flight",
+        args=pilot_run("UKR", "QUSFLT", "--unit", KRIVAK_ID, "--aircraft", "su34", "--load", "AGM84E",
+                       "--station", "2", "--count", "2", "--from", "15", "--seconds", "40"),
+        timeout=600, expect=[r"RELEASE", r"ORIGIN", r"IMPACT", r"KILL"], check=su34_antiship_problems,
+        notes="An AI Su-34 with two AGM-84E on its outer wing pylons, 15 nm from the Ukraine surface fleet: one "
+              "Harpoon leaves each wing, both hit the Krivak and it is destroyed (SU34-9). The run stops at "
+              "40 s: the jet flies on to the fleet and is shot down at about 52 s (open).",
+    ))
+    # SAM-3 (2026-11-16): AI stealth aircraft size the threat rings by their own signature. Seed 1's
+    # defences with every site but one moved 500,000 ft away: a lone SA-6 (id 0x5000000f) placed where
+    # the scenario needs it. The AI strikers start 14 nm out so the picture knows the SA-6 before the
+    # release.
+    lone_sa6 = ["--defenses", "0", "1", "--surface-seed", "1",
+                *(arg for site in ("0x50000009", "0x5000000b", "0x5000000c", "0x50000010", "0x50000018")
+                  for arg in ("--place-site", f"{site},90,500000"))]
+    sa6_beyond = [*lone_sa6, "--place-site", "0x5000000f,0,4000"]
+    sa6_short = [*lone_sa6, "--place-site", "0x5000000f,180,8000"]
+    sam3 = ["--from", "14", "--seconds", "200", "--follow-egress", "--site-pass"]
+    extra.append(Scenario(
+        name="ai-strike-stealth-sa6", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b2", "--station", "0", "--load", "AGM65G", *sam3, *sa6_beyond),
+        timeout=900,
+        then=[
+            Step(pilot_run("UKR", "QUCOL", "--aircraft", "f117", "--station", "0", "--load", "AGM65G", *sam3,
+                           *sa6_beyond), timeout=900),
+            Step(pilot_run("UKR", "QUCOL", "--aircraft", "b52", "--station", "1", "--load", "AGM65G", *sam3,
+                           *sa6_beyond), timeout=900),
+            Step(pilot_run("UKR", "QUCOL", "--aircraft", "f15e", "--station", "1", "--load", "AGM65G", *sam3,
+                           *sa6_beyond), timeout=900),
+        ],
+        expect=[r"SITEPASS", r"summary"], check=stealth_sa6_problems,
+        notes="SAM-3: a B-2, an F-117, a B-52 and an F-15E each strike the Ukraine column with an AGM-65G, 14 nm out, "
+              "with one SA-6 4,000 ft beyond the target. The SA-6 ring of a signature-100 aircraft is 77,000 ft: the "
+              "B-52 and the F-15E can plan no release outside it. Since SA6-ABORT (0.2.3) each calls 'target "
+              "defended, RTB' when the SA-6 locks it, before the first launch, turns out of the ring and goes home "
+              "with no release: the B-52 lands, the F-15E is hit while it defends (before 0.2.3 both flew on and were "
+              "shot down without a release). The B-2 and the F-117 release and live: the F-117 flies right over the "
+              "site, the B-2 plans a stand-off release outside its own 18,000 ft ring (a PLAN line) and stays out of "
+              "it.",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-stealth-b2-bay", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b2", "--station", "0", "--load", "AGM65G", *sam3, *sa6_short,
+                       "--ecm-failed"),
+        timeout=900, expect=[r"PLAN", r"BAY", r"RELEASE", r"SITEPASS"], check=stealth_bay_problems,
+        notes="SAM-3: a B-2 with an AGM-65G in its bay and an SA-6 8,000 ft short of the target. Its usual release is "
+              "outside the 18,000 ft ring its closed bay makes and inside the 21,596 ft ring the open doors make, so it "
+              "plans its release farther out, opens the doors 28,167 ft from the SA-6 and releases 23,995 ft from it, "
+              "and is not shot down. Before SAM-3 it ignored the SA-6 and overflew it. Update RADAR-MERGE "
+              "(2026-11-17): it starts with its ECM failed (`--ecm-failed`), since a working jammer shrinks its rings "
+              "to 10,537 and 12,456 ft, which this geometry cannot sit between.",
+    ))
+    # SAM check (2026-12-27): a heavy that sees the site before its ring, with a stand-off store and with bombs.
+    b52_2s6 = ["--aircraft", "b52", "--from", "14", "--seconds", "300", "--site-pass",
+               "--defenses", "0", "1", "--surface-seed", "8"]
+    mk82_9 = ["--load", "MK82", "--station", "2", "--count", "9", "--follow-egress"]
+    extra.append(Scenario(
+        name="ai-strike-b52-2s6", lane="flight",
+        args=pilot_run("UKR", "QUCOL", *b52_2s6, "--altitude", "20000", "--load", "AGM65G", "--station", "1",
+                       "--count", "4", "--follow-through"),
+        timeout=900,
+        then=[Step(pilot_run("UKR", "QUCOL", *b52_2s6, "--altitude", "20000", *mk82_9), timeout=900),
+              Step(pilot_run("UKR", "QUCOL", *b52_2s6, "--altitude", "9000", *mk82_9), timeout=900)],
+        expect=[r"SITEPASS"], check=b52_2s6_problems,
+        notes="SAM check (John, 2026-12-27): a B-52 from 14 nm at the column a lone 2S6 covers (seed 8), its ring "
+              "23,600 ft; the 2S6 launches and fires no higher than 9,500 ft over it. It sees the 2S6 about "
+              "46,600 ft out. AGM-65G at 20,000 ft: plans and releases from outside the ring and kills the tank. "
+              "Mk 82 at 20,000 ft: above the 2S6's reach, it bombs and is never fired at. Mk 82 at 9,000 ft: "
+              "'target defended, RTB', no release, never inside the ring on its strike (SITEHOME reports the "
+              "driver's flight after the strike, which is not a way home: see the spec).",
+    ))
+    # SAM check (2026-12-27): a heavy with unguided bombs under a known SA-6.
+    extra.append(Scenario(
+        name="ai-strike-b52-defended-mk82", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b52", "--load", "MK82", "--station", "2", "--count", "9",
+                       "--altitude", "20000", "--from", "20", "--seconds", "300", "--follow-egress", "--site-pass",
+                       *sa6_beyond),
+        timeout=900, expect=[r"THREAT", r"SITEPASS"], check=b52_defended_mk82_problems,
+        notes="SAM check (John, 2026-12-27): a B-52 with nine Mk 82 at the Ukraine column from 20 nm, the lone SA-6 "
+              "4,000 ft beyond it. It learns the SA-6 when the site locks it, 4,000 ft inside the 69,500 ft ring it "
+              "plans with (jamming); bombs released anywhere it could reach are inside the ring, so it calls 'target "
+              "defended, RTB' before the first launch, flies out and releases nothing. Before, unguided stores "
+              "pressed under a known SAM on the first pass.",
+    ))
+    # RADAR-MERGE (2026-11-17): the rings a jamming aircraft plans with.
+    rings = ["--from", "14", "--seconds", "120", "--site-pass", *sa6_beyond]
+    extra.append(Scenario(
+        name="ai-strike-jammer-rings", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "b1b", "--load", "MK82", "--count", "20", "--altitude", "20000",
+                       *rings),
+        timeout=600,
+        then=[
+            Step(pilot_run("UKR", "QUCOL", "--aircraft", "f15e", "--station", "1", "--load", "AGM65G", *rings),
+                 timeout=600),
+        ],
+        expect=[r"SITERING"], check=jammer_ring_problems,
+        notes="RADAR-MERGE: a B-1B and an F-15E, 14 nm from the Ukraine column with one SA-6 beyond it, each report "
+              "the SA-6 ring they plan with (SITERING): the AI jams inside a radar's ring, so the ring is the range "
+              "the SA-6 burns through its jammer at the worst aspect. The F-15E keeps its clean ring (its echo beats "
+              "the noise to the whole band); the B-1B's falls to 55,996 ft.",
+    ))
+    extra.append(Scenario(
+        name="ai-strike-stealth-control-2s6", lane="flight",
+        args=pilot_run("UKR", "QUCOL", "--aircraft", "f15e", "--station", "1", "--load", "AGM65G", "--from", "14",
+                       "--seconds", "200", "--follow-egress", "--site-pass", "--defenses", "0", "1",
+                       "--surface-seed", "8"),
+        timeout=900, expect=[r"PLAN", r"RELEASE", r"SITEPASS"], check=stealth_control_problems,
+        notes="SAM-3 control: an F-15E (signature 100) with an AGM-65G against the target a lone 2S6 covers still "
+              "stands off as before: its plan and its release are outside the 26,000 ft full-size ring and it is not "
+              "lost.",
+    ))
     return extra + [
         Scenario(
             name="ai-strike-laser-self", lane="flight",
@@ -1473,12 +4082,15 @@ def scenarios() -> list[Scenario]:
                            "--seconds", "240", "--record", "{work}/a7-attack-vehicles.tore-replay"),
             timeout=600,
             expect=[r"Engage target class: 2 applied", r"SELECTION .*kind=Seeker side=2 class=0x0200",
-                    r"WINGMAN id=1 shots=[1-9]", r"WINGMAN id=2 shots=[1-9]",
-                    r"WINGMAN id=[12] shots=[1-9][0-9]* hits=[1-9]", r"recorded .*a7-attack-vehicles"],
+                    # 2026-12-27 (the follow-through): one truck needs one missile, so with the first
+                    # wingman's in flight the second takes the order, flies its attack and holds its fire.
+                    r"MATE t=[0-9.]+ plane=2 phase=Attack", r"KILL .*target=yes",
+                    r"WINGMAN id=1 shots=1 hits=1", r"WINGMAN id=2 shots=0",
+                    r"recorded .*a7-attack-vehicles"],
             notes="John's A-7E three-ship vehicle order near the Kuril airstrip. Starts near the order's "
                   "geometry at 10,000 ft; the two static ZSU sites are removed, as John had destroyed "
-                  "them before his order. Default stores, real seat command, both wingmen release "
-                  "and the hostile vehicle is hit. The full run is recorded without rendering.",
+                  "them before his order. Default stores, real seat command; the first wingman's missile is enough, "
+                  "so the second holds its fire. The full run is recorded without rendering.",
         ),
         Scenario(
             name="ai-strike-order", lane="flight",
@@ -1673,6 +4285,30 @@ def scenarios() -> list[Scenario]:
             notes="An F/A-18D's Mk 82 on the defended column, its pass chosen by threat (SAMs cover the "
                   "column: a pop-up): releases inside its circle and defends against the defences. The "
                   "column's own guns may still bring it down at the pop-up's low altitude, so a loss is "
-                  "allowed; the run checks the release and the defence.",
+                  "allowed; the run checks the release and the defence. The SAM check's defended-target "
+                  "rule (2026-12-27) is for heavies only, so this fighter's pass is unchanged.",
+        ),
+        Scenario(
+            name="ai-strike-f117", lane="flight",
+            args=pilot_run("UKR", "QUCOL", "--aircraft", "f117", "--load", "PAVEWA3", "--station", "0",
+                           "--seconds", "240"),
+            timeout=600,
+            then=[Step(pilot_run("UKR", "QUFACT", "--aircraft", "f117", "--load", "PAVEWA3", "--quick-wing",
+                                 "--seconds", "300"), timeout=600)],
+            check=f117_strike_problems,
+            notes="The AI F-117A flies the retail strike pass (F117-9, decision 28: the level pass at 5,000 ft, "
+                  "no class override) at the Ukraine armored column on its own IRADS spot: it lases, releases a "
+                  "GBU-27 from the left bay station, destroys the tank and egresses; then a Quick Mission "
+                  "wingman F-117 takes the Strike role at the factory and does the same.",
+        ),
+        Scenario(
+            name="ai-strike-b52-jammer", lane="flight",
+            args=pilot_run("UKR", "QUCOL", "--aircraft", "b52", "--load", "MK82", "--station", "2", "--count", "9",
+                           "--altitude", "20000", "--from", "20", "--seconds", "200", "--defenses", "0", "3"),
+            timeout=600, expect=[r"ai-strike: JAMMER .*state=on"], check=b52_jammer_problems,
+            notes="SAM-2 (2026-11-16): an AI B-52 runs at the column with heavy SAM defences from 20 nm. Its "
+                  "jammer (B52.ECM) is off while it is outside every SAM's ring for its own signature, comes on "
+                  "once inside one (or under a radar lock or a radar missile), and any switch off is outside "
+                  "every ring.",
         ),
     ]

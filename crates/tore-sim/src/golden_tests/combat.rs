@@ -31,7 +31,7 @@ use crate::sensors;
 const OWN: u32 = 0;
 // Present wrecks now receive physical hits, remain observable/selectable, and
 // missiles stop orbiting passed memory points. Measured on Apple Silicon CI.
-const GUNS_AND_DAMAGE: u64 = 0x5a40_7a7e_c359_f7ac;
+const GUNS_AND_DAMAGE: u64 = 0x3113_329f_ece2_bb61;
 const GUIDED_MISSILES: u64 = 0x2e69_080a_40fa_b9dc;
 const PLAYER_COUNTERMEASURES: u64 = 0x832b_d9f6_16cd_8618;
 
@@ -592,6 +592,8 @@ fn sensor_profiles() -> sensors::SensorProfiles {
             track: volume(5.),
         }),
         jammer: None,
+        unreviewed_radar: None,
+        unreviewed_jammer: None,
         signature: sensors::SignatureProfile::default(),
     }
 }
@@ -622,9 +624,11 @@ fn configuration(stations: Vec<(Weapon, u16, bool)>) -> Configuration {
         ecm_hardpoint: Some(slots + 1),
         aircraft: AircraftId::F18,
         strike_class: crate::models::strike_class::StrikeClass::Fighter,
+        behavior_family: crate::ai::controller::BehaviorFamily::FighterStrike,
         stations: stations
             .into_iter()
             .map(|(weapon, count, internal)| Station {
+                slew: Default::default(),
                 weapon,
                 mount: [0.; 3],
                 count,
@@ -646,6 +650,8 @@ fn configuration(stations: Vec<(Weapon, u16, bool)>) -> Configuration {
         sensors: sensor_profiles(),
         sight: None,
         designator_pods: vec![],
+        fixed_pods: vec![],
+        wing_sweep: None,
     }
 }
 
@@ -700,6 +706,7 @@ fn launcher(position: [f64; 3], heading: f64, pitch: f64, speed: f64) -> Launche
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     }
 }
 

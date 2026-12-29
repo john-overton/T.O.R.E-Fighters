@@ -127,6 +127,7 @@ fn tank_box(z: f64) -> OrientedBox {
 fn scene(weapon: Weapon, designator: bool, ahead: f64) -> State {
     let mut config = fixture(false).own().configuration().clone();
     config.stations = vec![Station {
+        slew: Default::default(),
         weapon,
         mount: [0.; 3],
         count: 4,
@@ -163,6 +164,7 @@ fn launcher_at(altitude: f64) -> Launcher {
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     }
 }
 

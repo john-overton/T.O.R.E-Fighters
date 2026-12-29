@@ -16,6 +16,9 @@ const GEAR: [usize; 22] = [
 const MAIN_LEFT: [usize; 4] = [0x57db, 0x57fa, 0x5819, 0x5838];
 const MAIN_RIGHT: [usize; 4] = [0x59a9, 0x59c8, 0x59e7, 0x5a06];
 const NOSE: [usize; 6] = [0x5a82, 0x5aa1, 0x5ac0, 0x5ad7, 0x5aee, 0x5b0d];
+/// The nose gear's fold line (B5-3): lateral, at the back of the six plates
+/// (their smallest Y, the door's lower edge) and at the top edge Z=-8.
+const NOSE_FOLD_Y: f32 = 48.;
 const FIN: [usize; 8] = [
     0x2470, 0x5282, 0x24b8, 0x52df, 0x24de, 0x4e3c, 0x2526, 0x4e99,
 ];
@@ -58,17 +61,6 @@ fn split(face: &Face, distance: impl Fn([f32; 3]) -> f32) -> Vec<Face> {
 }
 fn fin_distance(p: [f32; 3]) -> f32 {
     p[1] + 57. - (p[2] - 5.) * 5. / 38.
-}
-fn tail_geometry(left: bool) -> ([f32; 3], [f32; 3]) {
-    if left {
-        ([-22., -68., -1.], [25., -3., 0.])
-    } else {
-        ([21., -68., -1.], [26., 3., 0.])
-    }
-}
-fn tail_distance(p: [f32; 3]) -> f32 {
-    let (pivot, axis) = tail_geometry(p[0] < 0.);
-    p[1] - pivot[1] - (p[0] - pivot[0]) * axis[1] / axis[0]
 }
 fn roll_leading(p: [f32; 3]) -> bool {
     (p[1] + 21. + (p[0].abs() - 39.) * 4. / 20.).abs() < EPSILON
@@ -257,8 +249,6 @@ impl Rig {
             .flat_map(|f| {
                 if FIN.contains(&f.address) {
                     split(&f, fin_distance)
-                } else if TAIL_LEFT.contains(&f.address) || TAIL_RIGHT.contains(&f.address) {
-                    split(&f, tail_distance)
                 } else if ROLL.contains(&f.address) {
                     split(&f, |p| p[0].abs() - 42.)
                         .into_iter()
@@ -298,19 +288,23 @@ impl Rig {
                 [0., 5., 38.],
                 state.rudder.clamp(-1., 1.) * 0.35,
             );
-        } else if (TAIL_LEFT.contains(&address) || TAIL_RIGHT.contains(&address))
-            && source
-                .positions
-                .iter()
-                .all(|p| tail_distance(*p) <= EPSILON)
-        {
-            let (pivot, axis) = tail_geometry(TAIL_LEFT.contains(&address));
-            turn(
-                &mut result,
-                pivot,
-                axis,
-                -state.elevator.clamp(-1., 1.) * 0.30,
-            );
+        } else if TAIL_LEFT.contains(&address) || TAIL_RIGHT.contains(&address) {
+            // All-moving stabilator: the whole five-corner panel, both windings,
+            // turns rigidly about a lateral spindle through its root chord
+            // midpoint. The panel lies at a constant Z=-1, so its anhedral is
+            // zero and the spindle stays square to the fuselage; the old swept
+            // span axis left the tip almost still. The fitted differential roll
+            // raises the right trailing edge and lowers the left for a positive
+            // aileron, the aileron sense; the total is clamped to the pitch plus
+            // roll maximum. No root corner is pinned, so the root chord midpoint
+            // stays put and a small root gap to the fuselage is accepted.
+            let left = TAIL_LEFT.contains(&address);
+            let root_x = if left { -22. } else { 21. };
+            let side: f64 = if left { -1. } else { 1. };
+            let angle = (-0.30 * state.elevator.clamp(-1., 1.)
+                - side * 0.10 * state.aileron.clamp(-1., 1.))
+            .clamp(-0.40, 0.40);
+            turn(&mut result, [root_x, -53.5, -1.], [1., 0., 0.], angle);
         } else if ROLL.contains(&address) && roll_panel(source) {
             let side = if source.positions[0][0] < 0. { -1. } else { 1. };
             turn(
@@ -385,20 +379,19 @@ fn gear(face: &mut Face, deployed: f64) {
     let source = face.clone();
     let address = face.address;
     if NOSE.contains(&address) {
-        // The side image paints a diagonal brace reaching the forward top
-        // corner at Y=64. Fold the complete wheel/strut around that attachment.
-        // Its transparent rectangle corners are not additional fixed joints.
-        // The separate untextured door retains its own source hinge at Y=52.
-        let y = if matches!(address, 0x5ac0 | 0x5ad7) {
-            52.
-        } else {
-            64.
-        };
+        // B5-3 (John, 2026-11-10, opinionated): the real F-15's nosewheel
+        // retracts forward (aircraftinformation.info, McDonnell F-15 Eagle,
+        // airframe and flight control systems). The six nose plates (wheel
+        // sheets, door and cross plates) fold as one rigid body about the
+        // lateral line at the back of the assembly (Y=48, Z=-8), which no
+        // vertex lies behind or above. The 2026-10-05 fit swung them aft
+        // about the painted brace's forward corner; that text stays in the
+        // docs and this supersedes it.
         turn(
             face,
-            [0., y, -8.],
+            [0., NOSE_FOLD_Y, -8.],
             [1., 0., 0.],
-            -std::f64::consts::FRAC_PI_2 * (1. - deployed),
+            std::f64::consts::FRAC_PI_2 * (1. - deployed),
         );
     } else if MAIN_LEFT.contains(&address) || MAIN_RIGHT.contains(&address) {
         face.positions = main_linkage(&source, deployed).positions;
@@ -474,8 +467,8 @@ fn verify_gear(shape: &Shape) -> AppResult<()> {
                 && moved.positions.iter().any(|p| {
                     if nose {
                         p[0].abs() > 2.01
-                            || !(38.99..=64.01).contains(&p[1])
-                            || !(-8.01..=6.01).contains(&p[2])
+                            || !(47.99..=67.01).contains(&p[1])
+                            || !(-8.01..=8.01).contains(&p[2])
                     } else {
                         !(8.99..=15.01).contains(&p[0].abs())
                             || !(-15.01..=-5.99).contains(&p[1])
@@ -599,14 +592,14 @@ mod tests {
         }
     }
     #[test]
-    fn rudder_and_tail_hinges_hold_and_signed_controls_use_both_sides() {
+    fn rudder_signed_control_uses_both_sides() {
         let rig = Rig {
             flaps: BTreeMap::new(),
         };
         let mut s = state();
         for value in [-1., -0.5, 0., 0.5, 1.] {
             s.rudder = value;
-            s.elevator = value;
+            s.elevator = 0.;
             for (address, x) in [(FIN[0], -22.), (FIN[4], 21.)] {
                 // The third point is invented, not a copied source polygon.
                 let f = synthetic(address, vec![[x, -57., 5.], [x, -52., 43.], [x, -63., 17.]]);
@@ -619,25 +612,60 @@ mod tests {
                     assert!((moved.positions[2][0] - x) * value as f32 > 0.);
                 }
             }
+        }
+    }
+    #[test]
+    fn stabilators_move_as_whole_panels_on_pitch_and_roll() {
+        let rig = Rig {
+            flaps: BTreeMap::new(),
+        };
+        let mut s = state();
+        // The all-moving stabilator has no fixed root corner: the whole panel
+        // turns rigidly, its root chord midpoint stays put, and its trailing
+        // edge moves in the signed direction for both elevator and differential
+        // roll (opposite per side). No part stays pinned while the rest turns.
+        for control in [-1., -0.5, 0., 0.5, 1.] {
             for (address, left) in [(TAIL_LEFT[0], true), (TAIL_RIGHT[0], false)] {
-                let (pivot, axis) = tail_geometry(left);
-                let end = if left {
-                    [-47., -65., -1.]
-                } else {
-                    [47., -65., -1.]
-                };
-                let f = synthetic(
+                let root: f32 = if left { -22. } else { 21. };
+                let side: f32 = if left { -1. } else { 1. };
+                let original = synthetic(
                     address,
-                    vec![pivot, end, [if left { -32. } else { 32. }, -74., -1.]],
+                    vec![
+                        [root, -39., -1.],
+                        [root, -68., -1.],
+                        [root + side * 9., -48., -1.],
+                        [root + side * 25., -65., -1.],
+                        [root + side * 20., -71., -1.],
+                    ],
                 );
-                let moved = rig.animate(&f, &s).unwrap();
-                close(pivot, moved.positions[0]);
-                close(end, moved.positions[1]);
-                assert!(axis[0] > 0.);
-                if value == 0. {
-                    assert_eq!(moved.positions, f.positions);
-                } else {
-                    assert!((moved.positions[2][2] + 1.) * value as f32 > 0.);
+                for (elevator, aileron) in [(control, 0.), (0., control)] {
+                    s.elevator = elevator;
+                    s.aileron = aileron;
+                    s.rudder = 0.;
+                    let moved = rig.animate(&original, &s).unwrap();
+                    for i in 0..3 {
+                        let chord = (moved.positions[0][i] + moved.positions[1][i]) * 0.5;
+                        assert!((chord - [root, -53.5, -1.][i]).abs() < 1e-4);
+                    }
+                    for i in 0..5 {
+                        for j in i + 1..5 {
+                            assert!(
+                                (distance_squared(original.positions[i], original.positions[j])
+                                    - distance_squared(moved.positions[i], moved.positions[j]))
+                                .abs()
+                                    < 1e-3
+                            );
+                        }
+                    }
+                    let dz = moved.positions[4][2] - original.positions[4][2];
+                    if elevator != 0. {
+                        assert!(dz * elevator as f32 > 0.);
+                    } else if aileron != 0. {
+                        assert!(dz * aileron as f32 * side > 0.);
+                    } else {
+                        assert_eq!(moved.positions, original.positions);
+                    }
+                    assert_eq!(moved.uv, original.uv);
                 }
             }
         }
@@ -718,28 +746,78 @@ mod tests {
         }
     }
     #[test]
-    fn nose_assembly_folds_rigidly_at_forward_attachment() {
-        let source = synthetic(
-            NOSE[0],
+    fn nose_assembly_folds_forward_rigidly_and_stays_grounded_at_gear_down() {
+        // B5-3 (John, 2026-11-10, opinionated): the real F-15's nosewheel
+        // retracts forward; the 2026-10-05 fit swung it aft.
+        let plates: Vec<_> = [
             vec![
                 [0., 64., -8.],
                 [0., 50., -8.],
-                [0., 50., -26.],
-                [0., 64., -26.],
+                [0., 50., -27.],
+                [0., 64., -27.],
             ],
-        );
-        for step in 0..=400 {
-            let mut moved = source.clone();
-            gear(&mut moved, step as f64 / 400.);
-            close(source.positions[0], moved.positions[0]);
-            for i in 0..4 {
-                for j in i + 1..4 {
+            vec![
+                [-2., 48., -21.],
+                [2., 48., -21.],
+                [2., 52., -8.],
+                [-2., 52., -8.],
+            ],
+        ]
+        .into_iter()
+        .zip([NOSE[0], NOSE[2]])
+        .map(|(points, address)| synthetic(address, points))
+        .collect();
+        let foot = |poses: &[Face]| {
+            poses
+                .iter()
+                .flat_map(|f| f.positions.iter())
+                .map(|p| p[2])
+                .fold(f32::INFINITY, f32::min)
+        };
+        for step in (0..=400).rev() {
+            let deployed = step as f64 / 400.;
+            let moved: Vec<_> = plates
+                .iter()
+                .map(|plate| {
+                    let mut f = plate.clone();
+                    gear(&mut f, deployed);
+                    f
+                })
+                .collect();
+            if step == 400 {
+                // Gear down is the source pose, grounded at its own lowest point.
+                for (a, b) in plates.iter().zip(&moved) {
+                    assert_eq!(a.positions, b.positions);
+                }
+                assert_eq!(foot(&moved), -27.);
+            }
+            // Rigid as one body, across the two plates too.
+            let all = |fs: &[Face]| -> Vec<[f32; 3]> {
+                fs.iter().flat_map(|f| f.positions.clone()).collect()
+            };
+            let (before, after) = (all(&plates), all(&moved));
+            for i in 0..before.len() {
+                for j in i + 1..before.len() {
                     assert!(
-                        (distance_squared(source.positions[i], source.positions[j])
-                            - distance_squared(moved.positions[i], moved.positions[j]))
+                        (distance_squared(before[i], before[j])
+                            - distance_squared(after[i], after[j]))
                         .abs()
                             < 0.001
                     );
+                }
+            }
+            // The wheel's foot (source z -27, y 50) never swings aft of where it
+            // hangs and never dips below it.
+            let tip = moved[0].positions[2];
+            assert!(tip[1] >= 50. - 1e-3, "foot swung aft: {tip:?}");
+            assert!(tip[2] >= -27. - 1e-3);
+            if step == 0 {
+                // Stowed: the foot (y 50, z -27) leads the fold line at y 67 and
+                // sits at z -6; every plate lies within the reviewed stow
+                // envelope (Y 48 to 67, Z -8 to 8).
+                assert!((tip[1] - 67.).abs() < 1e-3 && (tip[2] + 6.).abs() < 1e-3);
+                for p in &after {
+                    assert!((47.99..=67.01).contains(&p[1]) && (-8.01..=8.01).contains(&p[2]));
                 }
             }
         }

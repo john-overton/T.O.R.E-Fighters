@@ -43,6 +43,7 @@ fn own(position: Vector) -> OwnState {
         alive: true,
         fuel_endurance_s: 3_600.,
         time_home_s: Some(600.),
+        bay_doors: 1.0,
         rotorcraft: false,
         internal_fuel_lbs: 8_000.,
         radar_emitting: true,
@@ -82,10 +83,14 @@ fn sam() -> GroundSubject {
             missile_reach_ft: 30_000.,
             rotor_reach_ft: 30_000.,
             gun_reach_ft: 0.,
+            missile_band_ft: 0.,
+            gun_band_ft: 0.,
             radar: true,
             working: true,
             ship: false,
             heading_deg: 0.,
+            missile_ceiling_ft: None,
+            gun_ceiling_ft: None,
         }),
     )
 }
@@ -115,6 +120,7 @@ fn store(station: u8, kind: StoreKind, rounds: u32) -> Store {
         rounds,
         cadence_ticks: 30,
         fire_range_ft: 10_000.,
+        look_deg: 180.,
         minimum_range_ft: 0.,
         maximum_range_ft: 40_000.,
         round_speed_fps: None,
@@ -124,6 +130,7 @@ fn store(station: u8, kind: StoreKind, rounds: u32) -> Store {
         frag_radius_ft: 0.,
         falls_free: false,
         flight: None,
+        bay: false,
     }
 }
 
@@ -169,6 +176,7 @@ impl World {
                 solution: None,
                 lase: LaseInputs::default(),
                 shots: Shots::default(),
+                in_flight: Vec::new(),
             },
         }
     }

@@ -547,8 +547,13 @@ impl State {
             .filter_map(|p| self.bombs.get(&p.id).map(|motion| (p, motion)))
             .max_by_key(|(p, _)| p.id)
             .and_then(|(p, motion)| {
+                let wind = if self.jettisoned.contains_key(&p.id) {
+                    [0.; 3]
+                } else {
+                    self.devices.wind
+                };
                 motion
-                    .impact(&ground)
+                    .impact_in_wind(wind, &ground)
                     .map(|impact| (impact.seconds - p.age as f64 / 120.).max(0.))
             });
         delivery::solve(
@@ -560,6 +565,7 @@ impl State {
                 mode: cockpit.delivery_mode,
                 target,
                 target_velocity,
+                wind: self.devices.wind,
                 clock,
                 falling,
                 ballistic,
@@ -684,7 +690,7 @@ impl State {
         // The cue the sight shows: the pipper where the path meets the
         // terrain, or in LVL the path brought down to the aim point's ground
         // (slices ST-LV and ST-G).
-        let Some(impact) = solution.cue(ground(point[0], point[2])) else {
+        let Some(impact) = solution.cue(ground(point[0], point[2]), self.devices.wind) else {
             return false;
         };
         let miss = [
@@ -868,11 +874,21 @@ impl State {
                     + launcher.basis.forward[i] * mount[2]
             })
         };
-        let mut direction = r
-            .gun_pose
-            .map_or(launcher.basis.forward, |(_, heading, elevation)| {
+        // A gun on a slewed mount (the B-52's tail gun) leaves along the
+        // mount's rest direction; every forward gun and store leaves along
+        // the nose, as it always did ([`super::super::slew`]).
+        let mut direction = r.gun_pose.map_or_else(
+            || {
+                if super::is_gun(w) {
+                    station.fire_direction(launcher.basis)
+                } else {
+                    launcher.basis.forward
+                }
+            },
+            |(_, heading, elevation)| {
                 crate::combat::gunship::direction(launcher, heading, elevation)
-            });
+            },
+        );
         // A bomb leaves its station (staggered in a pack) along the nose,
         // then takes its own scatter.
         let bomb = ballistics::is_bomb(w).then(|| {
@@ -884,6 +900,19 @@ impl State {
         let position = bomb.map_or(position, |release| release.position);
         if let Some(release) = bomb {
             direction = ballistics::BombMotion::new(release).direction(0.);
+        }
+        // A gun round carries the aircraft's velocity (opinionated, T.O.R.E,
+        // John, 2026-12-22): its flight line and speed are the launch law's,
+        // the barrel's muzzle velocity plus the launcher's velocity. Its
+        // spread is drawn around that line on its first step.
+        let mut speed_f8 = speed * 256;
+        if super::is_gun(w) && bomb.is_none() {
+            let Ok((line, launched)) =
+                crate::combat::gun_launch(&w.movement, launcher.velocity, direction)
+            else {
+                return false;
+            };
+            (direction, speed_f8) = (line, launched);
         }
         let spec = self.weapon_rules.uses_seeker();
         // A guided air-to-ground weapon flies its own guidance on a motion,
@@ -933,7 +962,7 @@ impl State {
             position,
             previous: position,
             direction,
-            speed_f8: speed * 256,
+            speed_f8,
             launched_t: r.launched_t,
             target: if w.seeker.signature != 0 && guided_kind.is_none() {
                 r.seeker_target

@@ -131,7 +131,13 @@ impl Strike {
             Phase::Ingress | Phase::Regain | Phase::TurnBack | Phase::Wait => true,
             Phase::Attack => self.released == 0,
             // A hold on its own laser bomb (slice ST-L) has released.
-            Phase::Exit | Phase::Defend | Phase::Home | Phase::Lase | Phase::HoldOff => false,
+            Phase::Exit
+            | Phase::Defend
+            | Phase::Home
+            | Phase::Lase
+            | Phase::HoldOff
+            | Phase::Assess
+            | Phase::Egress => false,
         };
         if attacking {
             self.holds_off(cx);
@@ -161,8 +167,8 @@ impl Strike {
             .picture
             .threats()
             .hostile_defenses(cx.side)
-            .filter(|d| d.covers_with_missiles(point))
-            .map(|d| horizontal(d.position, point) + d.facts.missile_reach_ft)
+            .filter(|d| d.covers_with_missiles_for(point, cx.picture.echo()))
+            .map(|d| horizontal(d.position, point) + d.missile_reach_for(cx.picture.echo(), false))
             .fold(0., f64::max);
         takeover.stand_off_ft = Some(exit.max(covered + STAND_OFF_MARGIN_FT));
         true

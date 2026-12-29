@@ -11,9 +11,11 @@ pub struct Mig29FlightModel {
 }
 impl Mig29FlightModel {
     pub fn from_aircraft(a: &tore_formats::aircraft::Aircraft) -> tore_formats::Result<Self> {
-        let supported = a.id == tore_formats::aircraft::AircraftId::Mig29
+        // The snow skin flies this model (VAR-1, 2026-12-18; John's decision
+        // 5), on its own shape.
+        let supported = a.id.base() == tore_formats::aircraft::AircraftId::Mig29
             && a.name == "MiG-29"
-            && a.shape == "MIG29.SH";
+            && a.shape == format!("{}.SH", a.id.stem());
         if !supported {
             return Err(std::io::Error::other(
                 "aircraft identity does not match Mig29FlightModel",
@@ -41,7 +43,7 @@ impl Mig29FlightModel {
             control_seconds: 0.1,
             throttle_rate_per_second: 0.35,
             afterburner_throttle: 0.95,
-            ground_clearance_ft: 6.666666666667,
+            ground_clearance_ft: 6.666666666667 + super::gear_low_offset_ft(a.id),
         };
         Ok(Self {
             configuration: Arc::new(Configuration::from_aircraft(a, tuning, equipment)?),

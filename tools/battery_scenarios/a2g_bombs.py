@@ -230,6 +230,75 @@ def ai_jettison_recording_problems(work: Path, output: str) -> list[str]:
     return problems
 
 
+# The Tornado's jettison (TOR-6, 2026-11-11), one run at each sweep: the centreline tank leaves
+# from the fuselage whatever the sweep (x 0, 5.94 ft down, 5.67 ft ahead); the inner wing's Mk 82
+# pair leaves from where it hangs, right bomb first: 9.50 ft out and 1.50 ft ahead with the wing
+# spread (200 kt, 25 degrees) and from the swivelled pylons at 67 degrees (650 kt).
+# Update (TOR-12, 2026-11-12, John's wing review): the wing moved in, forward and up and the left
+# wing mirrors the right, so the pair leaves from 7.96 ft out, 1.33 ft down and 1.70 ft ahead at 25
+# degrees and from 8.77 ft out and 1.39 ft aft at 67 degrees, an exact mirror pair.
+# Update (TOR-14, 2026-11-13, John: "all pylons need to be centered on the wing"): the pylon's
+# centre is the wing panel's mid-chord at its span, 0.38 ft aft of the reference point with the
+# wing spread, so the pair leaves from 7.96 ft out and 0.38 ft aft at 25 degrees and from 7.38 ft
+# out and 2.94 ft aft at 67 degrees.
+TORNADO_JETTISON = [
+    ("25 degrees", [(0.0, -5.94, 5.67), (7.96, -1.33, -0.38), (-7.96, -1.33, -0.38)]),
+    ("67 degrees", [(0.0, -5.94, 5.67), (7.38, -1.33, -2.94), (-7.38, -1.33, -2.94)]),
+]
+
+
+def tornado_jettison_problems(output: str) -> list[str]:
+    parts = output.split("jettison: before")[1:]
+    if len(parts) != len(TORNADO_JETTISON):
+        return [f"{len(parts)} jettison runs, want {len(TORNADO_JETTISON)}"]
+    problems: list[str] = []
+    for part, (label, wants) in zip(parts, TORNADO_JETTISON):
+        found = re.findall(r"jettison: offset id \d+ right (\S+) up (\S+) forward (\S+)", part)
+        if len(found) != len(wants):
+            problems.append(f"{label}: {len(found)} stores left, want {len(wants)}")
+            continue
+        for n, (got, want) in enumerate(zip(found, wants)):
+            r, u, f = (float(v) for v in got)
+            if abs(r - want[0]) > 0.05 or abs(u - want[1]) > 0.05 or abs(f - want[2]) > 0.05:
+                problems.append(f"{label}: store {n} left from {r:.2f} {u:.2f} {f:.2f}, want {want}")
+        if not re.search(r"jettison: PASS released 3 .* no-explosion", part):
+            problems.append(f"{label}: no PASS for three stores")
+    return problems
+
+
+# The Tornado's AIM-9 side rails jettison (TOR-6b, 2026-11-11): the tank, then the two AIM-9Ms
+# from the rails beside the swivelled pylons, right then left. Update (TOR-11, 2026-11-12,
+# John): the rails are on the pylons' inboard flank, 1.25 ft inboard of the Mk 82 packs (they were
+# 10.75 and 11.61/11.78 ft out on the outboard flank). Update (TOR-12, 2026-11-12): with the wing
+# placed and mirrored, 6.71 ft out, 0.62 ft down and 1.70 ft ahead at 25 degrees, 7.52 ft out and
+# 1.39 ft aft at 67 degrees, both sides. Update (TOR-14, 2026-11-13): the pylon is centred on the
+# wing's mid-chord, so the rail leaves from 6.71 ft out and 0.38 ft aft at 25 degrees and from
+# 6.13 ft out and 2.94 ft aft at 67 degrees, still 1.25 ft inboard of the pack's pylon.
+TORNADO_RAIL_JETTISON = [
+    ("25 degrees", [(0.0, -5.94, 5.67), (6.71, -0.62, -0.38), (-6.71, -0.62, -0.38)]),
+    ("67 degrees", [(0.0, -5.94, 5.67), (6.13, -0.62, -2.94), (-6.13, -0.62, -2.94)]),
+]
+
+
+def tornado_rail_jettison_problems(output: str) -> list[str]:
+    parts = output.split("jettison: before")[1:]
+    if len(parts) != len(TORNADO_RAIL_JETTISON):
+        return [f"{len(parts)} jettison runs, want {len(TORNADO_RAIL_JETTISON)}"]
+    problems: list[str] = []
+    for part, (label, wants) in zip(parts, TORNADO_RAIL_JETTISON):
+        found = re.findall(r"jettison: offset id \d+ right (\S+) up (\S+) forward (\S+)", part)
+        if len(found) != len(wants):
+            problems.append(f"{label}: {len(found)} stores left, want {len(wants)}")
+            continue
+        for n, (got, want) in enumerate(zip(found, wants)):
+            r, u, f = (float(v) for v in got)
+            if abs(r - want[0]) > 0.05 or abs(u - want[1]) > 0.05 or abs(f - want[2]) > 0.05:
+                problems.append(f"{label}: store {n} left from {r:.2f} {u:.2f} {f:.2f}, want {want}")
+        if not re.search(r"jettison: PASS released 3 .* no-explosion", part):
+            problems.append(f"{label}: no PASS for three stores")
+    return problems
+
+
 def scenarios() -> list[Scenario]:
     run = ["--a2g-run", "UKR", "QUCOL", "--attack", "release", "--from", "1"]
     return [
@@ -259,6 +328,75 @@ def scenarios() -> list[Scenario]:
                   Step(["--recording-log", "{work}/jettison.tore-replay", "--out", "{work}/log", "--rate", "5"])],
             check_work=jettison_recording_problems,
             notes="Tanks then selected bombs at 5,000 ft, inert fall, small craters, recorded sounds and replay picture verification.",
+        ),
+        Scenario(
+            name="a2g-jettison-m2000", lane="flight",
+            args=["--a2g-run", "UKR", "QUCOL", "--attack", "jettison",
+                  "--aircraft", "m2000", "--load", "MK82", "--altitude", "5000",
+                  "--speed", "300", "--seconds", "30", "--defenses", "0", "0"],
+            timeout=300,
+            expect=[r"jettison: PASS released [1-9]\d* .* no-explosion"],
+            notes="The Mirage 2000's 150 gallon centreline tank, then its belly Mk 82s (M2K-6), jettison inert at 5,000 ft.",
+        ),
+        Scenario(
+            name="a2g-jettison-f15e", lane="flight",
+            args=["--a2g-run", "UKR", "QUCOL", "--attack", "jettison",
+                  "--aircraft", "f15e", "--load", "MK82", "--altitude", "5000",
+                  "--speed", "300", "--seconds", "30", "--defenses", "0", "0"],
+            timeout=300,
+            expect=[r"jettison: PASS released 13 .* no-explosion"],
+            notes="The F-15E's 350 gallon centreline tank, then its twelve belly Mk 82s, jettison inert at 5,000 ft (F15E-6).",
+        ),
+        Scenario(
+            name="a2g-jettison-gripen", lane="flight",
+            args=["--a2g-run", "UKR", "QUCOL", "--attack", "jettison",
+                  "--aircraft", "gripen", "--load", "MK82", "--altitude", "5000",
+                  "--speed", "300", "--seconds", "30", "--defenses", "0", "0"],
+            timeout=300,
+            expect=[r"jettison: PASS released [1-9]\d* .* no-explosion"],
+            notes="The Gripen's 150 gallon centreline tank, then its two Mk 82s on the inner wing row, jettison inert at 5,000 ft (GRI-6).",
+        ),
+        Scenario(
+            name="a2g-jettison-f5e", lane="flight",
+            args=["--a2g-run", "UKR", "QUCOL", "--attack", "jettison",
+                  "--aircraft", "f5e", "--station", "2", "--count", "4", "--load", "MK82", "--altitude", "5000",
+                  "--speed", "300", "--seconds", "30", "--defenses", "0", "0"],
+            timeout=300,
+            expect=[r"jettison: PASS released [1-9]\d* .* no-explosion"],
+            notes="The F-5E's 150 gallon centreline tank, then four Mk 82s on its wing pair (F5E-6), jettison inert at 5,000 ft.",
+        ),
+        Scenario(
+            name="a2g-jettison-mf1", lane="flight",
+            args=["--a2g-run", "UKR", "QUCOL", "--attack", "jettison",
+                  "--aircraft", "mf1", "--load", "MK82", "--altitude", "5000",
+                  "--speed", "300", "--seconds", "30", "--defenses", "0", "0"],
+            timeout=300,
+            expect=[r"jettison: PASS released [1-9]\d* .* no-explosion"],
+            notes="The Mirage F1's two belly 250 gallon tanks, then its Mk 82s (MF1-6), jettison inert at 5,000 ft.",
+        ),
+        Scenario(
+            name="a2g-jettison-tornado", lane="flight",
+            args=["--a2g-run", "UKR", "QUCOL", "--attack", "jettison",
+                  "--aircraft", "tornado", "--station", "2", "--load", "MK82P3", "--altitude", "5000",
+                  "--speed", "200", "--seconds", "30", "--defenses", "0", "0"],
+            timeout=300,
+            then=[Step(["--a2g-run", "UKR", "QUCOL", "--attack", "jettison",
+                        "--aircraft", "tornado", "--station", "2", "--load", "MK82P3", "--altitude", "5000",
+                        "--speed", "650", "--seconds", "30", "--defenses", "0", "0"], timeout=300)],
+            check=tornado_jettison_problems,
+            notes="The Tornado's centreline tank, then its inner wing Mk 82s, jettison inert at 5,000 ft with the wing spread (200 kt) and swept (650 kt): the tank leaves the fuselage either way, each bomb from where its swivelled pylon hangs (TOR-6).",
+        ),
+        Scenario(
+            name="a2g-jettison-tornado-rail", lane="flight",
+            args=["--a2g-run", "UKR", "QUCOL", "--attack", "jettison",
+                  "--aircraft", "tornado", "--station", "3", "--load", "AIM9M", "--altitude", "5000",
+                  "--speed", "200", "--seconds", "30", "--defenses", "0", "0"],
+            timeout=300,
+            then=[Step(["--a2g-run", "UKR", "QUCOL", "--attack", "jettison",
+                        "--aircraft", "tornado", "--station", "3", "--load", "AIM9M", "--altitude", "5000",
+                        "--speed", "650", "--seconds", "30", "--defenses", "0", "0"], timeout=300)],
+            check=tornado_rail_jettison_problems,
+            notes="The Tornado's centreline tank, then its AIM-9M side rails, jettison inert at 5,000 ft with the wing spread (200 kt) and swept (650 kt): each missile leaves from the rail on the inboard flank of its swivelled pylon (TOR-6b; inboard since TOR-11, John 2026-11-12).",
         ),
         Scenario(
             name="a2g-bomb-motion", lane="flight",

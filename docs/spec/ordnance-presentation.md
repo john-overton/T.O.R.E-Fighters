@@ -207,10 +207,68 @@ explosion effect alone.
 - **Not shown.** Over water the flashes are the same orange flashes, not
   splashes. A missing sheet skips its flashes only.
 
+### Cluster bomb dispense
+
+The flash scatter above is what a cluster burst leaves on the ground. The
+remake also shows the dispenser opening and bomblets falling, drawn as small
+solid bodies over the same burst. **This whole sequence is fitted**: the five
+cluster records and their shapes carry no dispenser part, submunition shape,
+count or dispersion field ([cluster flag](../formats/weapons.md#cluster-flag-0x800000)),
+so the retail data supports no dispenser-opening or bomblet-flight visual at
+all. The original's one second burst object is created invisible, so it draws
+none either. Retail comparison is unavailable; these are the numbers a player
+would notice, chosen by an agent (decision 13's presentation round) and
+labelled fitted.
+
+- **What is drawn.** A dispenser casing stands `DISPENSE_FT` = 140 ft
+  above the burst and splits into two halves that are shed sideways 9 ft and
+  fall, over the burst's first 16 ticks (0.13 s). Each of the 28 bomblets then
+  falls nose down from the dispenser to the exact place its flash plays,
+  arriving as that flash starts; a bomblet whose flash starts sooner than the
+  fitted 30 tick (0.25 s) flight falls for its own shorter time. Both are
+  drawn as the same closed bodies the pylons draw, the casing lighter than a
+  bomblet. The constants are in
+  `crates/tore-app/src/effect_renderer/cluster.rs`.
+- **Repeatable and shared.** The place, size, split direction and timing all
+  come from the burst's own position alone, the same way the flashes do
+  (the model is `cluster::pieces` in
+  `crates/tore-app/src/effect_renderer/cluster.rs`), so the
+  same burst draws the same bodies on every client and in a replay. Like the
+  flashes, the bodies do no damage, add nothing to the simulation, a
+  checkpoint, the wire or a replay, and are drawn only while the burst's own
+  second is playing.
+- **Not shown.** A burst on an object is a `Hit`, not a ground burst, and
+  draws the single retail flash with no bodies, exactly as the flashes are
+  skipped.
+
 The scenario `a2g-cluster` flies a CBU-87, a Mk 20 and an RBK-500 onto an armored
-column and checks the splash rule and the flash pattern; `a2g-catalog` runs the
-ordnance audit in both catalog modes. `--blast-preview OUT_DIR` renders the
-burst from three heights and close up through its second (`cluster-*` files).
+column and checks the splash rule, the flash pattern and the dispense bodies;
+`a2g-catalog` runs the ordnance audit in both catalog modes.
+`--blast-preview OUT_DIR` renders the burst from three heights and close up
+through its second, plus a close look at the dispenser opening and bomblet
+fall (`cluster-*` files).
+
+### Retarder fins
+
+The MK-82 AIR's retarder fins are drawn as fitted presentation, derived from the
+projectile's own retail shape. **This sequence is fitted**: the retail record
+names the shape and the shape carries the geometry, but the record names no
+deployed fin state ([ordnance inventory](../research/m3-asset-inventory.md)), so
+the retail data supports no such visual. Retail comparison is unavailable; these
+are the numbers a player would notice, chosen by an agent (decision 13's
+presentation round) and labelled fitted.
+
+- **Retarder fins.** The MK-82 AIR's retail shape (`mk82a.SH`) carries its four
+  rear retarder fins as texture-only faces. The fitted visual draws those faces
+  solid in flight, as the closed bodies the pylons draw. The render path skips
+  texture-only faces rather than drawing their own texture, so the fins keep the
+  fitted solid colour instead of their retail texture. The constants are in
+  `crates/tore-app/src/render_snapshot.rs`.
+- **Repeatable and shared.** The place, size and orientation all come from the
+  projectile's own position and direction alone, so the same projectile draws
+  the same bodies on every client and in a replay. Like the flashes, the bodies
+  do no damage, add nothing to the simulation, a checkpoint, the wire or a
+  replay, and are drawn only while the projectile is in flight.
 
 ## Source stations and availability
 
@@ -442,6 +500,10 @@ and 100 above 300. Transfers stop at the available source quantity and free
 destination capacity. A different destination weapon is replaced. Incompatible
 drops preserve both stations and display the existing compatibility notice.
 Dropping onto the source station leaves its quantity unchanged.
+Update (2026-12-19, agent decision): a station drag never empties a third
+station. Into a bay row whose other row would still hold stores (the B-2's
+Mk 82 and Paveway III rows of one bay), the drop is refused and both stations
+keep their loads ([B-2 weapon bays](stores-on-pylons.md#b-2-weapon-bays-b2-5-2026-11-15)).
 
 Dropping a station weapon anywhere in the eight-card catalog area, including
 unused card spaces, empties that station completely. Other releases leave the

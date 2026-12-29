@@ -25,6 +25,7 @@ fn launcher() -> Launcher {
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     }
 }
 /// The ownship sits at `launcher()`, out of the way unless a test puts a
@@ -244,8 +245,13 @@ fn surface_missiles_have_reviewed_profiles_and_asroc_none() {
         assert_eq!(profile.guidance, Guidance::Infrared, "{name}");
         assert_eq!(profile.role, TargetRole::Aircraft, "{name}");
     }
-    // ASROC stays held: there is never a submarine to aim it at.
+    // ASROC stays held (John, 2026-11-06): its guidance word is the air-target
+    // flag with the support flag 0x200 (an SA-6 copy), but it is an
+    // anti-submarine weapon with no submarine target and the copy looks like a
+    // placeholder, so it has no reviewed profile and never fires.
+    assert!(!missiles::SURFACE_SUPPORTED.contains(&"ASROC.JT"));
     assert!(missiles::Profile::for_weapon(&record("ASROC.JT")).is_none());
+    assert!(!missiles::Profile::reviewed("ASROC.JT"));
     let mut s = scene();
     unit(&mut s, UNIT, [0., 10., 0.], REDFOR);
     let refused = s.fire_surface(shot(
@@ -262,6 +268,49 @@ fn surface_missiles_have_reviewed_profiles_and_asroc_none() {
     assert_eq!(profile.guidance, Guidance::Supported);
     assert_eq!(profile.role, TargetRole::Surface);
     assert!(missiles::ANTI_SHIP.contains(&"SSN9.JT"));
+}
+
+/// The decoded-only surface records (slice JT-3): no NT unit carries them, the
+/// six missiles have no reviewed flight profile and the four gun-round records
+/// have no gun-table row, so none is in a surface weapon list.
+/// docs/formats/aircraft-ordnance.md, "Surface records nothing mounts".
+#[test]
+fn the_decoded_only_surface_records_are_not_wired() {
+    const DECODED_ONLY: [&str; 10] = [
+        "HQ2J.JT",
+        "HQ61.JT",
+        "MIM23.JT",
+        "ROLAND.JT",
+        "SAN5.JT",
+        "SAN8.JT",
+        "AAA20.JT",
+        "M163.JT",
+        "T20_1.JT",
+        "T23_1.JT",
+    ];
+    for name in DECODED_ONLY {
+        assert!(!missiles::SURFACE_SUPPORTED.contains(&name), "{name}");
+        assert!(!missiles::SURFACE_INFRARED.contains(&name), "{name}");
+        assert!(!missiles::SURFACE_TO_SURFACE.contains(&name), "{name}");
+        assert!(!surface_guns::is_surface_gun(name), "{name}");
+    }
+    for name in [
+        "HQ2J.JT",
+        "HQ61.JT",
+        "MIM23.JT",
+        "ROLAND.JT",
+        "SAN5.JT",
+        "SAN8.JT",
+    ] {
+        assert!(
+            missiles::Profile::for_weapon(&record(name)).is_none(),
+            "{name} must have no profile until its flight behaviour is reviewed"
+        );
+        assert!(
+            !missiles::Profile::reviewed(name),
+            "{name} must not be reviewed"
+        );
+    }
 }
 
 #[test]
@@ -1143,6 +1192,15 @@ fn real_data_surface_sam_records_match_their_guidance() {
         at = start + size;
     }
     for name in missiles::SURFACE_SUPPORTED {
+        // A derived store is not in the pack file: the loader adds it at read
+        // time (SM2.JT, the fitted SM-2 the Ticonderoga carries).
+        if !records.contains_key(name) {
+            assert!(
+                tore_formats::weapons::corrections::donor(name).is_some(),
+                "{name} is neither in the pack nor a derived store"
+            );
+            continue;
+        }
         let w = &records[name];
         assert_eq!(w.seeker.signature, 3, "{name}");
         assert_eq!(

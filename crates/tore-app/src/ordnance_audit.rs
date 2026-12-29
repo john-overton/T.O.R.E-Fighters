@@ -19,16 +19,296 @@ mod store_pairs;
 /// partial import cannot pass with fewer checks. Raise these on purpose, and
 /// record why in `docs/baselines/ordnance-availability.md`, when the supported
 /// weapon list, the tank records or the aircraft change.
-const AIRCRAFT: usize = 36;
-const RECOVERED_STATIONS: usize = 14;
+// F16A-1 raised the roster pin to 38. The F-16A's placement counts are not
+// re-measured here; F16A-4 owns them.
+// M31-1 raised it to 39 for the MiG-31; its placements belong to M31-5/M31-6.
+// M2K-1 raised it to 40 for the Mirage 2000; its placements belong to M2K-5/M2K-6.
+// B5-1 raised it to 45 for the F-15E, Gripen, F-5E, Tornado IDS and Mirage F1
+// (2026-11-10); their placements belong to each aircraft's station slice.
+// BMB-A1 raised it to 48 for the B-52, B-2 and F-117 (2026-11-15); their
+// placements belong to each aircraft's station slice.
+// BMB-B1 raised it to 51 for the B-1B, Tu-160 and F-111F (2026-11-15); their
+// placements belong to each aircraft's station slice.
+// BMB-C1 raised it to 54 for the Tu-26, Tu-95 and Su-34 (2026-11-15); their
+// placements belong to each aircraft's station slice.
+// VAR-1 raised it to 70 for the sixteen variants (2026-12-18); each is its
+// own record, so the audit reads their rows too.
+const AIRCRAFT: usize = 70;
+/// 17 from 14: the Gripen's one and the Mirage F1's two optional weapon rows
+/// (B5-1, 2026-11-10; the batch-5 records carry rows with no default weapon).
+/// 18 from 17: the F-5E's wing pair no longer holds the AIM-7 by default, so it
+/// is a third batch-5 optional weapon row (B5-2, John 2026-11-10).
+/// 20 from 18: the B-52's two empty bay rows (rows 5 and 6, no default weapon)
+/// keep an empty Mk 82 selection (BMB-A1, 2026-11-15).
+/// 21 from 20: the B-52's bay row 3 no longer holds the Harpoons (they move to
+/// the new underwing pylon row 7), so it is a third empty bay row with an empty
+/// Mk 82 selection (B52-5, 2026-11-15).
+/// 23 from 21: the Tu-26's empty bay row (row 5, `AS16.JT` now fits it) and the
+/// Tu-95's empty pylon row (row 8) are two more optional weapon rows (BMB-C1
+/// and BMB-C2, 2026-11-15): the empty selection is the AS-16, a default store
+/// of another row that each now admits (batch C alone was 22 from 20).
+/// 22 from 23 (T95-6, 2026-11-16, measured): the Tu-95's pylon row (row 8) now
+/// starts loaded with its ten AS-16 (`aircraft_stations::TU95_WING_DEFAULT`), so it
+/// is a default store row, no longer an optional empty one; weapon, tank, Cheat-only
+/// and pod placements do not move (`TU95.PT` 3 source rows, 0 optional).
+/// 29 from 22 (VAR-1, 2026-12-18, measured by `--validate-ordnance`): +7 optional
+/// weapon rows from variants repeating their bases' rows, the F-15J's two (the
+/// F-15C's), the three X-31 skins' one each (the X-31's) and the two F-5E skins'
+/// one each (the F-5E's emptied wing pair). Every other variant has none, as its
+/// base.
+const RECOVERED_STATIONS: usize = 29;
 const TANK_RECORDS: usize = 9;
-const WEAPON_PLACEMENTS: usize = 3411;
-const TANK_PLACEMENTS: usize = 180;
+/// 3,817 from 3,684: the F-16A's four wing and wingtip rows join the roster
+/// (slice F16A-4, 133 compatible supported-weapon placements: two 0x07e5 rows
+/// and two 0x0085 rows). See docs/baselines/ordnance-availability.md.
+/// 3,892 from 3,817: the MiG-31 joins with its unreviewed record (M31-1).
+/// 4,076 from 3,892: the Mirage 2000 joins the same way (M2K-1, 2026-11-09).
+/// 4,066 from 4,076: the Mirage 2000 carries no wingtip row, so its ten
+/// compatible weapon placements there go (M2K-5, John 2026-11-10).
+/// 4,663 from 4,066: the five batch-5 records join the same way (B5-1,
+/// 2026-11-10): F-15E 65, Gripen 190, F-5E 71, Tornado 96, Mirage F1 175. First
+/// measurements; each aircraft's station slice owns its count.
+/// 4,652 from 4,663: the Tornado carries no outer wing row, so its eleven
+/// compatible weapon placements there go (B5-2, John 2026-11-10); the F-5E and
+/// Mirage F1 default-load changes move no placement.
+/// 4,644 from 4,652: the F-15E's bomb pair (row 7) refuses seven large stores
+/// that clip the intake flank (GBU-29, GBU-29P, GBU-30, GBU-38, AGM-88,
+/// AGM-45 and AT-2) and its wing pair (row 8) refuses the AA-6, eight
+/// placements fewer (F15E-5, John 2026-11-10; F15E.PT 65 to 57).
+/// 4,610 from 4,644: the Mirage F1's belly pair (row 5) refuses 33 stores that
+/// enter the airframe by more than about 0.3 ft and its wing pair (row 6)
+/// refuses the `AS30.JT` (0.33 ft), 34 placements fewer (MF1-6, agent decision
+/// 2026-11-11 following John's F-15E A2 0.3 ft line; the F-5E kept its wing
+/// entries; MF1.PT 175 to 141).
+/// Integration note (Mirage F1 merge, 2026-11-11): the two refusal sets are
+/// independent, so they add. Measured with `--validate-ordnance` on the merged
+/// tree: 4,610 = 4,644 (m3-aircraft, with the F-15E's eight) less the Mirage
+/// F1's 34 (the branch alone measured 4,618 from 4,652). Every other pin is
+/// unchanged by the merge.
+/// 4,616 from 4,652 (on the Tornado's branch, `m3-tornado`): the Tornado's
+/// shoulder pair (row 6) refuses 33 stores and its inner wing pair (row 7)
+/// refuses 3 that enter the airframe over 0.3 ft, 36 placements fewer
+/// (TOR-6, agent decision 2026-11-11 applying John's F-15E A2
+/// precedent; `TOR.PT` 85 to 49). The F-15E branch's own refusals move the
+/// same pin; the coordinator recomputes the total at integration (B4).
+/// 4,623 from 4,616: the Tornado's AIM-9 side rail (row 8, appended in the
+/// retired outer pair's place) takes seven stores (`AIM9B`, `AIM9M`, `AIM9X`,
+/// `AA2`, `AA8`, `AA11`, `AA11B`; its four others are refused), seven more
+/// placements (TOR-6b, John 2026-11-11; `TOR.PT` 49 to 56, catalog 31 to 36).
+/// Dated note, B4: the coordinator recomputes the total at integration.
+/// Integration note (Tornado merge, 2026-11-11): the Tornado's refusals and
+/// side rail (`TOR.PT` 85 to 56 placements, 29 fewer) are independent of the
+/// F-15E's and the Mirage F1's, so they add. Measured with `--validate-ordnance`
+/// on the merged tree: 4,581 = 4,610 (m3-aircraft, with the F-15E and Mirage F1)
+/// less 29 (the Tornado branch alone measured 4,623 from 4,652). Cheat-only
+/// placements are 222 (the Tornado's side rail, TOR-6b), tanks 233, pods 80 and
+/// the recovered stations 18, as measured, with no change to those pins by the
+/// merge beyond the Cheat-only 222 the Tornado branch carries.
+/// 4,792 from 4,581: the bomber batch A records join the same way (BMB-A1,
+/// 2026-11-15): B-52 71, B-2 102, F-117 38. First measurements of the retail
+/// rows; each aircraft's station slice owns its count.
+/// 4,776 from 4,792: the B-2's four bay rows lose the designator bit 0x400
+/// (flags 0x1504 to 0x1104, BMB-A2, 2026-11-15, fitted: no pod on a bomb
+/// bay), so the stores that bit admitted (the multi-store pods, `pod_count`
+/// above 1) are no longer placements there; `B2.PT` 102 to 86.
+/// 4,784 from 4,776: the F-117's two bay rows take the Paveway II laser bombs
+/// beyond the retail bomb-only mask (F117-5, 2026-11-15: `GBU10.JT`,
+/// `GBU10A.JT`, `PAVEWAY.JT` and `GBU12.JT`, one a row; `GBU16.JT` refused by
+/// name), so `F117.PT` goes from 38 to 46 placements (the normal catalog from
+/// 19 to 23 stores).
+/// 4,776 from 4,784: the B-2's two Mk 82 bay rows (rows 5 and 6) refuse four
+/// stores that do not fit their grid (B2-5, 2026-11-15, fitted, the F-117's
+/// 0.3 ft rule: `GBU29.JT`, `GBU29P.JT`, `GBU30.JT` and `MK20.JT`, measured
+/// with the doors open), so `B2.PT` goes from 86 to 78 placements. The bays'
+/// capacities also fall to what fits under the roof (four tiers of Mk 82, one
+/// tier of Paveway III); that moves no placement. The audit caps a gridded
+/// row's expected count the same way.
+/// 4,746 from 4,784: the B-52's three bay rows hold five stores (`MK82`,
+/// `MK82P3`, `FAB250`, `GBU38`, `RBK250`; 20 refused for fit, the 3 ft span
+/// missiles among them) and the new underwing pylon row (row 7) takes 22 less
+/// the five long stores it refuses, so `B52.PT` goes from 71 to 33 placements
+/// (B52-5, 2026-11-15, fitted; normal catalog 18 stores; the integration
+/// total below replaces this slice's own 4,746).
+/// 4,732 from 4,784 (batch A integration, 2026-11-15, measured by
+/// `--validate-ordnance`): the B-2's two Mk 82 bay rows refuse four stores
+/// (B2-5, `B2.PT` 86 to 78, minus 8) and the B-52's bay rows, folded onto the
+/// shared magazine grid (B2-5's 1.3 ft pitch), hold three stores (`MK82`,
+/// `MK82P3`, `FAB250`; 22 refused for fit, `GBU38` and `RBK250` joining the 20
+/// that B52-5's own grid refused) while the new pylon row takes 22 less the
+/// five it refuses, so `B52.PT` goes from 71 to 27 placements (minus 44; B52-5
+/// alone gave 33). The F-117's F117-6 to F117-9 slices move no placement
+/// (`F117.PT` stays 46). The two slices' separate totals, 4,776 and 4,746,
+/// are not added: 4,784 - 8 - 44 = 4,732.
+/// 5,093 from 4,732 (batches A and B integration, 2026-11-15, measured by
+/// `--validate-ordnance`): the bomber batch B records join (BMB-B1) and take
+/// their station corrections (BMB-B2): B-1B 63, Tu-160 70, F-111F 228, 361 in
+/// all, on top of batch A's 4,732. The batch's own total, 5,145 from the
+/// pre-round-2 4,784, is not added: 4,732 + 361 = 5,093. BMB-B1 alone gave
+/// 5,173 (B-1B 75 and F-111F 244); clearing the designator bit on the B-1B's
+/// three bay rows (`0x1500` to `0x1100`) and the F-111F's four wing rows
+/// (`0x07e5` to `0x03e5`) removes the multi-store pods those rows admitted, 12
+/// on the B-1B and 16 on the F-111F (BMB-B2, fitted). The F-111F's weight class
+/// cap (70 and 60 to 50) refuses nothing (the heaviest carried store is the
+/// GBU-28 at 4,500 lb). The shared grid and the B-52 rows are not touched by
+/// batch B, so no placement moves twice.
+/// 5,395 from 5,093 (batches A, B and C integration, 2026-11-16, measured by
+/// `--validate-ordnance`): the bomber batch C records join (BMB-C1, 2026-11-15)
+/// and take their station corrections (BMB-C2): Tu-26 129, Tu-95 36, Su-34 137,
+/// 302 in all, on top of 5,093. The batch's own total, 5,447 from the
+/// pre-round-2 5,145, is not added: 5,093 + 302 = 5,395.
+/// The Tu-26's bay row loses the designator bit and gains the active-radar bit
+/// (`0x1500` to `0x1120`), which admits the AS-16, Harpoon and AM-39; its
+/// glove rows hold two (capacity only); the Tu-95's pylon row goes from the
+/// F-16C wing mask `0x17e5` (every seeker, bomb, tank and pod bit) to the
+/// AS-16 alone, one placement. Measured with the batch's own station
+/// corrections only (the retail rows were not measured separately: the bay
+/// row cannot take its default selection before the active-radar bit).
+/// 5,344 from 5,395 (B1B-5, 2026-11-16, measured by `--validate-ordnance`): the
+/// B-1B's three bay rows refuse 17 of the 21 stores the retail mask admitted
+/// ([`tore_formats::aircraft::stations::B1B_BAY_REFUSED`]: they clip the bay's
+/// ends or walls or touch their neighbours on the shared grid, and the Mk 84 by
+/// decision), 51 fewer placements: `B1.PT` 63 to 12. The capacity of each row
+/// is 20 now (the record's 4 stay the default load) and the weight class and the
+/// grid cap each store's count, which the audit already follows; no other aircraft moves.
+/// 5,385 from 5,395 (T160-5, 2026-11-16, measured by `--validate-ordnance`): the
+/// Tu-160's two bay rows refuse five stores that do not fit the fitted bays
+/// (`AT12.JT` and the GBU-27 class: `GBU29.JT`, `GBU29P.JT`, `GBU30.JT`,
+/// `PAVEWA3.JT`, `aircraft_stations::TU160_BAY_REFUSED`), so `TU160.PT` goes from 70 to
+/// 60 placements (minus 10). The bays' grid caps no count: the retail six a row
+/// stays under the roof (`grid_capacity` 12 for the Kh-15). The pylon and
+/// aircraft counts do not move (the Tu-160 has no pylon row).
+/// 5,398 from 5,395 (F111-5, 2026-11-16, measured by `--validate-ordnance`): the
+/// F-111F goes from 228 to 231 placements. Its bay (new row 9, flags `0x1500`)
+/// admits three bombs (`MK82`, `FAB250`, `LAU10`; 15 refused for fit), its two
+/// AIM-9 rails (rows 10 and 11) seven infrared missiles each (14; four more
+/// refused), and its inner pylons refuse the stores that enter the airframe:
+/// row 5 ten (`AA6`, `AM39`, `GBU10`, `GBU10A`, `GBU16`, the GBU-27 class and
+/// `PAVEWAY`) and row 6 four (the GBU-27 class): 228 + 3 + 14 - 14 = 231.
+/// 5,350 from 5,395 (T26-5, 2026-11-16, measured by `--validate-ordnance`): the
+/// Tu-26's bay row refuses 19 stores (`T26_BAY_REFUSED`: the Harpoon and AM-39
+/// the active-radar bit admits, by name, and 17 that do not fit the measured
+/// bay), its intake pair 17 (`T26_INTAKE_REFUSED`) and its glove rows four
+/// each and the outer row also the GBU-28 (`T26_GLOVE_REFUSED`,
+/// `T26_OUTER_GLOVE_REFUSED`), so `TU26.PT` goes from 129 to 84 placements
+/// (minus 45: 19 + 17 + 4 + 5). The normal catalog is 31 stores. At the
+/// integration the coordinator recomputes (B4).
+/// 5,365 from 5,395 (T95-5, 2026-11-16, measured by `--validate-ordnance`): the
+/// Tu-95's belly bay row (row 7, `0x1180`) refuses 30 of the 35 stores its mask
+/// admitted because they do not clear the opened bay at the row's count
+/// (`aircraft_stations::TU95_BAY_REFUSED`), so `TU95.PT` goes from 36 to 6
+/// placements: the bay keeps the AS-16, `FAB250.JT`, `MK82.JT`, `MK82AIR.JT` and
+/// `MK82P3.JT`, and the pylon row keeps its one AS-16. Normal catalog 5 stores
+/// (was 35). Batch C's merge with the Tu-26's own bay refusals (T26-5) is for the
+/// coordinator to recompute (B4).
+/// 5,357 from 5,395 (SU34-5, 2026-11-16, measured by `--validate-ordnance`): the
+/// Su-34's rows 6 and 7 lose the designator bit `0x400` (B7), and that bit is
+/// also the one that admits the multi-pod rocket stores, so B-8, B-13, LAU-10
+/// and LAU-61 go from both rows (8 placements); the named refusals take 22
+/// stores off row 6, four off row 7 and four off the wingtip row (30). The
+/// Su-34 holds 99 placements, from 137.
+/// 5,361 from 5,357 (SU34-6, 2026-11-16, measured by `--validate-ordnance`): the
+/// Su-34's wing row (row 7) takes B-8, B-13, LAU-10 and LAU-61 again through the
+/// guarded extra weapon (`extra_weapon`, the F-117's Paveway II precedent), four
+/// placements; row 6 stays without them. The Su-34 holds 103 placements, the
+/// normal catalog 58 of the 83 Cheat.
+/// 5,228 from 5,395 (batch B and C integration, round 7, 2026-11-16, measured by
+/// `--validate-ordnance` on the merged tree): the six per-aircraft changes
+/// stack with no overlap, since each moves only its own aircraft's rows:
+/// B-1B -51 (B1B-5), Tu-160 -10 (T160-5), F-111F +3 (F111-5), Tu-26 -45 (T26-5),
+/// Tu-95 -30 (T95-5), Su-34 -34 (SU34-5 and SU34-6): 5,395 - 51 - 10 + 3 - 45 -
+/// 30 - 34 = 5,228. The slices' own totals (5,344, 5,385, 5,398, 5,350, 5,365,
+/// 5,361) were each from 5,395 and are not added. Recovered stations 22 (the
+/// Tu-95's pylon row, T95-6), tank placements 257, pods 81 and Cheat-only 284.
+/// 7,540 from 5,228 (VAR-1, 2026-12-18, measured by `--validate-ordnance`): the
+/// sixteen variants add 2,312 placements, each the sum of its own rows' accepted
+/// stores: F-15J 137, A-7A 109, F/A-18C 170, F-16E 133, F-16F 133, X-31 desert,
+/// forest and snow 140 each, F-5E desert and snow 71 each, M2000E 174, Rafale
+/// desert 177, Rafale M 177, Su-35 Forest 185, Su-27 snow 182, MiG-29 snow 173.
+/// A variant whose rows repeat its base's has its base's total (the F-15J's 137
+/// is the F-15C's, the Mirage 2000 desert's 174 the Mirage 2000's); the others
+/// differ as their stations do (A-7A 109 from the A-7E's 87: row 6 holds the
+/// Mk 82 rack where the A-7E's has the Maverick; F/A-18C 170 from the F/A-18D's
+/// 187: its row 5 is the Maverick pair on a 0x185 mask).
+const WEAPON_PLACEMENTS: usize = 7540;
+/// 188 from 182: the F-16A's centreline tank row (F150.GAS or F250.GAS) plus
+/// the tank selection its two 0x07e5 wing rows accept, 6 tank placements.
+/// 192 from 188: the MiG-31 (M31-1). 201 from 192: the Mirage 2000 (M2K-1).
+/// 199 from 201: the Mirage 2000's belly pairs (row 5) take no 350 or 500
+/// gallon tank, two placements fewer (M2K-5, John 2026-11-10).
+/// 231 from 199: the batch-5 records (B5-1, 2026-11-10): F-15E 3, Gripen 12,
+/// F-5E 5, Tornado 8, Mirage F1 4.
+/// 233 from 231: the Mirage F1's centreline row has no default pod now, so its
+/// two tank placements (150 and 250 gallon) count (B5-2, John 2026-11-10).
+/// 249 from 233: the F-111F's four wing pair rows take tanks (BMB-B1,
+/// 2026-11-15): 16 tank placements (measured; the other two batch B bombers
+/// have none).
+/// 257 from 249: the Su-34's two 0x07e5 rows take the tank selection, 8 tank
+/// placements (BMB-C1, 2026-11-15, measured; the Tu-26 and Tu-95 have none,
+/// the Tu-95's pylon row loses the tank bit in BMB-C2).
+/// 351 from 257 (VAR-1, 2026-12-18, measured): the sixteen variants add 94 tank
+/// placements, inherited from their bases' rows (the F-15J 15 as the F-15C's, the
+/// A-7A 8, the F/A-18C 9 from the F/A-18D's 11 on its 0x185 row, the F-16 skins 6
+/// each, the X-31 skins 1 each, the F-5E skins 5 each, the Mirage 2000 desert 7,
+/// the Rafale skins 5 each, the Su-35 Forest 8, the Su-27 snow 2 and the MiG-29
+/// snow 10, its appended centre row included).
+const TANK_PLACEMENTS: usize = 351;
 /// Station and novelty-record pairs the Cheat loading accepts and the normal
-/// loading refuses (A2G decision 16).
-const NOVELTY_PLACEMENTS: usize = 170;
+/// loading refuses (A2G decision 16). 182 from 174: Boulder and Moose on the
+/// F-16A's four wing and wingtip rows (slice F16A-4). 186: the MiG-31 (M31-1). 194: the Mirage 2000 (M2K-1).
+/// 192 from 194: the Mirage 2000's wingtip row is gone, two fewer (M2K-5, John 2026-11-10).
+/// 222 from 192: the batch-5 records (B5-1, 2026-11-10).
+/// 220 from 222: the Tornado's outer wing row is gone, two fewer (B5-2, John
+/// 2026-11-10).
+/// 222 from 220: the Tornado's AIM-9 side rail row (row 8, mask 0x85) takes
+/// the two novelty bombs under Cheat loading as the retired outer row did, two
+/// more (TOR-6b, John 2026-11-11).
+/// 240 from 222: the bomber batch A records (BMB-A1, 2026-11-15), 18 more
+/// Cheat-only pairs on the B-52, B-2 and F-117 bay rows.
+/// 242 from 240: the B-52's new underwing pylon row (row 7) takes the two novelty
+/// bombs under Cheat loading (B52-5, 2026-11-15), as the other bomb rows do.
+/// 260 from 242 (batches A and B integration, 2026-11-15): the bomber batch B
+/// records (BMB-B1) add 18 Cheat-only pairs on the B-1B, Tu-160 and F-111F rows
+/// (measured), on top of batch A's 242 (the batch's own 258 was from 240, before
+/// the B-52's pylon row).
+/// 278 from 260 (batches A, B and C integration, 2026-11-16): the bomber batch
+/// C records (BMB-C1, BMB-C2) add 18 Cheat-only pairs on the Tu-26, Tu-95 and
+/// Su-34 rows (measured), on top of 260 (the batch's own 276 was from 258).
+/// 284 from 278 (F111-5, 2026-11-16, measured): the F-111F's new bay row (9) and
+/// its two AIM-9 rails (rows 10 and 11) take the two novelty bombs under Cheat
+/// loading, six more pairs.
+/// 396 from 284 (VAR-1, 2026-12-18, measured): the sixteen variants add 112
+/// Cheat-only pairs, the two novelty bombs on the rows each record takes them on.
+const NOVELTY_PLACEMENTS: usize = 396;
 /// Station and designator-pod pairs the normal rules accept (A2G decision 7).
-const POD_PLACEMENTS: usize = 65;
+/// 67 from 65: the F-16A's two 0x07e5 wing rows carry the decoded designator
+/// bit 0x400, one pod each (slice F16A-4). 68: the MiG-31 (M31-1). 71: the Mirage 2000 (M2K-1).
+/// 80 from 71: the batch-5 records (B5-1, 2026-11-10).
+/// 84 from 80: the B-2's four bay rows carry the decoded designator bit 0x400
+/// (flags 0x1504), one pod each (BMB-A1, 2026-11-15; retail row flags, kept
+/// until the B-2's station slice).
+/// 80 from 84: the B-2's four bay rows lose the designator bit (flags 0x1504 to
+/// 0x1104, BMB-A2, 2026-11-15, fitted; B7: the real jet has no pod station), so
+/// the four pod placements are gone again.
+/// 80, unchanged by batch B: BMB-B1 alone measured 87 (the B-1B's three bay
+/// rows and the F-111F's four wing rows carry the retail designator bit
+/// `0x400`, one pod each), and BMB-B2 clears the bit on those seven rows
+/// (fitted: no pod on a bomb bay, and the F-111F's Pave Tack rides in its bay,
+/// not on a pylon), so the pod placements are 80 again.
+/// 82 from 80: the Su-34's fuselage and wing rows (rows 6 and 7, flags
+/// `0x07e5`) carry the decoded designator bit, one pod each (BMB-C1,
+/// 2026-11-15, measured, retail flags kept: the Tu-26's bay row and the
+/// Tu-95's pylon row lose the bit in BMB-C2, so they add none).
+/// 83 from 82 (F111-5, 2026-11-16): the F-111F's bay row (9) carries the
+/// designator bit `0x400` (the Pave Tack station, B7: the one row of the
+/// aircraft that does), one pod; its wing rows keep it cleared.
+/// 80 from 82 (SU34-5, 2026-11-16): the Su-34's rows 6 and 7 lose the designator
+/// bit `0x400` (B7: no sensor pod on a station the real aircraft does not
+/// have), so the two pod placements they added in BMB-C1 are gone.
+/// 81 with both: the F-111F adds its Pave Tack pod (82 to 83) and the Su-34 loses its two
+/// (83 to 81), batch B and C integration, 2026-11-16.
+/// 121 from 81 (VAR-1, 2026-12-18, measured): the sixteen variants add 40 pod
+/// placements, one on each row that carries the designator bit `0x400`.
+const POD_PLACEMENTS: usize = 121;
 
 pub fn validate(data: &BTreeMap<String, Vec<u8>>) -> AppResult<()> {
     if AircraftId::ALL.len() != AIRCRAFT {
@@ -232,7 +512,18 @@ pub fn validate(data: &BTreeMap<String, Vec<u8>>) -> AppResult<()> {
             }
             for slot in 0..standard.configuration.stations.len() {
                 let capacity = standard.capacity(slot, donor);
-                if capacity > 0 && standard.capacity(slot, variant) < capacity {
+                // A row that refuses the derived bomb by name (TOR-6, agent
+                // decision 2026-11-11: it enters the airframe) keeps the
+                // donor.
+                let refused = standard
+                    .configuration
+                    .hardpoint_slots
+                    .iter()
+                    .position(|s| *s == Some(slot))
+                    .is_some_and(|row| {
+                        !tore_formats::aircraft::stations::weapon_allowed(id, row, &variant.source)
+                    });
+                if capacity > 0 && !refused && standard.capacity(slot, variant) < capacity {
                     return Err(
                         format!("{} station {slot} loses {name} donor capacity", id.pt()).into(),
                     );
@@ -294,11 +585,23 @@ pub fn validate(data: &BTreeMap<String, Vec<u8>>) -> AppResult<()> {
                 let tip_amraam = id == AircraftId::F16C
                     && hardpoint == tore_formats::aircraft::stations::F16_TIP
                     && weapon.source == "AIM120.JT";
+                // The F-117's bay rows also take the Paveway II bombs (F117-5),
+                // the row's own one, and the Su-34's wing row the four rocket
+                // pods (SU34-6), the row's own count.
+                let bay_paveway = matches!(id, AircraftId::F117 | AircraftId::Su34)
+                    && tore_formats::aircraft::stations::extra_weapon(
+                        id,
+                        aircraft.hardpoints.len(),
+                        hardpoint,
+                        &weapon.source,
+                    );
                 let expected = if tip_amraam {
                     2
+                } else if bay_paveway {
+                    source.count
                 } else if r27
                     || matches!(
-                        (id, hardpoint),
+                        (id.base(), hardpoint),
                         (AircraftId::F15, 6 | 7) | (AircraftId::F22 | AircraftId::F22n, 8)
                     )
                 {
@@ -309,6 +612,46 @@ pub fn validate(data: &BTreeMap<String, Vec<u8>>) -> AppResult<()> {
                 } else {
                     expected
                 };
+                // The B-2's gridded bays hold no more than fits under their roof
+                // (B2-5): the retail count capped by `grid_capacity`.
+                let expected = match tore_sim::combat::bays::grid(id, hardpoint)
+                    .zip(tore_sim::combat::bays::station(id, hardpoint))
+                {
+                    Some(([width, length, ceiling], mount)) => {
+                        expected.min(i32::from(tore_sim::combat::hardpoints::grid_capacity(
+                            tore_sim::combat::store_sizes::StoreSize::of_weapon(weapon),
+                            [width, length],
+                            ceiling - mount[1],
+                        )))
+                    }
+                    None => expected,
+                };
+                // John, 2026-11-10 (F15E-5): the F-15E's bomb pair and wing pair
+                // refuse the stores that clip; normal loading must offer none.
+                // Agent decision, 2026-11-11 (MF1-6, John's A2 and C2 precedents):
+                // the Mirage F1's belly pair and wing pair refuse the stores
+                // that enter the airframe; normal loading must offer none.
+                // Agent decision 2026-11-11 (TOR-6): the Tornado's shoulder and
+                // inner wing pairs refuse the stores that enter the airframe;
+                // normal loading must offer none.
+                if !tore_formats::aircraft::stations::weapon_allowed(id, hardpoint, &weapon.source)
+                {
+                    if let Some(slot) = rows
+                        .iter()
+                        .find(|r| r.hardpoint == hardpoint)
+                        .and_then(|r| r.weapon)
+                        .filter(|slot| standard.capacity(*slot, weapon) != 0)
+                    {
+                        return Err(format!(
+                            "{} source station {} offers refused {} ({slot})",
+                            id.pt(),
+                            hardpoint + 1,
+                            weapon.source
+                        )
+                        .into());
+                    }
+                    continue;
+                }
                 if !(1..32767).contains(&expected) {
                     continue;
                 }
@@ -382,15 +725,17 @@ pub fn validate(data: &BTreeMap<String, Vec<u8>>) -> AppResult<()> {
             }
         }
         if matches!(
-            id,
+            id.base(),
             AircraftId::Su27 | AircraftId::Su35 | AircraftId::Mig29 | AircraftId::Yak141
         ) {
-            let expected: &[&str] =
-                if matches!(id, AircraftId::Su27 | AircraftId::Su35 | AircraftId::Mig29) {
-                    &["AA10.JT", "R27ER.JT", "R27T.JT", "R27ET.JT"]
-                } else {
-                    &["AA10.JT", "R27T.JT"]
-                };
+            let expected: &[&str] = if matches!(
+                id.base(),
+                AircraftId::Su27 | AircraftId::Su35 | AircraftId::Mig29
+            ) {
+                &["AA10.JT", "R27ER.JT", "R27T.JT", "R27ET.JT"]
+            } else {
+                &["AA10.JT", "R27T.JT"]
+            };
             for source in expected {
                 if !offered.contains(*source) {
                     return Err(format!("{} lacks requested R-27 store {source}", id.pt()).into());
@@ -449,14 +794,14 @@ pub fn validate(data: &BTreeMap<String, Vec<u8>>) -> AppResult<()> {
     );
     // The selectable concept shares F22N's source records, but runs the
     // shared capacity rules with its own runtime identity as flight does.
-    let mut concept = Aircraft::parse(&data[AircraftId::Faxx.pt()])?;
-    concept.id = AircraftId::Faxx;
+    let concept = Aircraft::parse_as(&data[AircraftId::Faxx.pt()], AircraftId::Faxx)?;
     let load = Loadout::new(&concept, |name| {
         data.get(name)
             .cloned()
             .ok_or_else(|| std::io::Error::other(format!("missing {name}")))
     })?;
     store_pairs::audit(&load, &concept, data)?;
+    tornado_versions(data)?;
     Ok(())
 }
 
@@ -634,6 +979,104 @@ fn check_novelty(standard: &Loadout, novelty: &[Weapon], pt: &str) -> AppResult<
     Ok(placements)
 }
 
+/// The two Tornado versions (TOR-13, John 2026-11-12): the Combat version
+/// carries the Sky Shadow and BOZ-107 on outer wing pylons that are no source
+/// row, so Load Ordnance (either mode) offers nothing there and a saved load
+/// cannot change them; the Clean version carries neither pod, no jammer and no
+/// chaff or flares; every other station, default and mask is the same.
+fn tornado_versions(data: &BTreeMap<String, Vec<u8>>) -> AppResult<()> {
+    use tore_formats::aircraft::stations::{self, AuthoredPod};
+    let read = |name: &str| {
+        data.get(name)
+            .cloned()
+            .ok_or_else(|| std::io::Error::other(format!("missing {name}")))
+    };
+    let load = |id: AircraftId| -> AppResult<(Aircraft, Loadout)> {
+        let aircraft = Aircraft::parse_as(&data[id.pt()], id)?;
+        let loadout = Loadout::new(&aircraft, read)?;
+        Ok((aircraft, loadout))
+    };
+    let (combat, combat_load) = load(AircraftId::Tornado)?;
+    let (clean, clean_load) = load(AircraftId::TornadoClean)?;
+    let rows = |load: &Loadout| -> Vec<usize> {
+        load.editable_stations()
+            .iter()
+            .map(|row| row.hardpoint)
+            .collect()
+    };
+    if rows(&combat_load) != rows(&clean_load) {
+        return Err("the Tornado versions offer different stations".into());
+    }
+    let table = |aircraft: &Aircraft| {
+        aircraft
+            .hardpoints
+            .iter()
+            .map(|h| (h.location, h.flags, h.position, h.count, h.weight_class))
+            .collect::<Vec<_>>()
+    };
+    if table(&combat) != table(&clean) {
+        return Err("the Tornado versions differ in a station's place or capacity".into());
+    }
+    if let Some(row) = rows(&combat_load)
+        .into_iter()
+        .find(|row| *row >= combat.hardpoints.len())
+    {
+        return Err(format!("Load Ordnance offers the fixed pod station {row}").into());
+    }
+    let pods: Vec<&str> = combat_load
+        .configuration
+        .fixed_pods
+        .iter()
+        .map(|pod| pod.record.as_str())
+        .collect();
+    let expected: Vec<AuthoredPod> = stations::authored_pods(AircraftId::Tornado).to_vec();
+    if pods != expected.iter().map(|pod| pod.record).collect::<Vec<_>>()
+        || !clean_load.configuration.fixed_pods.is_empty()
+    {
+        return Err(format!("the Tornado versions carry the pods {pods:?} and none").into());
+    }
+    let (combat_config, clean_config) = (&combat_load.configuration, &clean_load.configuration);
+    let mass: i32 = expected.iter().map(|pod| pod.weight_lbs).sum();
+    if combat_config.external_equipment_lbs - clean_config.external_equipment_lbs != mass
+        || combat_config.fixed_external_equipment_lbs - clean_config.fixed_external_equipment_lbs
+            != mass
+    {
+        return Err("the Combat Tornado's pods are not exactly its extra carried mass".into());
+    }
+    if combat_config.ecm.chaff[0] == 0
+        || combat_config.ecm.flare[0] == 0
+        || combat_config.ecm_hardpoint.is_none()
+        || combat_config.dispenser_exit().is_none()
+    {
+        return Err("the Combat Tornado lost its jammer, chaff, flares or dispenser".into());
+    }
+    if clean_config.ecm != tore_formats::weapons::Countermeasures::NONE
+        || clean_config.ecm_hardpoint.is_some()
+        || clean_config.sensors.jammer.is_some()
+        || clean_config.dispenser_exit().is_some()
+    {
+        return Err("the Clean Tornado keeps a jammer, chaff, flares or a dispenser".into());
+    }
+    // Neither mode of Load Ordnance lists a pod record or an outer pylon's
+    // store: the catalogs are weapons and tanks by source row, the same for
+    // both versions.
+    for cheat in [false, true] {
+        if crate::ordnance::catalog_sources(&combat_load, data, cheat)?
+            != crate::ordnance::catalog_sources(&clean_load, data, cheat)?
+        {
+            return Err("the Tornado versions list different stores".into());
+        }
+    }
+    store_pairs::audit(&combat_load, &combat, data)?;
+    store_pairs::audit(&clean_load, &clean, data)?;
+    println!(
+        "ordnance audit: Tornado IDS (Combat) {:?} fixed on outer pylons, no source row; Tornado IDS (Clean) none, no jammer, chaff or flares; same {} Load Ordnance rows; passed",
+        pods,
+        rows(&combat_load).len()
+    );
+    Ok(())
+}
+
 /// Full requested loads, through the same selector, save and live paths as flight.
 fn extra_stations(
     standard: &Loadout,
@@ -645,7 +1088,7 @@ fn extra_stations(
     if aircraft.id == AircraftId::F16C {
         check_f16_tip(standard, aircraft, data)?;
     }
-    let (rows, name, count, fuel, shell): (&[usize], _, _, _, _) = match aircraft.id {
+    let (rows, name, count, fuel, shell): (&[usize], _, _, _, _) = match aircraft.id.base() {
         AircraftId::F15 => (&[6, 7], "F610.GAS", 3, 12078., 1296.),
         AircraftId::F16C => (&[9], "F370.GAS", 2, 4884., 524.),
         AircraftId::F22 | AircraftId::F22n => (&[8], "F600.GAS", 2, 7920., 850.),
@@ -653,7 +1096,7 @@ fn extra_stations(
         AircraftId::Rafale => (&[9], "R528.GAS", 1, 3485., 374.),
         _ => return Ok(()),
     };
-    if matches!(aircraft.id, AircraftId::F22 | AircraftId::F22n) {
+    if matches!(aircraft.id.base(), AircraftId::F22 | AircraftId::F22n) {
         let rows = standard.editable_stations();
         let order: Vec<_> = standard
             .station_display_order()
@@ -684,8 +1127,8 @@ fn extra_stations(
             return Err("derived row starts loaded".into());
         }
         let tank = TankStore::parse(name, data.get(name).ok_or("derived tank missing")?)?;
-        let expected = if aircraft.id == AircraftId::F15 && row == 6
-            || matches!(aircraft.id, AircraftId::Mig29 | AircraftId::Rafale)
+        let expected = if aircraft.id.base() == AircraftId::F15 && row == 6
+            || matches!(aircraft.id.base(), AircraftId::Mig29 | AircraftId::Rafale)
         {
             1
         } else {
@@ -704,7 +1147,7 @@ fn extra_stations(
     }
     full.validate()?;
     assert_roundtrip(&full, standard, aircraft, data)?;
-    if aircraft.id == AircraftId::F15 {
+    if aircraft.id.base() == AircraftId::F15 {
         let mut sparrows = full.clone();
         let slot = sparrows.configuration.hardpoint_slots[4].ok_or("missing fuselage row")?;
         sparrows.select(slot, Weapon::parse("AIM7.JT", &data["AIM7.JT"])?)?;
@@ -716,7 +1159,7 @@ fn extra_stations(
     // A pre-addition save ends before the appended optional weapon slot.
     let mut old = LoadoutSpec::of(standard);
     if matches!(
-        aircraft.id,
+        aircraft.id.base(),
         AircraftId::F15 | AircraftId::F16C | AircraftId::F22 | AircraftId::F22n
     ) {
         old.stations.pop();
@@ -725,7 +1168,7 @@ fn extra_stations(
     if restored.ammunition()? != before_ammo || restored.external_fuel_lbs() != before_fuel {
         return Err("old loadout did not preserve defaults with empty added rows".into());
     }
-    if aircraft.id == AircraftId::F15 {
+    if aircraft.id.base() == AircraftId::F15 {
         // A load saved before the wing pylons took missiles ends one weapon
         // slot short of the table; one saved before the bomb rack, two.
         old.stations.pop();
@@ -752,6 +1195,7 @@ fn extra_stations(
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     };
     let mut state = live::State::new(full.configuration.clone(), true)?;
     let mass = state.own().payload_lbs();
@@ -764,7 +1208,7 @@ fn extra_stations(
     {
         return Err("extra tank jettison lost weapons or retained tank mass".into());
     }
-    let weapons: &[(usize, &str, u16)] = match aircraft.id {
+    let weapons: &[(usize, &str, u16)] = match aircraft.id.base() {
         AircraftId::F15 => &[
             (6, "MK82.JT", 3),
             (6, "GBU12.JT", 3),
@@ -817,12 +1261,16 @@ fn extra_stations(
         }
     }
     if matches!(
-        aircraft.id,
+        aircraft.id.base(),
         AircraftId::F15 | AircraftId::F22 | AircraftId::F22n
     ) {
-        let row = if aircraft.id == AircraftId::F15 { 6 } else { 8 };
+        let row = if aircraft.id.base() == AircraftId::F15 {
+            6
+        } else {
+            8
+        };
         let slot = standard.configuration.hardpoint_slots[row].unwrap();
-        let rejected: &[&str] = if aircraft.id == AircraftId::F15 {
+        let rejected: &[&str] = if aircraft.id.base() == AircraftId::F15 {
             &["AIM120.JT", "AGM65G.JT", "LAU61.JT"]
         } else {
             &["MK82.JT", "AGM65G.JT", "AA11.JT"]
@@ -832,7 +1280,7 @@ fn extra_stations(
                 return Err(format!("unexpected derived weapon permission {name}").into());
             }
         }
-        if aircraft.id == AircraftId::F15 {
+        if aircraft.id.base() == AircraftId::F15 {
             // The wing pylons: Sidewinders and the AIM-120, not the Sparrow,
             // the Archer or air-to-ground stores.
             let wing = standard.configuration.hardpoint_slots[7].unwrap();
@@ -963,6 +1411,7 @@ fn gun_pod_row(
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     };
     let mut state = live::State::new(armed.configuration.clone(), true)?;
     if live::key_gun_station(&armed.configuration, |i| state.own().rounds(i)) != Some(slot) {
@@ -1101,6 +1550,7 @@ fn check_f16_tip(
         alive: true,
         body_present: true,
         controls: tore_sim::sensors::Controls::default(),
+        deployed: Default::default(),
     };
     let mut state = tore_sim::combat::live::State::new(tips.configuration.clone(), true)?;
     state.own_mut().selected = slot;
@@ -1201,9 +1651,15 @@ fn assert_roundtrip(
         || restored.total_lbs() != draft.total_lbs()
         || restored.ammunition()? != draft.ammunition()?
     {
-        return Err(
-            "ordnance accepted-load restoration changed selection, mass or ammunition".into(),
-        );
+        return Err(format!(
+            "ordnance accepted-load restoration changed selection, mass or ammunition ({}: selection {}, mass {} to {}, ammunition {})",
+            aircraft.id.pt(),
+            LoadoutSpec::of(&restored) == accepted,
+            draft.total_lbs(),
+            restored.total_lbs(),
+            restored.ammunition()? == draft.ammunition()?
+        )
+        .into());
     }
     for tank in &restored.configuration.tanks {
         if tank.quantity > 0
@@ -1246,6 +1702,6 @@ mod tests {
     #[test]
     fn the_pinned_counts_match_the_reviewed_roster() {
         assert_eq!(AircraftId::ALL.len(), AIRCRAFT);
-        assert_eq!(SUPPORTED_WEAPONS.len(), 78);
+        assert_eq!(SUPPORTED_WEAPONS.len(), 82);
     }
 }

@@ -201,7 +201,7 @@ fn targets_picture(world: &World) -> RenderSnapshot {
             .filter(|actor| actor.alive())
     };
     let flying: std::collections::BTreeMap<u32, [f64; tore_world::snapshot::DEVICES]> = actors()
-        .map(|actor| (actor.id(), tore_world::snapshot::devices(actor.flight())))
+        .map(|actor| (actor.id(), tore_world::snapshot::ai_devices(actor)))
         .collect();
     let burning: std::collections::BTreeSet<u32> = actors()
         .filter(|actor| actor.flight().afterburner_active())

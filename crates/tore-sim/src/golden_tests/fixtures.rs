@@ -89,6 +89,7 @@ pub(super) fn synthetic_aircraft() -> Aircraft {
         object: BTreeMap::new(),
         hardpoints: vec![],
         sounds: BTreeMap::new(),
+        ai_script: None,
         envelopes: (-2..=6)
             .map(|g| Envelope {
                 g,
@@ -288,6 +289,8 @@ pub(super) fn sensor_profiles(aircraft: AircraftId) -> sensors::SensorProfiles {
             track: volume(3.),
         }),
         jammer: None,
+        unreviewed_radar: None,
+        unreviewed_jammer: None,
         signature: sensors::SignatureProfile::default(),
     }
 }

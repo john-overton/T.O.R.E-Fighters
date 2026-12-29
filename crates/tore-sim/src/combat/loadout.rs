@@ -194,7 +194,7 @@ impl Loadout {
             .collect::<std::collections::BTreeMap<_, _>>()
             .into_values()
             .collect();
-        Ok(Self {
+        let mut load = Self {
             aircraft: a.id,
             quantities: configuration.stations.iter().map(|s| s.count).collect(),
             tank_hardpoints: configuration
@@ -209,7 +209,25 @@ impl Loadout {
             maximum_lbs: a.fields["maxTakeoffWeight"].number()? as f64,
             hardpoints,
             cheat: false,
-        })
+        };
+        load.cap_default_fuel();
+        Ok(load)
+    }
+    /// The tank starts full unless that puts the default load over the maximum
+    /// takeoff weight, in which case it starts at what the maximum allows (a
+    /// whole pound, never below empty). Only an aircraft whose full tank and
+    /// default stores exceed the maximum is touched: the B-52H, whose real
+    /// 312,197 lb of fuel plus 185,000 lb empty is over its 488,000 lb maximum
+    /// (BMB-A2, **opinionated**, agent decision 2026-11-15: the real jet
+    /// takes off with a partial tank, and the alternative, a default load the
+    /// takeoff check refuses, would not start). The editor still raises the
+    /// fuel to the full tank, and `validate` still refuses a takeoff over the
+    /// maximum.
+    fn cap_default_fuel(&mut self) {
+        let excess = self.total_lbs() - self.maximum_lbs;
+        if excess > 0. {
+            self.fuel_lbs = (self.fuel_lbs - excess).floor().max(0.);
+        }
     }
     pub fn tank_capacity(&self, slot: usize, tank: &live::TankStore) -> i32 {
         self.tank_pairs(slot)
@@ -253,7 +271,7 @@ impl Loadout {
                 32766
             } else {
                 match (
-                    self.aircraft,
+                    self.aircraft.base(),
                     self.configuration.tanks.get(slot).map(|s| s.hardpoint),
                 ) {
                     (AircraftId::F15, Some(6)) => 1,
@@ -325,7 +343,28 @@ impl Loadout {
             })
             .sum()
     }
+    /// A bay holds one of its two rows, not both ([`super::bays::alternative`],
+    /// the B-2's Mk 82 and Paveway III rows): loading `slot` empties the
+    /// other row of its bay (its quantity goes; the station keeps its count, as a
+    /// station unloaded in the editor does).
+    fn clear_bay_alternative(&mut self, slot: usize) {
+        if self.quantities[slot] == 0 {
+            return;
+        }
+        if let Some(other) = self.bay_alternative(slot) {
+            self.quantities[other] = 0;
+        }
+    }
+    /// The weapon station that shares station `slot`'s bay and must stay
+    /// empty while `slot` is loaded ([`super::bays::alternative`]), if any.
+    pub fn bay_alternative(&self, slot: usize) -> Option<usize> {
+        let slots = &self.configuration.hardpoint_slots;
+        let row = slots.iter().position(|s| *s == Some(slot))?;
+        let other = super::bays::alternative(self.aircraft, row)?;
+        slots.get(other).copied().flatten()
+    }
     fn clear_tank_on_weapon_slot(&mut self, slot: usize) -> Result<()> {
+        self.clear_bay_alternative(slot);
         for tank in &mut self.configuration.tanks {
             if self.configuration.hardpoint_slots.get(tank.hardpoint) == Some(&Some(slot)) {
                 tank.quantity = 0;
@@ -378,7 +417,20 @@ impl Loadout {
             .iter()
             .position(|s| *s == Some(slot));
         if !self.cheat {
-            if self.aircraft == AircraftId::F15
+            // John, 2026-11-10: the F-15E's bomb pair and wing pair refuse the
+            // stores that clip the aircraft (normal loading only). Agent
+            // decision, 2026-11-11 (MF1-6, following John's F-15E A2 and F-5E
+            // C2 precedents): the Mirage F1's belly pair and wing pair refuse
+            // the stores that enter the airframe (same check, same place).
+            // Agent decision 2026-11-11 (TOR-6, John's F-15E A2 precedent):
+            // the Tornado's shoulder and inner wing pairs refuse the stores
+            // that enter the airframe (normal loading only).
+            if row.is_some_and(|row| {
+                !tore_formats::aircraft::stations::weapon_allowed(self.aircraft, row, &w.source)
+            }) {
+                return 0;
+            }
+            if self.aircraft.base() == AircraftId::F15
                 && row == Some(6)
                 && !super::ballistics::is_bomb(w)
                 && !super::guided::is_glide_bomb(w)
@@ -389,7 +441,7 @@ impl Loadout {
             // tank or air-to-air missiles: the mask's other classes (the
             // Sparrow's, bombs) stay off them.
             if matches!(
-                (self.aircraft, row),
+                (self.aircraft.base(), row),
                 (
                     AircraftId::F22 | AircraftId::F22n | AircraftId::Faxx,
                     Some(8)
@@ -429,7 +481,7 @@ impl Loadout {
         {
             let extended = matches!(w.source.as_str(), "R27ER.JT" | "R27ET.JT");
             if !matches!(
-                self.aircraft,
+                self.aircraft.base(),
                 AircraftId::Su27 | AircraftId::Su35 | AircraftId::Mig29
             ) && (extended || self.aircraft != AircraftId::Yak141)
             {
@@ -437,7 +489,7 @@ impl Loadout {
             }
             // MIG29.PT is the Fulcrum-C: R/ER/T/ET on its inner pair only.
             // Source row 5 represents those two stations.
-            if self.aircraft == AircraftId::Mig29
+            if self.aircraft.base() == AircraftId::Mig29
                 && self
                     .configuration
                     .hardpoint_slots
@@ -494,6 +546,24 @@ impl Loadout {
             // One pod a station, whatever the row's own capacity and weight
             // class allow (the F-4B's centreline row holds four Sidewinders).
             .min(if live::is_gun_pod(w) { 1 } else { i32::MAX })
+            // A bay's grid holds what fits under its roof (the B-2's: four
+            // tiers of Mk 82, one tier of Paveway III).
+            .min(self.grid_limit(slot, w))
+    }
+    /// The most stores of `w` the gridded bay at `slot` holds; no limit
+    /// elsewhere.
+    fn grid_limit(&self, slot: usize, w: &Weapon) -> i32 {
+        let Some(station) = self.configuration.stations.get(slot) else {
+            return i32::MAX;
+        };
+        match (station.rack.grid(), station.rack.grid_ceiling()) {
+            (Some(floor), Some(ceiling)) => i32::from(super::hardpoints::grid_capacity(
+                super::store_sizes::StoreSize::of_weapon(w),
+                floor,
+                ceiling - station.mount[1],
+            )),
+            _ => i32::MAX,
+        }
     }
     /// How many of a designator pod station `slot` takes: one where the
     /// retail equipment rule allows it (a pod station, flag 0x400, within
@@ -621,6 +691,18 @@ impl Loadout {
         } else {
             moved
         };
+        // A drag moves stores from one station to another and never empties
+        // a third: into a bay row whose other row still holds stores, it is
+        // refused rather than emptying that row (B-2, 2026-12-19). Dragging
+        // a row's last stores into the other row of its own bay is a move.
+        if moved > 0
+            && let Some(other) = self.bay_alternative(target)
+            && self.quantities[other] > if other == source { moved } else { 0 }
+        {
+            return Err(super::invalid(
+                "A bay holds one of its two rows, not both. Unload the other row first.",
+            ));
+        }
         if moved > 0 {
             self.configuration.stations[target].weapon = weapon.clone();
             self.configuration.stations[target].count = capacity as u16;
@@ -692,10 +774,31 @@ impl Loadout {
             if i32::from(*n) > self.capacity(i, &s.weapon) {
                 return Err(super::invalid("Station quantity exceeds capacity."));
             }
-            if *n > 0 && !supported(&s.weapon.source) {
+            // B5-1 (2026-11-10): BK27.JT stays out of SUPPORTED_WEAPONS (the
+            // ordnance slices own it) but is the Gripen's and the Tornado's
+            // own internal gun, so the station's default load is admitted.
+            let own_gun = s.internal && self.aircraft.mounts_gun(&s.weapon.source);
+            if *n > 0 && !supported(&s.weapon.source) && !own_gun {
                 return Err(super::invalid(
                     "This store is available for setup only; its flight behavior is not implemented yet.",
                 ));
+            }
+        }
+        // A bay holds one of its two rows (the B-2's Mk 82 or Paveway III).
+        for (row, slot) in self.configuration.hardpoint_slots.iter().enumerate() {
+            if let Some(slot) = slot
+                && self.quantities[*slot] > 0
+                && let Some(Some(other)) =
+                    super::bays::alternative(self.aircraft, row).map(|other| {
+                        self.configuration
+                            .hardpoint_slots
+                            .get(other)
+                            .copied()
+                            .flatten()
+                    })
+                && self.quantities[other] > 0
+            {
+                return Err(super::invalid("A bay holds one of its two rows, not both."));
             }
         }
         if self.configuration.tanks.len() != self.tank_hardpoints.len() {
@@ -762,12 +865,27 @@ fn quantity_step(capacity: i32) -> i32 {
 /// Weapons connected to flight, by record name. Shared by launch validation
 /// and the ordnance catalog, including Cheat loading; importing a definition
 /// does not enable it. The ordnance audit requires every one to be imported.
+///
+/// The decoded cannon records ADEN, BK27, GAU13, GSH6_23, 20MM_4 and ADENIN
+/// stay out on purpose (slice JT-1): their record flags leave projectile bit 2
+/// clear, so only a station's own default can take them, and every decoded
+/// carrier is an aircraft the roster does not import yet. See
+/// docs/formats/aircraft-ordnance.md, "Cannon records nothing mounts".
+///
+/// AA6, AA9, PL7 and PL10 joined the list in slice JT-4 (John, 2026-11-06).
+/// Their decoded default carriers are still aircraft the roster does not import
+/// (MiG-25, MiG-31, Q-5; PL10 has none), so compatible station loads are the
+/// way a player reaches them. See docs/spec/missiles.md, "Air-to-air missiles
+/// enabled", and docs/formats/aircraft-ordnance.md, "AA-6, AA-9, PL-7 and
+/// PL-10".
 pub const SUPPORTED_WEAPONS: &[&str] = &[
     "AA11.JT",
     "AA11B.JT",
     "AA12.JT",
     "AA2.JT",
+    "AA6.JT",
     "AA8.JT",
+    "AA9.JT",
     "AAML.JT",
     "AS7.JT",
     "B13.JT",
@@ -788,6 +906,8 @@ pub const SUPPORTED_WEAPONS: &[&str] = &[
     "MICA.JT",
     "R530.JT",
     "R550.JT",
+    "PL7.JT",
+    "PL10.JT",
     "AA10.JT",
     "R27ER.JT",
     "R27T.JT",
@@ -862,4 +982,69 @@ pub fn novelty(name: &str) -> bool {
 }
 pub fn supported(name: &str) -> bool {
     SUPPORTED_WEAPONS.contains(&name) || novelty(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The decoded cannon records nothing can load yet (slice JT-1): ADEN,
+    /// BK27, GAU13 and GSH6_23 are named pods and 20MM_4 and ADENIN are guns,
+    /// but all six carry projectile flag 2 clear, so only a station's own
+    /// default admits them, and their decoded carriers are outside
+    /// [`AircraftId::ALL`]. docs/formats/aircraft-ordnance.md, "Cannon records
+    /// nothing mounts".
+    const UNMOUNTED_GUNS: [&str; 6] = [
+        "20MM_4.JT",
+        "ADEN.JT",
+        "ADENIN.JT",
+        "BK27.JT",
+        "GAU13.JT",
+        "GSH6_23.JT",
+    ];
+
+    #[test]
+    fn the_decoded_cannon_records_stay_hidden_and_no_registered_aircraft_mounts_them() {
+        for name in UNMOUNTED_GUNS {
+            assert!(
+                !SUPPORTED_WEAPONS.contains(&name),
+                "{name} must stay hidden until a carrier is ported"
+            );
+            for id in AircraftId::ALL {
+                // B5-1 (2026-11-10): the Gripen and the Tornado IDS are the
+                // decoded carriers of BK27.JT and mount it as their own
+                // internal gun. It stays out of SUPPORTED_WEAPONS.
+                // Update (GRI-6, 2026-11-10): still exactly these two. The
+                // Gripen's BK27 fires (live-fire battery, retail test
+                // `gripen_ordnance`); it stays a fixed gun, never a store.
+                let carrier =
+                    name == "BK27.JT" && matches!(id, AircraftId::Gripen | AircraftId::Tornado);
+                assert_eq!(
+                    id.mounts_gun(name),
+                    carrier,
+                    "{} gun claim for {name}",
+                    id.pt()
+                );
+            }
+        }
+    }
+
+    /// The four decoded air-to-air missiles enabled in slice JT-4. Their
+    /// default carriers are still unported, so a normal load reaches them
+    /// through a source-compatible station, never a decoded default.
+    /// docs/spec/missiles.md, "Air-to-air missiles enabled".
+    const REVIEWED_AIR_TO_AIR: [&str; 4] = ["AA6.JT", "AA9.JT", "PL7.JT", "PL10.JT"];
+
+    #[test]
+    fn the_reviewed_air_to_air_missiles_are_supported() {
+        for name in REVIEWED_AIR_TO_AIR {
+            assert!(
+                SUPPORTED_WEAPONS.contains(&name),
+                "{name} must be loadable on compatible stations"
+            );
+            assert!(supported(name), "{name} must pass the supported gate");
+        }
+        // The decoded default carriers remain outside the roster; the retail
+        // import test `reviewed_air_to_air_missiles` checks that no registered
+        // PT record lists one as a default store.
+    }
 }

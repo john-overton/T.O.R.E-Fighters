@@ -47,7 +47,7 @@ use tore_sim::{
 };
 
 /// The recorded fingerprint of [`fly`], or `None` until macOS CI records it.
-const RECORDED: Option<u64> = Some(0xb6d6_7220_2cba_655d);
+const RECORDED: Option<u64> = Some(0xd250_506c_9fd2_fcdf);
 
 /// Recorded values are compared only where they are generated.
 const RECORDED_PLATFORM: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
@@ -289,6 +289,7 @@ pub(super) fn mission() -> World {
         datalink: Default::default(),
         score: None,
         revival: Default::default(),
+        jammer_review: Vec::new(),
         radio: Default::default(),
         phrases,
         // The step never reads the setup.

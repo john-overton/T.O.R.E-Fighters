@@ -26,6 +26,7 @@ fn far() -> Launcher {
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     }
 }
 fn run_from(s: &mut State, ticks: usize, own: Launcher) -> Vec<Event> {

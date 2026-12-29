@@ -512,6 +512,23 @@ pub fn motion_branch(
             "strike",
             format!("heading {heading_deg:.0}, pitch {pitch_deg:.0}"),
         ),
+        MotionBranch::Bomber {
+            kind,
+            threat,
+            leg,
+            heading_deg,
+            pitch_deg,
+        } => (
+            "bomber",
+            format!(
+                "{}{}, leg {}, heading {heading_deg:.0}, pitch {pitch_deg:.0}",
+                kind.label(),
+                threat
+                    .map(|id| format!(" from {}", who(id)))
+                    .unwrap_or_default(),
+                leg + 1
+            ),
+        ),
         MotionBranch::GunTracking {
             heading_deg,
             pitch_deg,
@@ -616,6 +633,7 @@ pub fn branch_code(controller: &ControllerTrace, actor: &ActorTrace) -> u8 {
         MotionBranch::None => 1,
         MotionBranch::DamageRecovery => 13,
         MotionBranch::Strike { .. } => 14,
+        MotionBranch::Bomber { .. } => 15,
         MotionBranch::MissileDefense { .. } => 2,
         MotionBranch::IncomingFire { .. } => 11,
         MotionBranch::GunTracking { .. } => 12,
@@ -1825,6 +1843,38 @@ fn thought_steering(tree: &mut Tree, t: &Thought) {
             unit::DEG,
             "lowest pitch allowed",
         );
+    }
+    if let Some(envelope) = fly.envelope {
+        let r = envelope.recovery;
+        tree.text(
+            1,
+            "Envelope recovery",
+            r.reason.label(),
+            if envelope.attitude {
+                "idle, airbrake, wings level, nose up"
+            } else {
+                "idle and airbrake; the defense keeps the steering"
+            },
+        );
+        tree.num(
+            2,
+            "G limit",
+            r.g_limit,
+            2,
+            unit::G,
+            "the flight model's, at this speed",
+        );
+        if let Some(ratio) = r.overspeed_ratio {
+            tree.num(
+                2,
+                "Overspeed",
+                ratio * 100.0,
+                0,
+                unit::PERCENT,
+                "of the structural speed",
+            );
+        }
+        tree.flag(2, "Airbrake", r.airbrake, "");
     }
     if let Some(adapter) = &fly.adapter {
         let input = &adapter.input;

@@ -40,8 +40,22 @@ fn a_fleet_aircraft_keeps_its_deck_spot_in_hull_units() {
 fn the_game_flies_only_its_own_types_by_exact_name() {
     assert_eq!(flown("MIG21.PT"), Some(AircraftId::Mig21));
     assert_eq!(flown("RAFALE.PT"), Some(AircraftId::Rafale));
-    for parked_only in ["MIG21F.PT", "RAFALEF.PT", "SPE.PT", "F16E.PT"] {
+    for parked_only in ["MIG21F.PT", "SPE.PT", "F5EX.PT", "RAFALEG.PT"] {
         assert_eq!(flown(parked_only), None, "{parked_only}");
+    }
+    // VAR-1 (2026-12-18): the desert, forest and snow records the templates
+    // park are flown identities of their own now, each by its exact name and
+    // never the base's.
+    for (resource, id) in [
+        ("RAFALEF.PT", AircraftId::RafaleF),
+        ("F16E.PT", AircraftId::F16e),
+        ("F5EE.PT", AircraftId::F5ee),
+        ("F5EV.PT", AircraftId::F5ev),
+        ("M2000E.PT", AircraftId::M2000e),
+        ("MIG29V.PT", AircraftId::Mig29v),
+    ] {
+        assert_eq!(flown(resource), Some(id), "{resource}");
+        assert_ne!(flown(resource), flown(id.base().pt()));
     }
 }
 

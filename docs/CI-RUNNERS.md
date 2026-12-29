@@ -18,7 +18,7 @@ their build folders kept between runs so later builds are incremental
 | --- | --- | --- | --- |
 | `ubuntu-22.04` | `tore-ubuntu-22.04` | Docker containers from Ubuntu 22.04 on the Linux desktop | `tore-linux-1` to `-3` |
 | `windows-2022` | `tore-windows-2022` | A Windows 11 VM under KVM on the Linux desktop | `tore-windows-1`, `-2` |
-| `macos-14` | `tore-macos-14` | John's Apple Silicon MacBook, natively | `tore-mac-arm64` |
+| `macos-15` (`macos-14` until 2026-12-28) | `tore-macos-15` | John's Apple Silicon MacBook, natively | `tore-mac-arm64` |
 | `macos-15-intel` | `tore-macos-15-intel` | The same MacBook, under Rosetta | `tore-mac-x86_64` |
 
 ## The switch
@@ -27,7 +27,7 @@ their build folders kept between runs so later builds are incremental
 runners, by their workflow name, separated by commas:
 
 ```sh
-gh variable set TORE_SELF_HOSTED --body "ubuntu-22.04,windows-2022,macos-14,macos-15-intel"
+gh variable set TORE_SELF_HOSTED --body "ubuntu-22.04,windows-2022,macos-15,macos-15-intel"
 gh variable set TORE_SELF_HOSTED --body "ubuntu-22.04"   # Linux only
 gh variable delete TORE_SELF_HOSTED                      # everything on GitHub again
 ```
@@ -38,6 +38,14 @@ hosted image of that name. Take a platform out when its machine is off or busy,
 for example the MacBook while it travels; a job for an absent self-hosted
 runner waits in the queue rather than failing. The `release` job that publishes
 a tag's packages always runs on GitHub.
+
+Update (2026-12-28): everything runs on GitHub again (John: "Lets just run the
+jobs on github instead of on the local machine"), so the variable is deleted.
+GitHub had also dropped the Windows and Mac registrations, as it does for
+runners that stay away for a while: register them again before listing them.
+GitHub has retired its `macos-14` image, so the Apple Silicon jobs run on
+`macos-15`. The variable is matched as text, so listing `macos-15-intel` alone
+also selects `macos-15`: list both Macs or neither.
 
 On a self-hosted runner the checkout keeps cargo's `target/` folder
 (`clean: false`, then `git clean -ffdx -e /target/`), so every other untracked
@@ -100,7 +108,7 @@ The console is at http://127.0.0.1:8016/ while it installs, RDP at
 Silicon Mac, as a LaunchAgent that starts at login:
 
 ```sh
-tools/ci-runners/macos/setup.sh arm64  <token>   # macos-14 jobs
+tools/ci-runners/macos/setup.sh arm64  <token>   # macos-15 jobs
 tools/ci-runners/macos/setup.sh x86_64 <token>   # macos-15-intel jobs, under Rosetta
 ```
 

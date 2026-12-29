@@ -124,6 +124,14 @@ pub struct StationSpec {
     pub requires_sensor: bool,
     pub employment_zone: Option<tore_formats::weapons::Zone>,
     pub mount: [f64; 3],
+    /// Where a gun mount points and how far it swings: the nose line for
+    /// every store and forward gun, the record's aft heading for a tail gun
+    /// (B52-6; [`crate::combat::slew`]).
+    pub slew: crate::combat::slew::Slew,
+    /// The store hangs in a weapon bay behind doors (BMB-AI, 2026-11-16): the
+    /// AI opens them before it releases or launches it, as a human's release
+    /// does ([`crate::combat::bays::DOORS_READY`]).
+    pub bay: bool,
 }
 
 impl StationSpec {
@@ -295,6 +303,15 @@ pub struct AirfieldClearance {
     pub free_slot: Option<u32>,
     /// A joining wingman's leader is landing or on the ground.
     pub leader_landing: bool,
+    /// B8 (2026-12-27): no traffic in the pattern stands in the way of a
+    /// straight-in.
+    pub straight_in_clear: bool,
+    /// B8: the traffic ahead in the pattern leaves room to turn base now.
+    pub base_clear: bool,
+    /// B8: the pattern has room for a conventional landing to join it.
+    pub pattern_open: bool,
+    /// B8: another aircraft is on the runway.
+    pub runway_occupied: bool,
 }
 
 /// Everything needed to build one AI aircraft.
@@ -377,11 +394,18 @@ pub struct AiActor {
     stations: Vec<StationSpec>,
     guns: std::collections::BTreeMap<u8, tore_formats::weapons::Weapon>,
     gun_target: Option<super::gunnery::Target>,
+    /// One gunner per turret station (a slewed gun, 2026-12-19), in station
+    /// order: each picks its own target and lays its own barrel
+    /// ([`super::gunner`]). Empty on every aircraft without one.
+    turrets: Vec<super::gunner::Gunner>,
     dispensers: Vec<DispenserStore>,
     wing_slot: u8,
     home_airport: Option<super::route::Position>,
     /// The runway this aircraft returns to, when the host knows one.
     home_runway: Option<super::airfield::RunwayView>,
+    /// B10 (2026-12-27): the other runways its side may land on, for a heavy
+    /// too heavy for the one it is landing on; set by the host.
+    alternate_runways: Vec<super::airfield::RunwayView>,
     /// Set when the aircraft begins the mission parked on a runway.
     ground_start: Option<super::airfield::GroundStart>,
     /// The landing this aircraft is flying or will resume, if any.
@@ -430,6 +454,14 @@ pub struct AiActor {
     /// The AV-8's and Yak-141's jetborne memory (slice H1), for the hovers
     /// the airfield sequences ask for. Default on other aircraft.
     jet_lift: super::jet_lift::JetLift,
+    /// The bay doors stay open until this tick (BMB-AI, 2026-11-16): one
+    /// second after the last release or launch from a bay station, as a
+    /// human's do ([`crate::combat::bays::DOORS_HOLD_TICKS`]).
+    bay_hold_until: u64,
+    /// The AI wants its bay doors open this step: the hold, the strike's
+    /// request or the weapon service's. Worked out again every step before
+    /// the flight steps, so a checkpoint leaves it out.
+    bay_wanted: bool,
     /// Write-only record of the latest mission step. No decision reads it.
     trace: ActorTrace,
     /// Write-only memory of what the journal already said about this actor.
@@ -471,6 +503,88 @@ struct JournalMemory {
     escort_selection: Option<Option<engagement::Selection>>,
 }
 
+/// The landing's rudder ([`super::steering_adapter::FineRudder::Landing`])
+/// flies only with the gear this far down (fitted, agent, 2026-12-21: the
+/// touchdown rule's own "gear down").
+const GEAR_DOWN_FOR_LANDING_RUDDER: f64 = 0.99;
+
+/// B10 (fitted, agent, 2026-12-27; measured in docs/spec/ai-airfield.md
+/// "Stopping distance, measured"): a landing touches down this far past the
+/// aim point (the heavies' wheels met the runway 300 to 410 ft past it), its
+/// roll needs this share more than the copy's (the heavies rolled 0 to 9
+/// percent further, touching down up to 5 percent over the minimum the
+/// copy starts from), and it keeps this much runway in hand at the end.
+const LANDING_FLOAT_FT: f64 = 400.0;
+const LANDING_ROLL_MARGIN: f64 = 1.05;
+const LANDING_STOP_MARGIN_FT: f64 = 300.0;
+/// B10 (fitted, agent): the landing roll is flown for at most this long, and
+/// counts as stopped under this speed.
+const ROLL_LIMIT_TICKS: u32 = 180 * 120;
+const ROLL_STOPPED_FPS: f64 = 3.0;
+/// B10: the flight model seed of the landing roll worked out (any fixed one).
+const ROLL_SEED: i32 = 1;
+/// B10 (fitted, agent): bisection steps for the landing fuel (a 64th of the
+/// fuel over the reserve).
+const LANDING_FUEL_STEPS: u32 = 6;
+
+/// Steps of `turn_minimum_fps`'s search: 2 % each, to twice the clean
+/// stall (2026-12-27).
+const TURN_MINIMUM_STEPS: u32 = 50;
+/// B10 (opinionated, John 2026-12-27: "10-15k feet at a 20 nm distance
+/// band"; the exact values fitted, agent): the hold's centre is 20 nm out,
+/// at 12,000 ft over the field, and at least 6,000 ft over the ground
+/// under its orbit (B11 dumps only 5,000 ft or more over it).
+const HOLD_DISTANCE_FT: f64 = 121_520.0;
+const HOLD_HEIGHT_FT: f64 = 12_000.0;
+const HOLD_ABOVE_GROUND_FT: f64 = 6_000.0;
+/// B10 (fitted, agent): the landing reserve, this share of the internal
+/// capacity: the lightest a heavy plans to land, and B11's dump floor.
+const LANDING_RESERVE_FRACTION: f64 = 0.10;
+/// B11 (opinionated, John 2026-12-27): fuel is dumped only at or above this
+/// height over the ground.
+const DUMP_MIN_AGL_FT: f64 = 5_000.0;
+/// B10 (fitted, agent): a heavy begins a hold only when more than this
+/// share of its internal capacity over its landing fuel.
+const HOLD_MARGIN_FRACTION: f64 = 0.01;
+/// B10 (fitted, agent): a longer runway counts as in reach within 150 nm.
+const DIVERT_REACH_FT: f64 = 911_400.0;
+
+/// The rudder's use for a step the controller flew (opinionated, T.O.R.E,
+/// John, 2026-12-21; the split is an agent decision): a striker's attack
+/// steer keeps the use its handling names, so a bomb's dive stays centred
+/// as John chose; air-to-air gun tracking trims the pipper; the rest of a
+/// fight (acquiring, pursuing, attacking, defending, evading, breaking)
+/// keeps the pedal centred, as B44 does, missile defence included
+/// (opinionated, T.O.R.E, John, 2026-12-22: pilots do not fly to the ball in
+/// a manoeuvring fight, so the ball-centring tried on 2026-12-22 was taken
+/// out); any other flight (cruise, formation, a route, a search, a rejoin,
+/// the way home) makes its small heading corrections on the rudder and keeps
+/// the ball centred.
+pub fn rudder_use(
+    strike_steer: bool,
+    gun_tracking: bool,
+    activity: Activity,
+) -> super::steering_adapter::FineRudder {
+    use super::steering_adapter::FineRudder;
+    if strike_steer {
+        FineRudder::Off
+    } else if gun_tracking {
+        FineRudder::AirGun
+    } else if matches!(
+        activity,
+        Activity::Acquiring
+            | Activity::Pursuing
+            | Activity::Attacking
+            | Activity::Defending
+            | Activity::Evading
+            | Activity::Breaking
+    ) {
+        FineRudder::Off
+    } else {
+        FineRudder::Cruise
+    }
+}
+
 impl AiActor {
     pub fn new(setup: ActorSetup) -> Result<Self> {
         let controller =
@@ -503,10 +617,12 @@ impl AiActor {
             stations: setup.stations,
             guns: Default::default(),
             gun_target: None,
+            turrets: Vec::new(),
             dispensers: setup.dispensers,
             wing_slot: setup.wing_slot,
             home_airport: setup.home_airport,
             home_runway: None,
+            alternate_runways: Vec::new(),
             ground_start: None,
             landing_order: None,
             bugged_out: false,
@@ -532,6 +648,8 @@ impl AiActor {
             lase: None,
             rotor: super::rotor_adapter::RotorAdapter::new(),
             jet_lift: super::jet_lift::JetLift::new(),
+            bay_hold_until: 0,
+            bay_wanted: false,
             trace: ActorTrace::default(),
             journal_memory: JournalMemory::default(),
             last_visual: Vec::new(),
@@ -609,6 +727,16 @@ impl AiActor {
 
     pub fn home_runway(&self) -> Option<&super::airfield::RunwayView> {
         self.home_runway.as_ref()
+    }
+
+    /// B10: the runways its side may land on, home included or not; a heavy
+    /// too heavy for its runway diverts to a longer one of these in reach.
+    pub fn set_alternate_runways(&mut self, runways: Vec<super::airfield::RunwayView>) {
+        self.alternate_runways = runways;
+    }
+
+    pub fn alternate_runways(&self) -> &[super::airfield::RunwayView] {
+        &self.alternate_runways
     }
 
     /// The landing this aircraft is flying, or will resume after a missile
@@ -1007,6 +1135,24 @@ impl AiActor {
     pub fn physical_gun(&self, station: StationId) -> bool {
         self.guns.contains_key(&station.0)
     }
+    /// Whether `station` is a turret: a gun whose mount points away from the
+    /// nose ([`crate::combat::slew`]), worked by its own gunner
+    /// ([`super::gunner`]) and never by the pilot.
+    pub fn turret(&self, station: StationId) -> bool {
+        self.guns.contains_key(&station.0)
+            && self
+                .stations
+                .iter()
+                .any(|s| s.station == station && s.slew.is_slewed())
+    }
+    /// The gunners of this aircraft's turrets, in station order.
+    pub fn gunners(&self) -> &[super::gunner::Gunner] {
+        &self.turrets
+    }
+    /// The gunner of turret `station`.
+    pub fn gunner(&self, station: StationId) -> Option<&super::gunner::Gunner> {
+        self.turrets.iter().find(|g| g.station() == station)
+    }
     pub fn debit_gun_round(&mut self, station: StationId) -> bool {
         let Some(store) = self.stations.iter_mut().find(|s| s.station == station) else {
             return false;
@@ -1392,12 +1538,13 @@ impl AiActor {
                     })
                     .fold(f64::MIN, f64::max)
             },
-            // On the approach the aircraft turns at each gate, so only the
-            // ground on the way to the gate it is flying to matters.
+            // On the approach the aircraft turns at each gate or pattern leg's
+            // end, so only the ground on the way to the one it is flying to
+            // matters.
             terrain_to_gate_ft: match self.airfield.as_ref() {
                 Some(sequence) if phase == Phase::Approach => {
                     let [x, _, z] = self.flight.position;
-                    let gate = sequence.gate(sequence.leg());
+                    let gate = sequence.approach_target();
                     (0..=6)
                         .map(|i| {
                             let f = f64::from(i) / 6.0;
@@ -1409,6 +1556,10 @@ impl AiActor {
             },
             minimum_speed_fps: own.limits.minimum.0,
             approach_minimum_fps: self.approach_minimum_fps(),
+            clean_minimum_fps: speed_limits_with_flaps(&self.flight, 0.0).minimum.0,
+            taxi_throttle_floor: taxi_throttle_of(&self.flight).0,
+            heavy_airfield: super::airfield::is_heavy_airfield_aircraft(self.identity.aircraft),
+            taxi_throttle_max: taxi_throttle_of(&self.flight).1,
             maximum_speed_fps: own.limits.maximum.0,
             corner_speed_fps: own.limits.corner.0,
             // A rotorcraft's own cruise (slice H3) on its way home.
@@ -1432,12 +1583,129 @@ impl AiActor {
                 .hover_capable(surface(self.flight.position[0], self.flight.position[2]).height),
             detour: if phase == Phase::Inbound {
                 self.home_detour()
+            } else if phase == Phase::Marshal {
+                self.hold_detour()
             } else {
                 None
             },
+            flaps_minimum_fps: speed_limits_with_flaps(&self.flight, 1.0).minimum.0,
+            max_takeoff_lbs: config.mass.max_takeoff_lbs,
+            turn_minimum_fps: 0.0,
+            turn_minimum_flaps_fps: 0.0,
+            bank_deg: self.flight.bank.to_degrees(),
+            survey: super::airfield::pattern::Survey::default(),
+            straight_in_clear: clearance.straight_in_clear,
+            base_clear: clearance.base_clear,
+            pattern_open: clearance.pattern_open,
+            runway_occupied: clearance.runway_occupied,
+            fuel_lbs: self.flight.fuel,
+            landing_fuel_lbs: None,
+            hold_centre: None,
         };
+        let mut situation = situation;
+        if !situation.on_ground && self.airfield.as_ref().is_some_and(|s| !s.lift().vertical()) {
+            let bank = super::airfield::pattern::pattern_bank_deg(&situation);
+            situation.turn_minimum_fps = self.turn_minimum_fps(bank, 0.0);
+            situation.turn_minimum_flaps_fps = self.turn_minimum_fps(bank, 1.0);
+        }
+        if self
+            .airfield
+            .as_ref()
+            .is_some_and(|s| s.wants_pattern_survey(tick))
+        {
+            situation.survey = self.pattern_survey(&situation, ground);
+        }
+        // B10 (2026-12-27): a heavy works out once whether it can stop on
+        // the runway at its weight, and where it would hold if not; damage
+        // overrides the hold.
+        let damaged = self.damage_return.is_some()
+            || self
+                .landing_order
+                .is_some_and(|o| o.reason == LandingReason::Damage);
+        if damaged {
+            situation.landing_fuel_lbs = Some(f64::INFINITY);
+        } else if self
+            .airfield
+            .as_ref()
+            .is_some_and(|s| s.wants_runway_check(tick))
+            && (situation.max_takeoff_lbs >= super::airfield::pattern::HEAVY_TAKEOFF_LBS
+                || situation.heavy_airfield)
+        {
+            let runway = *self.airfield.as_ref().expect("checked").runway();
+            let limit = self.landing_fuel_limit(&runway);
+            // A longer runway in reach first: the nearest that fits now, or
+            // the longest when this one never fits even nearly empty.
+            let divert = match limit {
+                Some(l) if l.is_finite() => self.divert_runway(&runway, false),
+                Some(_) => None,
+                None => self.divert_runway(&runway, true),
+            };
+            if let (Some(alternate), Some(order)) = (divert, self.landing_order) {
+                self.landing_order = Some(super::airfield::LandingOrder {
+                    runway: alternate,
+                    ..order
+                });
+                self.airfield = None;
+                trace.diverted_to = Some(alternate.object);
+                self.trace.airfield = Some(trace);
+                return Ok(false);
+            }
+            // A heavy within the margin of its landing fuel does not begin
+            // a hold; one holding stays until it is there.
+            let capacity = self.flight.model().configuration().mass.internal_fuel_lbs;
+            let holding = self
+                .airfield
+                .as_ref()
+                .is_some_and(|s| s.fuel_hold().is_some());
+            let limit = limit.unwrap_or(f64::INFINITY);
+            situation.landing_fuel_lbs = Some(
+                if !holding && self.flight.fuel <= limit + HOLD_MARGIN_FRACTION * capacity {
+                    f64::INFINITY
+                } else {
+                    limit
+                },
+            );
+            situation.hold_centre = Some(self.hold_centre(&runway, ground));
+        }
+        let bingo = matches!(
+            self.controller.fuel_state(),
+            Some(
+                super::route::FuelState::Bingo
+                    | super::route::FuelState::Critical
+                    | super::route::FuelState::OutOfFuel
+            )
+        );
         let sequence = self.airfield.as_mut().expect("phase read above");
+        let held = sequence.fuel_hold().is_some();
         let mut step = sequence.step(&situation);
+        if !held && let Some(hold) = sequence.fuel_hold() {
+            trace.fuel_hold_began = Some(hold.landing_fuel_lbs);
+        }
+        // B11 (opinionated, John 2026-12-27): a heavy in its hold dumps fuel
+        // down to its landing fuel, never under the landing reserve, only
+        // 5,000 ft or more over the ground, and never in a defence, a
+        // go-around's climb or a damaged return.
+        if let Some(target) = sequence.dump_target_lbs() {
+            let [x, y, z] = self.flight.position;
+            let reserve = LANDING_RESERVE_FRACTION
+                * self.flight.model().configuration().mass.internal_fuel_lbs;
+            let allowed = y - ground(x, z) >= DUMP_MIN_AGL_FT
+                && !damaged
+                && !defending
+                && !bingo
+                && !sequence.climbing_away();
+            if allowed {
+                let dumped = self.flight.dump_fuel(target.max(reserve));
+                if dumped > 0.0 {
+                    sequence.record_dump(dumped);
+                    self.trace.fuel_dump = Some(super::thought::FuelDumpTrace {
+                        target_lbs: target.max(reserve),
+                        dumped_lbs: sequence.dumped_lbs(),
+                        began: sequence.dumped_lbs() == dumped,
+                    });
+                }
+            }
+        }
         // A hover law starting afresh (a liftoff, a landing's hover, the air
         // taxi off the ground) forgets its memory of the last one (slice H2).
         let hovering = |p: Phase| {
@@ -1478,6 +1746,7 @@ impl AiActor {
             adapter: None,
             rotor: None,
             jet_lift: None,
+            envelope: None,
             achieved: thought::Achieved::default(),
         };
         let mut input = match command.control {
@@ -1543,6 +1812,74 @@ impl AiActor {
                         &mut fly,
                     )
                 } else {
+                    // The landing's rudder on the approach and final with
+                    // the gear down; any other airfield flight is general
+                    // flight (opinionated, T.O.R.E, John, 2026-12-21).
+                    let [x, _, z] = self.flight.position;
+                    self.adapter.set_wind(surface(x, z).wind);
+                    self.adapter.set_rudder_use(match guidance.landing {
+                        Some(_) if self.flight.gear >= GEAR_DOWN_FOR_LANDING_RUDDER => {
+                            super::steering_adapter::FineRudder::Landing
+                        }
+                        _ => super::steering_adapter::FineRudder::Cruise,
+                    });
+                    self.adapter
+                        .set_landing_rudder(guidance.landing.unwrap_or_default());
+                    // B6 (2026-12-27): before the final, the airfield's
+                    // flight never banks past what its speed supports, and
+                    // a pattern leg's own bank is a cap too.
+                    let protected = self.airfield.as_ref().is_some_and(|s| {
+                        !s.lift().vertical()
+                            && matches!(
+                                s.phase(),
+                                Phase::ClimbOut | Phase::Inbound | Phase::Marshal | Phase::Approach
+                            )
+                    });
+                    let mut full_power = guidance.full_power;
+                    // On the final, above the flare: the pattern's bank,
+                    // and no more than the lift there is at this speed (the
+                    // final flies at 1.1 times its minimum, so the 1.2
+                    // margin would leave it none).
+                    let final_cap = self.airfield.as_ref().and_then(|s| {
+                        let wheels = self.flight.position[1]
+                            - s.runway().elevation_ft
+                            - self
+                                .flight
+                                .model()
+                                .configuration()
+                                .equipment
+                                .ground_clearance_ft;
+                        (!s.lift().vertical()
+                            && s.phase() == Phase::Final
+                            && wheels > super::airfield::FINAL_BANK_CAP_ABOVE_FT)
+                            .then(|| {
+                                s.pattern()
+                                    .map_or(super::airfield::pattern::PATTERN_BANK_DEG, |p| {
+                                        p.bank_deg
+                                    })
+                            })
+                    });
+                    if let Some(bank) = final_cap {
+                        self.adapter
+                            .set_bank_cap(Some(bank.min(self.airfield_bank_limit_at(1.0))));
+                    }
+                    if protected {
+                        let limit = self.airfield_bank_limit_deg();
+                        self.adapter
+                            .set_bank_cap(Some(limit.min(guidance.bank_limit_deg)));
+                        // Close to the minimum level speed of the flaps
+                        // as commanded: add power. (Between that and the
+                        // bank margin the turn is only limited, so the
+                        // aircraft can still slow to lower its flaps.)
+                        let flaps = if command.flaps_down { 1.0 } else { 0.0 };
+                        let minimum = speed_limits_with_flaps(&self.flight, flaps)
+                            .minimum
+                            .0
+                            .min(own.limits.minimum.0.max(1.0));
+                        if self.flight.speed < super::airfield::POWER_SPEED_MARGIN * minimum {
+                            full_power = true;
+                        }
+                    }
                     let adapter = self.adapter.controls(
                         &self.flight,
                         &intent,
@@ -1555,7 +1892,7 @@ impl AiActor {
                     )?;
                     let mut input = adapter.input.clone();
                     fly.adapter = Some(adapter);
-                    if guidance.full_power {
+                    if full_power {
                         input.throttle = Some(1.0);
                     }
                     input
@@ -1596,18 +1933,64 @@ impl AiActor {
         Ok(true)
     }
 
-    /// A helicopter's (or the V-22's) way home past the threat rings in its
-    /// ground picture (slice H2): the point to fly to first, when a known
-    /// ring stands across the straight line to the landing point or it is
-    /// inside one ([`super::threat_route`]).
+    /// A striker's way home past the threat rings in its ground picture: the
+    /// point to fly to first, when a known ring stands across the straight
+    /// line to the landing point or it is inside one
+    /// ([`super::threat_route`]). A helicopter's (or the V-22's) rings since
+    /// slice H2; a fixed-wing striker's, sized for its own echo as its
+    /// stand-off plans them, since 0.2.3 (docs/spec/ai-strike.md, "Update
+    /// SA6-ABORT").
     fn home_detour(&self) -> Option<[f64; 2]> {
         let sequence = self.airfield.as_ref()?;
-        if sequence.lift() != super::airfield::Lift::Rotor {
-            return None;
-        }
         let picture = self.ground.as_deref()?;
-        let rings = super::helicopter_threat::known_rings(picture, self.identity.side);
+        let side = self.identity.side;
+        let rings = if sequence.lift() == super::airfield::Lift::Rotor {
+            super::helicopter_threat::known_rings(picture, side)
+        } else {
+            super::helicopter_threat::jet_rings(picture, side)
+        };
         super::threat_route::detour(&rings, self.flight.position, sequence.landing_point())
+    }
+
+    /// B10 (2026-12-27): on the way to its fuel hold, the point to fly to
+    /// first round the known rings, as on the way home: the orbit is clear
+    /// of every ring it knew when it chose it, but the leg out to it from
+    /// the marshal need not be. `None` when not holding or the way is clear.
+    fn hold_detour(&self) -> Option<[f64; 2]> {
+        let sequence = self.airfield.as_ref()?;
+        let hold = sequence.fuel_hold()?;
+        let picture = self.ground.as_deref()?;
+        let rings = super::helicopter_threat::jet_rings(picture, self.identity.side);
+        super::threat_route::detour(&rings, self.flight.position, hold.centre)
+    }
+
+    /// The ground and the known threat rings under each side's traffic
+    /// pattern (B2, B3, 2026-12-27): the highest ground over the runway and
+    /// whether a ring this aircraft knows covers part of the circuit.
+    fn pattern_survey(
+        &self,
+        situation: &super::airfield::Situation,
+        ground: &dyn Fn(f64, f64) -> f64,
+    ) -> super::airfield::pattern::Survey {
+        let mut survey = super::airfield::pattern::Survey::default();
+        let Some(sequence) = self.airfield.as_ref() else {
+            return survey;
+        };
+        let rings = self
+            .ground
+            .as_deref()
+            .map(|picture| super::helicopter_threat::jet_rings(picture, self.identity.side))
+            .unwrap_or_default();
+        let field = sequence.runway().elevation_ft;
+        for (i, side) in [-1.0, 1.0].into_iter().enumerate() {
+            for [x, _, z] in sequence.pattern_circuit(situation, side) {
+                survey.ground_ft[i] = survey.ground_ft[i].max(ground(x, z) - field);
+                survey.threat[i] |= rings
+                    .iter()
+                    .any(|r| (x - r.centre[0]).hypot(z - r.centre[2]) <= r.radius_ft);
+            }
+        }
+        survey
     }
 
     /// Whether the shared touchdown rule ([`crate::touchdown`]) would accept
@@ -2145,6 +2528,51 @@ impl AiMission {
     /// over.
     pub fn reform_after(&self) -> &[u32] {
         &self.reform_after
+    }
+
+    /// Where actor `index` flies once its strike is over, when the mission
+    /// flies it there by formation or the B48 return rather than a landing
+    /// sequence ([`super::strike::WingFacts::rejoin`], SAM check,
+    /// 2026-12-27): its AI leader, or for a leader the controller is flying
+    /// home (its mission complete, or short of fuel) its home point. `None`
+    /// with a landing sequence or order (the sequence routes round the rings
+    /// itself), a human leading its wing, a human at its controls, or no
+    /// strike. Worked out for every striker, as its strike may end this
+    /// step; the strike reads it only once it is over.
+    fn strike_rejoin(
+        &self,
+        index: usize,
+        leader: Option<&super::controller::LeaderView>,
+    ) -> Option<[f64; 3]> {
+        let actor = &self.actors[index];
+        if actor.strike.is_none()
+            || actor.airfield.is_some()
+            || actor.landing_order.is_some()
+            || actor.identity.human_controlled
+        {
+            return None;
+        }
+        if actor.identity.is_leader() {
+            // Only while the controller flies it home (its mission complete,
+            // or short of fuel): a leader whose order ended stays on its
+            // own role.
+            let going = actor.controller.mission_complete()
+                || matches!(
+                    actor.controller.fuel_state(),
+                    Some(super::route::FuelState::Bingo | super::route::FuelState::Critical)
+                );
+            return actor
+                .home()
+                .filter(|_| going)
+                .map(|h| [h.x, actor.flight.position[1], h.z]);
+        }
+        if self
+            .external_leader(actor.identity.side, actor.identity.wing)
+            .is_some()
+        {
+            return None;
+        }
+        leader.map(|l| l.position)
     }
 
     /// The human-flown aircraft that leads a wing now, if a human does.
@@ -3211,7 +3639,7 @@ impl AiMission {
         // The host's strike inputs are this step's only (slice ST-T).
         let strike_inputs = self.actors[index].take_strike_inputs();
         let strike_mates = self.strike_mates(index);
-        let strike_wing = self.strike_wing(index);
+        let mut strike_wing = self.strike_wing(index);
         let mut leader = self.leader_view(index, world, engagements);
         let clearance = self.airfield_clearance(index, world);
         if leader.as_ref().is_none_or(|l| !l.recovering) {
@@ -3223,6 +3651,7 @@ impl AiMission {
         if leader.is_some_and(|l| l.on_ground) {
             leader = None;
         }
+        strike_wing.rejoin = self.strike_rejoin(index, leader.as_ref());
 
         let identity = self.actors[index].identity;
         // The other wing members' targets (B41), from the engagement table.
@@ -3239,6 +3668,14 @@ impl AiMission {
         actor
             .adapter
             .set_strike_handling(super::strike::Handling::PLAIN);
+        actor.adapter.set_wind([0.0; 3]);
+        actor
+            .adapter
+            .set_rudder_use(super::steering_adapter::FineRudder::Off);
+        actor
+            .adapter
+            .set_landing_rudder(super::steering_adapter::LandingRudder::default());
+        actor.adapter.set_bank_cap(None);
         actor.trace.clearance = clearance;
         actor.route_random.clear_log();
         // Every controller shares the tick's one traffic list.
@@ -3454,6 +3891,25 @@ impl AiMission {
         }
         if actor.airfield_tick(&clearance, &own, tick, ground, surface, height, output)? {
             actor.trace.path = ActorPath::Airfield;
+            // The turrets' gunners stand their posts while the pilot flies a
+            // takeoff or a landing (a damaged bomber on its way home still
+            // shoots at a fighter in its arcs); on the ground they hold
+            // (2026-12-19). An aircraft with no turret skips this.
+            if actor.has_turrets() {
+                let airborne = !actor.flight.research.as_ref().is_some_and(|r| r.on_ground);
+                if airborne {
+                    for (index, target) in targets.iter_mut().enumerate() {
+                        target.terrain_blocked = terrain_blocked.as_ref().map_or_else(
+                            || sight.blocked(own.position, target.position),
+                            |blocked| blocked[index],
+                        );
+                    }
+                }
+                let launcher = actor.gun_launcher();
+                let seen: &[TargetView] = if airborne { &targets } else { &[] };
+                let fire = actor.step_turrets(tick, seen, world, &launcher);
+                output.launches.extend(fire);
+            }
             // A damaged or bingo pilot flying a landing sheds its load on the
             // way home, never on the ground (docs/spec/jettison.md).
             if !actor.flight.research.as_ref().is_some_and(|r| r.on_ground)
@@ -3691,7 +4147,11 @@ impl AiMission {
                 })
                 .map(|p| p.position)
         } else if actor.assignment.role == engagement::Role::CombatAirPatrol
-            && selection.is_none()
+            // A bomber never flies at its target (B21), so it keeps to its
+            // patrol region with one selected too.
+            && (selection.is_none()
+                || actor.controller.profile().family
+                    == super::controller::BehaviorFamily::Bomber)
             && (!actor.neutral
                 || (actor.identity.is_leader() && actor.formation_order_tick.is_none()))
         {
@@ -3734,57 +4194,32 @@ impl AiMission {
         actor.controller.set_mission_search_bearing(cue);
         actor.trace.search_cue_deg = cue;
         actor.update_search_contact(&protected);
-        let gun_target = selection
-            .and_then(|s| {
-                actor
-                    .awareness
-                    .current_observations()
-                    .find(|o| o.target.id == s.id)
-            })
-            .map(|s| super::gunnery::Target {
-                id: s.target.id,
-                position: awareness::held_position(s, tick),
-                velocity: s.velocity,
-                basis: world
-                    .iter()
-                    .find(|o| o.id == s.target.id)
-                    .and_then(|o| o.observable.as_ref())
-                    .map(|o| o.basis)
-                    .unwrap_or(crate::attitude::Basis::new(
-                        s.target.heading_deg.to_radians(),
-                        s.target.pitch_deg.to_radians(),
-                        0.,
-                    )),
-            });
+        let gun_target =
+            selection.and_then(|s| observed_gun_target(&actor.awareness, world, s.id, tick));
         actor.gun_target = gun_target;
-        let launcher = crate::combat::live::Launcher {
-            position: actor.flight.position,
-            basis: crate::attitude::Basis::new(
-                actor.flight.yaw,
-                actor.flight.pitch,
-                actor.flight.bank,
-            ),
-            speed_fps: actor.flight.speed,
-            velocity: actor.flight.velocity,
-            radar: actor.flight.radar,
-            radar_power: actor.flight.radar,
-            alive: actor.alive(),
-            body_present: !actor.flight.wreck_gone(),
-            bay_ready: true,
-            jammer: false,
-            controls: crate::sensors::Controls::default(),
-        };
+        let launcher = actor.gun_launcher();
         let gun_views = actor
             .guns
             .iter()
             .filter_map(|(index, weapon)| {
                 let station = actor.stations.iter().find(|s| s.station.0 == *index)?;
+                // A turret is its gunner's, never the pilot's (2026-12-19).
+                if station.slew.is_slewed() {
+                    return None;
+                }
                 Some(super::gunnery::View {
                     station: station.station,
                     ammunition: station.store.rounds,
                     target: gun_target.map(|t| t.id),
-                    solution: gun_target
-                        .and_then(|t| super::gunnery::solve(weapon, &launcher, station.mount, t)),
+                    solution: gun_target.and_then(|t| {
+                        super::gunnery::solve_mounted(
+                            weapon,
+                            &launcher,
+                            station.mount,
+                            station.slew,
+                            t,
+                        )
+                    }),
                     rounds: u64::from(weapon.burst.actual_rounds_per_game.max(1))
                         * u64::from(weapon.burst.game_rounds_in_burst.max(1)),
                     period_ticks: u64::from(weapon.burst.game_burst_t.max(1)) * 30,
@@ -3794,6 +4229,9 @@ impl AiMission {
             })
             .collect();
         actor.controller.set_gun_views(gun_views);
+        // The turrets' gunners (2026-12-19), each on its own target among the
+        // hostile aircraft this aircraft's own sensors hold.
+        let turret_fire = actor.step_turrets(tick, &targets[..observed_len], world, &launcher);
         // A striker's pass, flown below a B47 defence (slice ST-T).
         let strike = actor.strike_step(
             tick,
@@ -3963,9 +4401,20 @@ impl AiMission {
         // 4. Weapons: debit this actor's own store, then emit the event.
         for intent in &batch.weapons {
             if let Some(event) = actor.release(intent, &batch) {
+                // A store that left a bay keeps the doors open a second
+                // (BMB-AI, 2026-11-16), as a human's release does.
+                if actor
+                    .stations
+                    .iter()
+                    .any(|s| s.station == event.station && s.bay)
+                {
+                    actor.bay_hold_until = tick + crate::combat::bays::DOORS_HOLD_TICKS;
+                }
                 output.launches.push(event);
             }
         }
+        // The turrets' rounds, after the pilot's (2026-12-19).
+        output.launches.extend(turret_fire);
 
         // B47: debit each device only when its quarter-second release is due.
         if let Some(devices) = batch.devices {
@@ -4044,9 +4493,26 @@ impl AiMission {
             }
         }
 
+        // The bay doors (BMB-AI): open for a release or launch that is near
+        // and for a second after one; the doors travel at the human's pace.
+        actor.bay_wanted = tick < actor.bay_hold_until
+            || actor.controller.bay_demand()
+            || actor.strike.as_ref().is_some_and(|s| s.bay_demand());
         // 6. Motion through the adapter and this actor's own flight model.
         actor.adapter.set_gun_aim(batch.gun_aim);
-        actor.adapter.set_strike_handling(handling);
+        actor
+            .adapter
+            .set_strike_handling(handling.unwrap_or(super::strike::Handling::PLAIN));
+        // The rudder's use (opinionated, T.O.R.E, John, 2026-12-21 and
+        // 2026-12-22): a striker's attack steer brings its own (or none);
+        // gun tracking trims the pipper; the rest of a fight keeps the pedal
+        // centred; any other flight keeps the ball centred and makes its
+        // small heading corrections on the rudder.
+        actor.adapter.set_rudder_use(rudder_use(
+            handling.is_some(),
+            batch.gun_aim.is_some(),
+            actor.activity,
+        ));
         let defensive =
             actor.controller.defending() && !actor.fire_defending && !actor.is_rotorcraft();
         let reduce_heat = !actor.fire_defending
@@ -4235,7 +4701,7 @@ impl AiMission {
     /// docs/spec/ai-airfield.md): turn order, runway free, earlier wing
     /// members down, and a parking slot.
     fn airfield_clearance(&self, index: usize, world: &[WorldObject]) -> AirfieldClearance {
-        use super::airfield::{PARKING_SLOTS, PLAYER_ROLLING_FPS, SPOT_OCCUPIED_FT};
+        use super::airfield::{PARKING_SLOTS, PLAYER_ROLLING_FPS, Phase, SPOT_OCCUPIED_FT};
         let actor = &self.actors[index];
         let (side, wing, member) = (
             actor.identity.side,
@@ -4328,21 +4794,96 @@ impl AiMission {
             && !self.priority_landing.values().any(|held| *held == airport);
 
         // Earlier wing members landing here must be down first. A helicopter
-        // air taxiing to its slot is down (slice H2).
+        // air taxiing to its slot is down (slice H2). A conventional landing
+        // may follow an earlier member already in the traffic pattern
+        // (2026-12-27, B8): the pattern's order spaces them.
+        let follows_in_pattern = sequence.uses_pattern();
         let wing_landed = wingmates().all(|a| {
+            let still_to_land = |s: &super::airfield::Sequence| {
+                !s.is_departure() && s.runway().airport == airport && !s.landed()
+            };
+            let spaced = |s: &super::airfield::Sequence| follows_in_pattern && s.in_pattern();
             a.identity.member >= member
                 || !a.airfield.as_ref().is_some_and(|s| {
-                    !s.is_departure()
-                        && s.runway().airport == airport
-                        && !s.landed()
+                    still_to_land(s)
+                        && !spaced(s)
                         && !a.flight.research.as_ref().is_some_and(|r| r.on_ground)
                 })
         });
 
-        // Parking slot: keep one already held, else the lowest free one.
-        let free_slot = sequence.slot().or_else(|| {
-            (0..PARKING_SLOTS).find(|slot| !at_airport().any(|(_, s)| s.slot() == Some(*slot)))
-        });
+        // B8, the traffic pattern (2026-12-27; docs/spec/ai-airfield.md
+        // "Traffic"). Who is on the runway, and the order the pattern lands
+        // in: a damaged aircraft first, then the final, then the soonest to
+        // land.
+        let priority_held = self.priority_landing.values().any(|held| *held == airport);
+        let runway_occupied = busy_human || at_airport().any(|(_, s)| s.occupies_runway());
+        let eta = |a: &AiActor, s: &super::airfield::Sequence| {
+            s.remaining_to_land_ft(a.flight.position).map(|d| {
+                d / a
+                    .flight
+                    .speed
+                    .max(super::airfield::pattern::ETA_SPEED_FLOOR_FPS)
+            })
+        };
+        let key = |a: &AiActor, s: &super::airfield::Sequence, eta: f64| {
+            let urgent = a.damage_return.is_some()
+                || a.landing_order
+                    .is_some_and(|o| o.reason == super::airfield::LandingReason::Damage);
+            (
+                u8::from(!urgent),
+                u8::from(s.phase() != super::airfield::Phase::Final),
+                eta,
+                a.id(),
+            )
+        };
+        let my_eta = eta(actor, sequence);
+        let in_pattern = at_airport().filter(|(_, s)| s.in_pattern()).count();
+        let pattern_open =
+            !priority_held && in_pattern < super::airfield::pattern::PATTERN_CAPACITY;
+        let straight_in_clear = in_pattern == 0 && !runway_occupied;
+        let base_clear = !priority_held
+            && my_eta.is_some_and(|mine| {
+                let me = key(actor, sequence, mine);
+                // Every aircraft ahead lands and leaves the runway before
+                // this one arrives; everything on the runway now counts as
+                // arriving now.
+                at_airport().all(|(a, s)| {
+                    let occupancy = super::airfield::pattern::runway_occupancy_s(s.heavy());
+                    if s.occupies_runway() {
+                        return mine >= occupancy;
+                    }
+                    match eta(a, s) {
+                        Some(theirs) if key(a, s, theirs) < me => mine >= theirs + occupancy,
+                        _ => true,
+                    }
+                })
+            })
+            && (!busy_human
+                || my_eta.is_some_and(|mine| {
+                    mine >= super::airfield::pattern::runway_occupancy_s(false)
+                }));
+
+        // Parking slot: keep one already held, else the lowest free one. In
+        // a conventional rollout, the one to take on clearing the runway,
+        // in landing order (2026-12-27): slots held by aircraft still
+        // landing (in the air) are reservations the rollout may take, and
+        // they choose again when they clear.
+        let free_slot = if sequence.phase() == Phase::Rollout && !sequence.lift().vertical() {
+            let taken: Vec<u32> = at_airport()
+                .filter(|(_, s)| {
+                    !matches!(
+                        s.phase(),
+                        Phase::Inbound | Phase::Marshal | Phase::Approach | Phase::Final
+                    )
+                })
+                .filter_map(|(_, s)| s.slot())
+                .collect();
+            super::airfield::clear_slot(sequence.runway().anchors.as_ref(), &taken, sequence.slot())
+        } else {
+            sequence.slot().or_else(|| {
+                (0..PARKING_SLOTS).find(|slot| !at_airport().any(|(_, s)| s.slot() == Some(*slot)))
+            })
+        };
 
         AirfieldClearance {
             turn,
@@ -4350,6 +4891,10 @@ impl AiMission {
             wing_landed,
             free_slot,
             leader_landing,
+            straight_in_clear,
+            base_clear,
+            pattern_open,
+            runway_occupied,
         }
     }
 
@@ -4859,9 +5404,13 @@ impl AiActor {
             format!("{:?}", self.incoming_fire),
             "the indexed rounds changed what the aircraft saw"
         );
+        // `B.AI` does nothing on a hit: a bomber does not break from
+        // gunfire, it evades the fighter that fires (docs/spec/ai.md, B21).
+        let bomber = self.controller.profile().family == super::controller::BehaviorFamily::Bomber;
         let fire_motion = self
             .incoming_fire
-            .motion(tick, self.id(), gunfire_own, |p| ground(p[0], p[2]));
+            .motion(tick, self.id(), gunfire_own, |p| ground(p[0], p[2]))
+            .filter(|_| !bomber);
         let missile_motion = self.last_defense.and_then(|d| d.motion);
         let fire_selected = fire_motion.is_some()
             && (missile_motion.is_none()
@@ -5000,9 +5549,9 @@ impl AiActor {
             .hostile_defenses(self.identity.side)
             .filter(|d| {
                 if missiles {
-                    d.covers_with_missiles(own.position)
+                    d.covers_with_missiles_for(own.position, picture.echo())
                 } else {
-                    d.covers_with_guns(own.position)
+                    d.covers_with_guns_for(own.position, picture.echo())
                 }
             })
             .min_by(|a, b| {
@@ -5097,6 +5646,11 @@ impl AiActor {
             time_home_s: self.time_home_s(),
             internal_fuel_lbs: self.flight.fuel,
             radar_emitting: self.flight.radar,
+            bay_doors: if self.flight.bay_available() {
+                self.flight.bay
+            } else {
+                1.0
+            },
             rotorcraft: super::rotor_adapter::flies(&self.flight),
         }
     }
@@ -5124,13 +5678,18 @@ impl AiActor {
     }
 
     /// The hybrid model's loaded low-speed positive G ceiling at `speed` with
-    /// the current flaps, as the control adapter computes it, from the rows'
+    /// the flaps at `flaps`, as the control adapter computes it, from the rows'
     /// bands at the current altitude; `None` above the ramp or for an
     /// aircraft without a 1 G envelope here.
-    fn hybrid_ramp_g_with(&self, rows: &crate::flight::RowSpeeds, speed: f64) -> Option<f64> {
+    fn hybrid_ramp_g_flaps(
+        &self,
+        rows: &crate::flight::RowSpeeds,
+        speed: f64,
+        flaps: f64,
+    ) -> Option<f64> {
         let config = self.flight.model().configuration();
         let (clean_stall, _) = rows.one_g()?;
-        let stall = clean_stall * (1.0 - 0.25 * self.flight.flaps);
+        let stall = clean_stall * (1.0 - 0.25 * flaps);
         let loading = 1.0
             + (self.flight.fuel + self.flight.carried_lbs()) / config.mass.empty_lbs
                 * config.aerodynamics.loaded_elevator_percent
@@ -5145,54 +5704,36 @@ impl AiActor {
     /// so a final can arrest a sink and follow its path. Zero for an
     /// aircraft without the hybrid model's low-speed ramp.
     fn approach_minimum_fps(&self) -> f64 {
-        if self.flight.research.is_none() {
-            return 0.0;
-        }
-        let config = self.flight.model().configuration();
-        let altitude = self.flight.position[1];
-        let Some((clean_stall, maximum)) = config
-            .aerodynamics
-            .envelopes
-            .iter()
-            .find(|e| e.g == 1)
-            .and_then(|e| e.speeds(altitude))
-        else {
-            return 0.0;
-        };
-        let stall = clean_stall * 0.75;
-        let loading = 1.0
-            + (self.flight.fuel + self.flight.carried_lbs()) / config.mass.empty_lbs
-                * config.aerodynamics.loaded_elevator_percent
-                / 100.0;
-        // Where the ramp ends does not depend on the speed: found once.
-        let next = crate::flight::low_speed_ramp_end(
-            config
-                .aerodynamics
-                .envelopes
-                .iter()
-                .filter(|envelope| envelope.g > 1)
-                .map(|envelope| (envelope.g, envelope.speeds(altitude))),
-            stall,
-        );
-        let mut speed = stall;
-        while speed < maximum {
-            match next
-                .and_then(|next| crate::flight::low_speed_ceiling_on(next, speed, stall, false))
-                .map(|ceiling| ceiling.limit_g)
-            {
-                Some(g) if g / loading < APPROACH_G_MARGIN => speed += 5.0,
-                _ => return speed,
-            }
-        }
-        maximum
+        approach_minimum_of(&self.flight)
     }
 
     /// The loaded G limits, already carrying the AI-only experience
     /// adjustment. A human-flown aircraft is exempt and never reaches here.
     fn g_limits(&self) -> (f64, f64) {
-        let speed = self.flight.speed;
         // Every row's band once: the passes below all read them.
         let rows = crate::flight::RowSpeeds::of(&self.flight);
+        let loaded = self.loaded_g_at(&rows, self.flight.speed);
+        let (positive, negative) = ai_g_limits(
+            self.controller.experience().level,
+            loaded,
+            -loaded / 2.0,
+            self.identity.human_controlled,
+        );
+        (
+            health_scaled_positive_g(positive, self.control_health()),
+            negative * self.control_health(),
+        )
+    }
+
+    /// The loaded positive G the flight model gives at `speed` with the
+    /// present flaps and weight, before the AI's experience and health
+    /// adjustments ([`Self::g_limits`] at the present speed).
+    fn loaded_g_at(&self, rows: &crate::flight::RowSpeeds, speed: f64) -> f64 {
+        self.loaded_g_at_flaps(rows, speed, self.flight.flaps)
+    }
+
+    /// [`Self::loaded_g_at`] with the flaps at `flaps` instead of as set.
+    fn loaded_g_at_flaps(&self, rows: &crate::flight::RowSpeeds, speed: f64, flaps: f64) -> f64 {
         let mut available = 1;
         for (envelope, speeds) in rows.rows() {
             if let Some((low, high)) = speeds
@@ -5214,7 +5755,7 @@ impl AiActor {
         // already assumes. Before this a loaded aircraft slowing on final was
         // held below 1 G, could not hold its path and sank into the ground.
         if self.flight.research.is_some() {
-            if let Some(ramp) = self.hybrid_ramp_g_with(&rows, speed) {
+            if let Some(ramp) = self.hybrid_ramp_g_flaps(rows, speed, flaps) {
                 loaded = loaded.max(ramp);
             }
             if rows.rows().any(|(e, speeds)| {
@@ -5223,16 +5764,199 @@ impl AiActor {
                 loaded = loaded.max(1.0);
             }
         }
-        let (positive, negative) = ai_g_limits(
-            self.controller.experience().level,
-            loaded,
-            -loaded / 2.0,
-            self.identity.human_controlled,
-        );
-        (
-            health_scaled_positive_g(positive, self.control_health()),
-            negative * self.control_health(),
-        )
+        loaded
+    }
+
+    /// B10: the most internal fuel this aircraft can land with on `runway`
+    /// and stop with the margin, lb; infinite when it fits now, or never
+    /// will even nearly empty (then it lands as it is).
+    fn landing_fuel_limit(&self, runway: &super::airfield::RunwayView) -> Option<f64> {
+        let fits = |fuel: f64| self.landing_distance_ft(fuel) <= runway.length_ft;
+        let now = self.flight.fuel;
+        let reserve =
+            LANDING_RESERVE_FRACTION * self.flight.model().configuration().mass.internal_fuel_lbs;
+        if fits(now) {
+            return Some(f64::INFINITY);
+        }
+        if !fits(reserve.min(now)) {
+            return None;
+        }
+        let (mut light, mut heavy) = (reserve.min(now), now);
+        for _ in 0..LANDING_FUEL_STEPS {
+            let mid = 0.5 * (light + heavy);
+            if fits(mid) {
+                light = mid;
+            } else {
+                heavy = mid;
+            }
+        }
+        Some(light)
+    }
+
+    /// B10: a longer runway its side may use within [`DIVERT_REACH_FT`]: the
+    /// nearest one it can stop on at its present fuel, or (`never`, when
+    /// its own runway is too short even nearly empty) the longest. Ties go to
+    /// the lower runway id. The landing distance is worked out at this
+    /// runway's elevation.
+    fn divert_runway(
+        &self,
+        runway: &super::airfield::RunwayView,
+        never: bool,
+    ) -> Option<super::airfield::RunwayView> {
+        let [x, _, z] = self.flight.position;
+        let distance = |r: &super::airfield::RunwayView| (r.center[0] - x).hypot(r.center[2] - z);
+        let longer = self.alternate_runways.iter().filter(|r| {
+            r.object != runway.object
+                && r.length_ft > runway.length_ft
+                && distance(r) <= DIVERT_REACH_FT
+        });
+        if never {
+            return longer
+                .max_by(|a, b| {
+                    a.length_ft
+                        .total_cmp(&b.length_ft)
+                        .then(b.object.cmp(&a.object))
+                })
+                .copied();
+        }
+        let needed = self.landing_distance_ft(self.flight.fuel);
+        longer
+            .filter(|r| r.length_ft >= needed)
+            .min_by(|a, b| {
+                distance(a)
+                    .total_cmp(&distance(b))
+                    .then(a.object.cmp(&b.object))
+            })
+            .copied()
+    }
+
+    /// B10: the runway this aircraft needs at `fuel_lbs` of internal fuel,
+    /// ft past the threshold: the aim point, the float, and its own landing
+    /// roll from its touchdown speed at that weight with the margin. The
+    /// roll is flown by the flight model itself, on a copy of the aircraft
+    /// on a flat runway with the brakes on and the throttle closed, as the
+    /// AI's rollout flies it.
+    pub fn landing_distance_ft(&self, fuel_lbs: f64) -> f64 {
+        let elevation = self
+            .airfield
+            .as_ref()
+            .map_or(0.0, |s| s.runway().elevation_ft);
+        let Ok(mut copy) = self
+            .flight
+            .landing_roll_copy(fuel_lbs, elevation, ROLL_SEED)
+        else {
+            return 0.0;
+        };
+        // The landing as the AI flies it (2026-12-27): it touches down near
+        // the speed its flare closes the throttle for, its minimum level
+        // speed with the flaps down, and rolls out with the throttle shut,
+        // the wheel brakes on and the rollout's elevator held. The copy
+        // started from 0.95 times the final speed (117 kt where a B-52 at
+        // 39,000 lb touched down at 112) with the elevator free, so its nose
+        // rose and its wheels carried less load.
+        let touchdown = speed_limits_with_flaps(&copy, 1.0).minimum.0;
+        copy.speed = touchdown;
+        copy.velocity = [0.0, 0.0, touchdown];
+        let input = tore_input::PilotInput {
+            pitch: super::airfield::ROLLOUT_ELEVATOR,
+            throttle: Some(0.0),
+            ..Default::default()
+        };
+        let surface = |_: f64, _: f64| crate::research::Surface::runway(elevation);
+        for _ in 0..ROLL_LIMIT_TICKS {
+            copy.step_surface(&input, surface);
+            if copy.velocity[0].hypot(copy.velocity[2]) < ROLL_STOPPED_FPS {
+                break;
+            }
+        }
+        crate::airport::AIM_PAST_THRESHOLD_FT
+            + LANDING_FLOAT_FT
+            + LANDING_ROLL_MARGIN * copy.position[2]
+            + LANDING_STOP_MARGIN_FT
+    }
+
+    /// B10: the hold's centre, 20 nm from the field on the clearest of eight
+    /// bearings (no known threat ring over its orbit, then the lowest
+    /// ground), at 12,000 ft over the field or 6,000 ft over the ground
+    /// under the orbit if higher.
+    fn hold_centre(
+        &self,
+        runway: &super::airfield::RunwayView,
+        ground: &dyn Fn(f64, f64) -> f64,
+    ) -> [f64; 3] {
+        let rings = self
+            .ground
+            .as_deref()
+            .map(|picture| super::helicopter_threat::jet_rings(picture, self.identity.side))
+            .unwrap_or_default();
+        let mut best: Option<(bool, f64, [f64; 3])> = None;
+        for k in 0..8 {
+            let bearing = f64::from(k) * std::f64::consts::FRAC_PI_4;
+            let centre = [
+                runway.center[0] + HOLD_DISTANCE_FT * bearing.sin(),
+                0.0,
+                runway.center[2] + HOLD_DISTANCE_FT * bearing.cos(),
+            ];
+            let mut high = f64::MIN;
+            let mut threat = false;
+            for j in 0..16 {
+                let a = f64::from(j) * std::f64::consts::PI / 8.0;
+                let (x, z) = (
+                    centre[0] + super::airfield::HOLD_RADIUS_FT * a.sin(),
+                    centre[2] + super::airfield::HOLD_RADIUS_FT * a.cos(),
+                );
+                high = high.max(ground(x, z));
+                threat |= rings
+                    .iter()
+                    .any(|r| (x - r.centre[0]).hypot(z - r.centre[2]) <= r.radius_ft);
+            }
+            let altitude = (runway.elevation_ft + HOLD_HEIGHT_FT).max(high + HOLD_ABOVE_GROUND_FT);
+            let candidate = (threat, high, [centre[0], altitude, centre[2]]);
+            if best.is_none_or(|b| (candidate.0, candidate.1) < (b.0, b.1)) {
+                best = Some(candidate);
+            }
+        }
+        best.expect("eight bearings").2
+    }
+
+    /// The airfield's bank protection (B6, 2026-12-27; docs/spec/ai-airfield.md
+    /// "Bank protection"): the steepest bank at which the present speed is
+    /// still [`super::airfield::BANK_SPEED_MARGIN`] times the slowest speed
+    /// that holds the turn's load factor, `1 / cos(bank)`, in the present
+    /// flaps and weight. Zero when even a level turn has not that margin.
+    fn airfield_bank_limit_deg(&self) -> f64 {
+        self.airfield_bank_limit_at(super::airfield::BANK_SPEED_MARGIN)
+    }
+
+    /// The bank whose load factor the lift holds at the present speed over
+    /// `margin`, degrees.
+    pub(crate) fn airfield_bank_limit_at(&self, margin: f64) -> f64 {
+        let rows = crate::flight::RowSpeeds::of(&self.flight);
+        let n = self.loaded_g_at(&rows, self.flight.speed / margin);
+        if n <= 1.0 {
+            0.0
+        } else {
+            (1.0 / n).acos().to_degrees()
+        }
+    }
+
+    /// The slowest speed, with the flaps at `flaps`, at which the bank
+    /// protection still allows `bank_deg`, ft/s (2026-12-27): the clean 1 G
+    /// stall raised in 2 % steps, at most to twice it, until the lift there
+    /// holds the bank's load factor, times
+    /// [`super::airfield::BANK_SPEED_MARGIN`]. Zero for a model without
+    /// envelope rows.
+    fn turn_minimum_fps(&self, bank_deg: f64, flaps: f64) -> f64 {
+        let rows = crate::flight::RowSpeeds::of(&self.flight);
+        let Some((stall, _)) = rows.one_g() else {
+            return 0.0;
+        };
+        let need = 1.0 / bank_deg.to_radians().cos();
+        let margin = super::airfield::BANK_SPEED_MARGIN;
+        (0..=TURN_MINIMUM_STEPS)
+            .map(|i| stall * (1.0 + 0.02 * f64::from(i)))
+            .find(|&v| self.loaded_g_at_flaps(&rows, v, flaps) >= need)
+            .map_or(2.0 * stall, |v| margin * v)
     }
 
     /// Fitted caution factor: remaining airframe health scales requested
@@ -5330,6 +6054,128 @@ impl AiActor {
         })
     }
 
+    /// One tick of every turret's gunner (2026-12-19, [`super::gunner`]):
+    /// the gunners follow the turret stations, each picks its own target
+    /// among `targets` (the hostile aircraft this aircraft's own sensors
+    /// hold), lays its barrel and asks for its rounds, which leave as launch
+    /// events after the pilot's. The pilot's target plays no part.
+    /// Whether any station is a turret with a gunner of its own.
+    fn has_turrets(&self) -> bool {
+        !self.turrets.is_empty() || self.stations.iter().any(|s| self.turret(s.station))
+    }
+
+    /// This aircraft as the launcher of its guns, from its own flight.
+    fn gun_launcher(&self) -> crate::combat::live::Launcher {
+        crate::combat::live::Launcher {
+            position: self.flight.position,
+            basis: crate::attitude::Basis::new(
+                self.flight.yaw,
+                self.flight.pitch,
+                self.flight.bank,
+            ),
+            speed_fps: self.flight.speed,
+            velocity: self.flight.velocity,
+            radar: self.flight.radar,
+            radar_power: self.flight.radar,
+            alive: self.alive(),
+            body_present: !self.flight.wreck_gone(),
+            bay_ready: true,
+            jammer: false,
+            controls: crate::sensors::Controls::default(),
+            deployed: Default::default(),
+        }
+    }
+
+    fn step_turrets(
+        &mut self,
+        tick: u64,
+        targets: &[TargetView],
+        world: &[WorldObject],
+        launcher: &crate::combat::live::Launcher,
+    ) -> Vec<LaunchEvent> {
+        let turrets: Vec<StationId> = self
+            .stations
+            .iter()
+            .filter(|s| self.turret(s.station))
+            .map(|s| s.station)
+            .collect();
+        if turrets.is_empty() && self.turrets.is_empty() {
+            return Vec::new();
+        }
+        // The gunners follow the stations: a turret gained or lost (a
+        // configuration set after the actor was built) gains or loses its
+        // gunner, the rest keep theirs.
+        self.turrets.retain(|g| turrets.contains(&g.station()));
+        for (at, station) in turrets.iter().enumerate() {
+            if self.turrets.get(at).is_none_or(|g| g.station() != *station) {
+                self.turrets
+                    .insert(at, super::gunner::Gunner::new(*station));
+            }
+        }
+        let side = self.identity.side;
+        let own = self.identity.actor.0;
+        let candidates: Vec<super::gunner::Candidate> = targets
+            .iter()
+            .filter(|t| t.id != own && t.side != side && t.valid && t.is_aircraft && !t.link_track)
+            .filter_map(|t| {
+                Some(super::gunner::Candidate {
+                    target: observed_gun_target(&self.awareness, world, t.id, tick)?,
+                    blocked: t.terrain_blocked,
+                })
+            })
+            .collect();
+        let inputs = super::gunner::Inputs {
+            tick,
+            actor: own,
+            skill: self.controller.experience().level,
+            launcher,
+            // The gunner holds on a hold: the WeaponsHold stance or a hold
+            // fire order. A damaged bomber's pilot holds fire on the way home
+            // (`damage_return`), but that is the pilot's choice not to start
+            // a fight; the gunner still shoots at a fighter in its arcs
+            // (agent decision, 2026-12-19: self-defence, the gunner apart
+            // from the pilot).
+            held: self.controller.weapons_held()
+                && !(self.damage_return.is_some()
+                    && self.assignment.stance != engagement::Stance::WeaponsHold),
+            candidates: &candidates,
+        };
+        let mut fire = Vec::new();
+        for gunner in &mut self.turrets {
+            let station = gunner.station();
+            let (Some(spec), Some(weapon)) = (
+                self.stations.iter().find(|s| s.station == station),
+                self.guns.get(&station.0),
+            ) else {
+                continue;
+            };
+            let turret = super::gunner::Turret {
+                station,
+                weapon,
+                mount: spec.mount,
+                slew: spec.slew,
+                armed: !spec.store.inhibited && !spec.is_empty(),
+                minimum_range_ft: spec.minimum_range_ft,
+                maximum_range_ft: spec
+                    .maximum_range_ft
+                    .unwrap_or_else(|| f64::from(weapon.seeker.zones[1].maximum_range.max(0))),
+            };
+            if let Some(target) = gunner.step(&turret, &inputs) {
+                fire.push(LaunchEvent {
+                    actor: own,
+                    station,
+                    target,
+                    // The gunner's own numbering, apart from the pilot's.
+                    request_id: weapon_service::RequestId(
+                        (1 << 63) | (u64::from(station.0) << 48) | gunner.readout().rounds,
+                    ),
+                    projectiles: 1,
+                });
+            }
+        }
+        fire
+    }
+
     /// The target the stores are pointed at when their envelopes are judged.
     fn station_aim<'a>(&self, targets: &'a [TargetView], own: &OwnState) -> Option<&'a TargetView> {
         // Point the stores at the target this actor is actually holding, not
@@ -5354,6 +6200,9 @@ impl AiActor {
         let target = self.station_aim(targets, own);
         self.stations
             .iter()
+            // A turret is its gunner's: the pilot neither sees nor fires it
+            // (2026-12-19, [`super::gunner`]).
+            .filter(|s| !self.turret(s.station))
             .map(|s| {
                 let pointing = target
                     .map(|t| pointing_error_deg(own, t.position))
@@ -5378,6 +6227,8 @@ impl AiActor {
                     requires_sensor: s.requires_sensor,
                     employment_zone: s.employment_zone,
                     mount: s.mount,
+                    slew: s.slew,
+                    bay: s.bay,
                     damage_vs_category: s.damage_vs_category,
                     store_speed: s.store_speed,
                     tracking_delay: s.tracking_delay,
@@ -5485,6 +6336,7 @@ impl AiActor {
             adapter: None,
             rotor: None,
             jet_lift: None,
+            envelope: None,
             achieved: thought::Achieved::default(),
         };
         let input = match intent {
@@ -5518,9 +6370,33 @@ impl AiActor {
                         &mut fly,
                     )
                 } else {
+                    let [x, _, z] = self.flight.position;
+                    self.adapter.set_wind(surface(x, z).wind);
+                    // At or past the edge of the envelope the aircraft
+                    // recovers first (opinionated, T.O.R.E, John, 2026-12-23;
+                    // the law is an agent decision): docs/spec/ai.md,
+                    // "Staying inside the envelope".
+                    let recovery = super::envelope::recovery(&self.flight, own.limits.maximum.0);
+                    let defending = self.defense_flying();
+                    let flown = match recovery {
+                        Some(_) if !defending => {
+                            // The striker's own pass handling (its roll and
+                            // pull, its dive's floor) gives way for this tick.
+                            self.adapter
+                                .set_strike_handling(super::strike::Handling::PLAIN);
+                            fly.terrain_floor_deg = general;
+                            recovery_intent(intent, own)
+                        }
+                        _ => *intent,
+                    };
+                    let floor = if recovery.is_some() && !defending {
+                        general
+                    } else {
+                        floor
+                    };
                     let output = self.adapter.controls(
                         &self.flight,
-                        intent,
+                        &flown,
                         &own.limits,
                         own.g_limit,
                         own.roll_limit_deg_per_s,
@@ -5528,8 +6404,14 @@ impl AiActor {
                         floor,
                         flight::DT,
                     )?;
-                    let input = output.input.clone();
+                    let mut input = output.input.clone();
                     fly.adapter = Some(output);
+                    fly.intent = Some(flown);
+                    self.envelope_controls(recovery, &mut input);
+                    fly.envelope = recovery.map(|r| thought::EnvelopeTrace {
+                        recovery: r,
+                        attitude: !defending,
+                    });
                     input
                 }
             }
@@ -5539,6 +6421,41 @@ impl AiActor {
         fly.achieved = self.achieved();
         self.trace.fly = Some(fly);
         Ok(())
+    }
+
+    /// The power and airbrake of an envelope recovery: idle, no
+    /// afterburner and the airbrake out (when the aircraft has one that
+    /// slows it). Once the recovery is over, an airbrake a recovery put out
+    /// in free flight comes in again.
+    fn envelope_controls(
+        &self,
+        recovery: Option<super::envelope::Recovery>,
+        input: &mut PilotInput,
+    ) {
+        use tore_input::{PilotCommand, Switch};
+        match recovery {
+            Some(r) => {
+                input.throttle = Some(0.0);
+                input.throttle_rate = 0.0;
+                input
+                    .commands
+                    .retain(|c| !matches!(c, PilotCommand::Set(Switch::Burner, _)));
+                input
+                    .commands
+                    .push(PilotCommand::Set(Switch::Burner, false));
+                if r.airbrake {
+                    input
+                        .commands
+                        .push(PilotCommand::Set(Switch::Airbrake, true));
+                }
+            }
+            None if self.flight.brake_out => {
+                input
+                    .commands
+                    .push(PilotCommand::Set(Switch::Airbrake, false));
+            }
+            None => {}
+        }
     }
 
     /// One tick of the rotor adapter (slice H1): the controls, with what
@@ -5674,6 +6591,16 @@ impl AiActor {
                         | super::airfield::Phase::AirTaxi
                 )
             );
+        // The bay doors (BMB-AI, 2026-11-16): the switch every aircraft with
+        // a bay follows, so the doors of an AI F-22, F-117, B-2 or B-52 are
+        // open for its release, held a second after and then closed, and
+        // drawn, sent and recorded as a human's are.
+        if self.flight.bay_available() {
+            input.commands.push(tore_input::PilotCommand::Set(
+                tore_input::Switch::Bay,
+                self.bay_wanted,
+            ));
+        }
         // The engine-protection throttle cut is a jet's: on a helicopter the
         // throttle is the collective, and a quarter of it is a fall (a hit
         // AH-64 dived into the ground on it, slice ST-H). Opinionated (agent).
@@ -5692,6 +6619,37 @@ impl AiActor {
                 .step_surface(&input, |x, z| Surface::terrain(ground(x, z)));
         }
         self.last_input = input;
+    }
+}
+
+/// The maneuver an envelope recovery flies instead of the activity's: the
+/// current heading with the wings level, the flight path at least
+/// [`super::envelope::RECOVERY_PITCH_DEG`] up (more if the activity asked
+/// for more), at the slowest planned speed and without afterburner. The
+/// steering adapter then pulls with all the G it has toward that path, and
+/// the terrain floor still applies over it.
+fn recovery_intent(intent: &MotionIntent, own: &OwnState) -> MotionIntent {
+    let bank = super::motion::Bank::Explicit(0);
+    let pitch = intent
+        .flight_path_pitch_deg
+        .max(super::envelope::RECOVERY_PITCH_DEG);
+    MotionIntent {
+        request: super::motion::MotionRequest::new(
+            own.heading_deg.round() as i32,
+            super::motion::PitchRequest::Explicit(pitch.round() as i32),
+            bank,
+            super::motion::SpeedRequest::Explicit(own.limits.minimum),
+            intent.request.duration,
+        ),
+        heading_deg: own.heading_deg,
+        flight_path_pitch_deg: pitch,
+        speed: own.limits.minimum,
+        bank,
+        steering_point: None,
+        mode: super::steering::CommandMode::OtherState,
+        formation_flight: false,
+        afterburner: false,
+        ..*intent
     }
 }
 
@@ -5926,6 +6884,36 @@ fn wrap_signed(value: f64) -> f64 {
     v
 }
 
+/// The gun's view of aircraft `id` from what `awareness` holds now: its
+/// position held to `tick`, its observed velocity and the attitude the
+/// world shows (or its observed heading and pitch). `None` when the
+/// aircraft's own sensors do not hold it: no hidden lookup.
+fn observed_gun_target(
+    awareness: &Memory,
+    world: &[WorldObject],
+    id: u32,
+    tick: u64,
+) -> Option<super::gunnery::Target> {
+    let s = awareness
+        .current_observations()
+        .find(|o| o.target.id == id)?;
+    Some(super::gunnery::Target {
+        id: s.target.id,
+        position: awareness::held_position(s, tick),
+        velocity: s.velocity,
+        basis: world
+            .iter()
+            .find(|o| o.id == s.target.id)
+            .and_then(|o| o.observable.as_ref())
+            .map(|o| o.basis)
+            .unwrap_or(crate::attitude::Basis::new(
+                s.target.heading_deg.to_radians(),
+                s.target.pitch_deg.to_radians(),
+                0.,
+            )),
+    })
+}
+
 /// Build one AI actor's stores from a simple description.
 ///
 /// Convenience for hosts and fixtures that do not carry a full imported
@@ -5964,6 +6952,8 @@ pub fn simple_stations(
             requires_sensor: false,
             employment_zone: None,
             mount: [0.0; 3],
+            slew: Default::default(),
+            bay: false,
             maximum_range_ft: Some(40000.0),
             energy_target: None,
         });
@@ -5996,6 +6986,8 @@ pub fn simple_stations(
             requires_sensor: false,
             employment_zone: None,
             mount: [0.0; 3],
+            slew: Default::default(),
+            bay: false,
             maximum_range_ft: Some(6000.0),
             energy_target: None,
         });
@@ -6173,6 +7165,8 @@ mod tests {
             infrared: None,
             visual: None,
             jammer: None,
+            unreviewed_radar: None,
+            unreviewed_jammer: None,
             signature: sensors::SignatureProfile::default(),
         }));
         AiActor::new(setup).unwrap()
@@ -7949,6 +8943,7 @@ mod tests {
             alive: true,
             fuel_endurance_s: 3600.0,
             time_home_s: None,
+            bay_doors: 1.0,
             rotorcraft: false,
             internal_fuel_lbs: 8000.0,
             radar_emitting: true,
@@ -8423,6 +9418,9 @@ mod engagement_integration_tests;
 #[path = "airfield_integration_tests.rs"]
 mod airfield_integration_tests;
 #[cfg(test)]
+#[path = "envelope_mission_tests.rs"]
+mod envelope_mission_tests;
+#[cfg(test)]
 #[path = "envelope_rows_tests.rs"]
 mod envelope_rows_tests;
 
@@ -8438,11 +9436,88 @@ mod thought_tests;
 #[path = "mission_checkpoint.rs"]
 mod checkpoint;
 
+/// The taxi throttle the AI adds and may use (BMB-AI, 2026-11-16), as
+/// `(floor, maximum)`: the shared `(0, 0.4)`
+/// ([`super::airfield::TAXI_THROTTLE_MAX`]), unless the throttle that just
+/// balances the wheels' rolling deceleration against the military thrust at
+/// this weight is over 0.2, in which case the floor is 1.1 times that and the
+/// maximum is full. A fighter needs a twentieth of a throttle and keeps the
+/// shared law exactly; the B-52 (rolling deceleration 4.8 ft/s squared,
+/// 488,000 lb, 136,000 lbf) needs 0.53 and sat at its spot for 15 minutes
+/// with 0.4.
+pub fn taxi_throttle_of(flight: &crate::flight::State) -> (f64, f64) {
+    let config = flight.model().configuration();
+    let thrust = config.propulsion.military_thrust_lbf;
+    let base = super::airfield::TAXI_THROTTLE_MAX;
+    if thrust.is_nan() || thrust <= 0.0 {
+        return (0.0, base);
+    }
+    let weight = config.mass.empty_lbs + flight.fuel + flight.carried_lbs();
+    let balance = config.tuning.rolling_deceleration * weight / (thrust * 32.174);
+    if balance > 0.5 * base {
+        (1.1 * balance, 1.0)
+    } else {
+        (0.0, base)
+    }
+}
+
+/// [`AiActor::approach_minimum_fps`] of any flight state, ft/s.
+pub fn approach_minimum_of(flight: &crate::flight::State) -> f64 {
+    if flight.research.is_none() {
+        return 0.0;
+    }
+    let config = flight.model().configuration();
+    let altitude = flight.position[1];
+    let Some((clean_stall, maximum)) = config
+        .aerodynamics
+        .envelopes
+        .iter()
+        .find(|e| e.g == 1)
+        .and_then(|e| e.speeds(altitude))
+    else {
+        return 0.0;
+    };
+    let stall = clean_stall * 0.75;
+    let loading = 1.0
+        + (flight.fuel + flight.carried_lbs()) / config.mass.empty_lbs
+            * config.aerodynamics.loaded_elevator_percent
+            / 100.0;
+    // Where the ramp ends does not depend on the speed: found once.
+    let next = crate::flight::low_speed_ramp_end(
+        config
+            .aerodynamics
+            .envelopes
+            .iter()
+            .filter(|envelope| envelope.g > 1)
+            .map(|envelope| (envelope.g, envelope.speeds(altitude))),
+        stall,
+    );
+    let mut speed = stall;
+    while speed < maximum {
+        match next
+            .and_then(|next| crate::flight::low_speed_ceiling_on(next, speed, stall, false))
+            .map(|ceiling| ceiling.limit_g)
+        {
+            Some(g) if g / loading < APPROACH_G_MARGIN => speed += 5.0,
+            _ => return speed,
+        }
+    }
+    maximum
+}
+
 /// [`AiActor::speed_limits`] of any flight state: the minimum, maximum and
 /// corner speed the AI reads from the loaded envelopes at the aircraft's
 /// altitude. The AC-130's orbit hold plans with the same numbers as the AI
 /// gunship (docs/spec/ac130-linked-guns.md, "The orbit").
 pub fn speed_limits_of(flight: &crate::flight::State) -> SpeedLimits {
+    speed_limits_with_flaps(flight, flight.flaps)
+}
+
+/// [`speed_limits_of`] with the flaps at `flaps` (0 up, 1 full) instead of
+/// where they are: what the AI's limits would be once they moved there.
+/// The airfield sequence reads it with the flaps up (BMB-AI, 2026-11-16) to
+/// know whether the aircraft may raise them yet.
+pub fn speed_limits_with_flaps(flight: &crate::flight::State, flaps: f64) -> SpeedLimits {
     // Every row's band once: the passes below all read them.
     let rows = crate::flight::RowSpeeds::of(flight);
     let mut minimum = f64::INFINITY;
@@ -8476,7 +9551,7 @@ pub fn speed_limits_of(flight: &crate::flight::State) -> SpeedLimits {
     // current flap setting (`flight::State::minimum_level_speed`); on the
     // F/A-18D the rows alone gave 114 kt against the 140 kt it needs, and
     // finals built on it sank into the ground.
-    let level = flight.minimum_level_speed_with(&rows, flight.flaps);
+    let level = flight.minimum_level_speed_with(&rows, flaps);
     if level < maximum {
         minimum = minimum.max(level);
     }
@@ -8499,6 +9574,15 @@ pub fn speed_limits_of(flight: &crate::flight::State) -> SpeedLimits {
         .fold(f64::NEG_INFINITY, f64::max);
     if manoeuvring > minimum {
         maximum = maximum.min(manoeuvring);
+    }
+    // Opinionated (T.O.R.E, John, 2026-12-23; margins agent decisions): the
+    // AI never plans to fly at the edge of its envelope. The top speed stays
+    // a margin under the speed where the loaded G limit the flight model
+    // gives falls under what the aircraft needs, and under the overspeed
+    // speed (docs/spec/ai.md, "Staying inside the envelope"). Rotorcraft
+    // keep their rotor adapter's own speeds.
+    if !super::rotor_adapter::flies(flight) {
+        maximum = super::envelope::safe_maximum(flight, minimum, maximum);
     }
     if !corner.is_finite() {
         corner = minimum;

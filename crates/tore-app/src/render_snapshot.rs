@@ -100,6 +100,11 @@ fn model_pose(mut s: flight::State, pose: &AircraftPose, tick: u64) -> flight::S
     if let Some(devices) = pose.devices {
         set_devices(&mut s, devices);
     }
+    // A store on a fixed wing pylon holds a swing wing to its sweep limit
+    // (the F-111F's outer rows, F111-5).
+    s.wing_hold = pose
+        .aircraft
+        .is_some_and(|id| crate::pylons::wing_held(&pose.stores, id));
     // A rotorcraft's blades turn at its rotor speed and its disks tilt as it
     // flies them (slice P7b).
     if pose.engine.rotor > 0. {
@@ -173,9 +178,10 @@ fn target_vertices(
 ) -> Vec<f32> {
     let mut vertices = model.vertices(pose, camera, world, scenery);
     if !pose.wreck_gone() {
+        let stores = crate::pylons::swung(&target.stores, model, pose);
         crate::pylons::vertices(
             &mut vertices,
-            crate::pylons::visible(&target.stores, pose.bay),
+            crate::pylons::visible(&stores, pose.bay),
             scenery.relative(pose.position),
             [pose.yaw, pose.pitch, pose.bank],
             Some(model),
@@ -415,7 +421,7 @@ pub fn combat_geometry(
             && let Some(shape) = p.shape.as_ref().and_then(|name| art.shapes.get(name))
         {
             let right = unit([p.direction[2], 0., -p.direction[0]]);
-            mesh(
+            mesh_projectile(
                 &mut v,
                 shape,
                 local(p.position),
@@ -423,6 +429,7 @@ pub fn combat_geometry(
                 cross(p.direction, right),
                 p.direction,
                 &ownship.palette,
+                &p.weapon,
             );
         }
         if p.gun && p.tracer {
@@ -460,10 +467,47 @@ pub fn combat_geometry(
         );
     }
     // Explosions, fires and craters are drawn by effect_renderer.
+    cluster_dispense(&mut v, &snapshot.effects, local);
     CombatGeometry {
         vertices: v,
         contacts,
     }
+}
+
+/// Draws the fitted cluster dispense bodies of every effect in `effects`
+/// (docs/spec/ordnance-presentation.md, "Cluster bomb dispense"): the
+/// dispenser opens above a cluster burst and its bomblets fall to the
+/// flashes. Returns how many bodies it drew. Presentation only, derived from
+/// the burst's own place, so every client draws the same bodies.
+fn cluster_dispense(
+    out: &mut Vec<f32>,
+    effects: &[crate::snapshot::EffectPose],
+    local: impl Fn(Vector) -> Vector,
+) -> usize {
+    let mut drawn = 0;
+    for piece in effects
+        .iter()
+        .flat_map(crate::effect_renderer::cluster::pieces)
+    {
+        let forward = unit(piece.direction);
+        let right = if forward[0].hypot(forward[2]) < 1e-9 {
+            [1., 0., 0.]
+        } else {
+            unit([forward[2], 0., -forward[0]])
+        };
+        let basis = Basis {
+            right,
+            up: cross(forward, right),
+            forward,
+        };
+        let shade = match piece.part {
+            crate::effect_renderer::cluster::Part::Dispenser => 0.5,
+            crate::effect_renderer::cluster::Part::Bomblet => 0.34,
+        };
+        crate::pylons::body(out, &basis, local(piece.position), piece.body, [shade; 3]);
+        drawn += 1;
+    }
+    drawn
 }
 
 /// Combat effect and weapon art: the explosion, fire and crater sheets, the
@@ -525,7 +569,10 @@ impl CombatArt {
         data: &BTreeMap<String, Vec<u8>>,
     ) {
         for name in names {
-            if procedural_store_body(name).is_some() {
+            // Procedural bodies and equipment pods are not retail shapes.
+            if procedural_store_body(name).is_some()
+                || name.starts_with(crate::snapshot::EQUIPMENT_POD)
+            {
                 continue;
             }
             let shape = data
@@ -568,7 +615,12 @@ impl CombatArt {
     }
 }
 
-fn mesh(
+/// Draws a released store's mesh with the fitted presentation for the MK-82
+/// AIR's retarder fins (docs/spec/ordnance-presentation.md, "Retarder fins").
+/// Presentation only: the fins come from the projectile's own retail shape,
+/// so nothing in the simulation, a checkpoint, the wire or a replay changes.
+#[allow(clippy::too_many_arguments)]
+fn mesh_projectile(
     out: &mut Vec<f32>,
     shape: &Shape,
     position: Vector,
@@ -576,12 +628,17 @@ fn mesh(
     up: Vector,
     forward: Vector,
     palette: &[[u8; 3]; 256],
+    weapon: &str,
 ) {
+    // The MK-82 AIR's retail shape carries its four rear retarder fins as
+    // texture-only faces; draw them solid in flight as the fitted visual. The
+    // retail mesh omits texture-only faces as exhaust sheets. This path skips
+    // texture-only faces rather than drawing their own texture, so the fins
+    // keep the fitted solid colour instead of their retail texture.
+    let air = weapon == "MK82AIR.JT";
     for face in &shape.faces {
-        // These are texture-only SH faces (including the missile exhaust
-        // sheets). Palette index zero is not an opaque substitute for them.
-        // Keep them omitted until the weapon texture/animation path is decoded.
-        if matches!(face.subtype, 0x4c | 0x5c | 0x6c | 0x7c) {
+        let texture_only = matches!(face.subtype, 0x4c | 0x5c | 0x6c | 0x7c);
+        if texture_only && !air {
             continue;
         }
         for i in 1..face.positions.len() - 1 {
@@ -594,16 +651,17 @@ fn mesh(
                             + forward[k] * f64::from(q[1]))
                             / 3.
                 });
-                vertex(
-                    out,
-                    pos,
-                    palette[face.colors[j] as usize].map(|c| f32::from(c) / 255.),
-                );
+                let color = if texture_only {
+                    [0.8, 0.8, 0.8]
+                } else {
+                    palette[face.colors[j] as usize].map(|c| f32::from(c) / 255.)
+                };
+                vertex(out, pos, color);
                 let layer = out.len() - 5;
                 out[layer] = -1.;
-                // The face's own palette entry and fog mode, as an
-                // airframe's faces and the stores on its pylons carry them,
-                // so a weapon is lit by the weather as they are (PY2).
+                // The face's own palette entry and fog mode, as an airframe's
+                // faces and the stores on its pylons carry them, so a weapon
+                // is lit by the weather as they are (PY2).
                 let last = out.len() - 1;
                 out[last] = f32::from(face.colors[j]) + 256. * f32::from(face.fog as u8);
             }
@@ -1231,6 +1289,33 @@ mod tests {
     }
 
     #[test]
+    fn the_fitted_dispense_draws_a_body_per_piece_and_none_for_a_plain_burst() {
+        use crate::effect_renderer::cluster;
+        use crate::snapshot::EffectPose;
+        use tore_sim::combat::{blast_scale, live::EffectKind};
+        let pose = |blast, ticks| EffectPose {
+            kind: EffectKind::Ground,
+            position: [10., 0., 20.],
+            ticks,
+            blast: Some(blast),
+            scale: blast_scale::FULL,
+        };
+        // A cluster burst draws one small body per derived piece, each a
+        // closed 8-sided body of 192 vertices of 10 numbers.
+        let burst = pose(18, cluster::LIFE_TICKS);
+        let pieces = cluster::pieces(&burst).len();
+        assert!(pieces >= 2, "the dispenser opens as two halves");
+        let local = |p: Vector| p;
+        let mut out = Vec::new();
+        assert_eq!(cluster_dispense(&mut out, &[burst], local), pieces);
+        assert_eq!(out.len() / 10, pieces * 192);
+        // A plain ground explosion of the same family's place draws none.
+        let mut plain = Vec::new();
+        assert_eq!(cluster_dispense(&mut plain, &[pose(21, 120)], local), 0);
+        assert!(plain.is_empty());
+    }
+
+    #[test]
     #[ignore = "manual CPU cost measurement, no GPU"]
     fn tracer_busy_scene_cpu_cost() {
         let camera = Camera::new();
@@ -1613,7 +1698,7 @@ mod tests {
             state_words: Default::default(),
         };
         let mut out = vec![];
-        mesh(
+        mesh_projectile(
             &mut out,
             &shape,
             [0.; 3],
@@ -1621,8 +1706,59 @@ mod tests {
             [0., 1., 0.],
             [0., 0., 1.],
             &[[255; 3]; 256],
+            "",
         );
         // One triangle of ten-float vertices; the exhaust face is omitted.
         assert_eq!(out.len(), 30);
+    }
+
+    #[test]
+    fn fitted_retarder_fins_are_drawn_only_for_the_air_store() {
+        let ordinary = tore_formats::shape::Face {
+            fog: tore_formats::shape::FogMode::Enabled,
+            positions: vec![[0., 0., 0.], [3., 0., 0.], [0., 3., 0.]],
+            colors: vec![1; 3],
+            uv: vec![],
+            texture: "SYNTHETIC.PIC".into(),
+            subtype: 0x61,
+            normal: None,
+            address: 0,
+        };
+        let mut fin = ordinary.clone();
+        fin.subtype = 0x4c;
+        fin.positions = vec![[0., -12., 0.], [5., -12., 0.], [0., -12., 5.]];
+        let shape = Shape {
+            billboards: Vec::new(),
+            lines: vec![],
+            faces: vec![ordinary, fin],
+            state_words: Default::default(),
+        };
+        let palette = [[255; 3]; 256];
+        let draw = |weapon: &str| {
+            let mut out = Vec::new();
+            mesh_projectile(
+                &mut out,
+                &shape,
+                [0.; 3],
+                [1., 0., 0.],
+                [0., 1., 0.],
+                [0., 0., 1.],
+                &palette,
+                weapon,
+            );
+            out
+        };
+        // The ordinary store omits texture-only fins: one ordinary face, three
+        // vertices, 30 floats.
+        let plain = draw("MK82.JT");
+        assert_eq!(plain.len(), 30);
+        // The MK-82 AIR draws its texture-only fins as solid light grey: one
+        // more face, three more vertices.
+        let air = draw("MK82AIR.JT");
+        assert_eq!(air.len(), 60);
+        assert!(
+            air.chunks_exact(10)
+                .any(|v| v[6] == 0.8 && v[7] == 0.8 && v[8] == 0.8)
+        );
     }
 }

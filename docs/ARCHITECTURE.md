@@ -8,7 +8,7 @@
 > the original's internals, it is out of date.
 > <!-- tore-header v2 -->
 
-The M0 environment supports the M1a menu slice, the M1b renderer across all 16 theaters, and M1c free flight in 37 selectable profiles (36 retail identities and the F/A-XX concept) (see the [roster guide](aircraft-import.md)) plus a development weapons range. M0's full title census, salvage inventory, parity specification, and AI VM decision remain open.
+The M0 environment supports the M1a menu slice, the M1b renderer across all 16 theaters, and M1c free flight in 72 selectable profiles (70 retail identities, the F/A-XX concept and the Tornado IDS (Clean) variant; the variants batch of 2026-12-18 took the retail identities from 54 to 70) (see the [roster guide](aircraft-import.md)) plus a development weapons range. M0's full title census, salvage inventory, parity specification, and AI VM decision remain open.
 
 | Component | Choice | Purpose |
 | --- | --- | --- |
@@ -805,8 +805,9 @@ ECM records into typed capability profiles resolved by parsed signature channel,
 the authored range model, `track` holds the live state (current observations, one
 selected target, at most one acquired fire-control track across radar and
 infrared, bounded history and received interference), and `passive` collects
-received emitters for the exposure instrument. An unreviewed radar or ECM record
-is an import error rather than a silent substitution.
+received emitters for the exposure instrument. A radar or ECM record with no
+reviewed assignment loads as an unreviewed profile that never enables a flying
+channel (EQ-1, 2026-11-06), rather than a silent substitution.
 
 The component decides what is observable and whether a specific target is
 supported for a radar weapon. `tore-app::scope` only reprojects those shared
@@ -831,6 +832,11 @@ select compatibility rules. [Missile specification](spec/missiles.md).
 Combat tape version 8 has version 7's records; it marks tapes recorded since
 bombs fall on the bomb equation and rocket pods hold their rockets, so an older
 tape that dropped bombs or fired pods can replay to a different outcome.
+
+Update (SAM-2, 2026-11-16): combat tape version 9 adds three fields to each
+record, the gear, flap and bay travel the seat's row carries to every radar
+([radar guide](radar.md#update-sam-2-2026-11-16-live-jammers-and-aircraft-configuration-on-the-radar-rows));
+older tapes replay with all three retracted.
 
 Combat tape version 5 records radar power separately from transmission, preserving
 passive-channel behavior and radar-off unguided releases. Versions before 5 imply
@@ -4015,7 +4021,12 @@ plane is asked for again as any free plane.
 round's rules in `tore_sim::combat::gun_round`). The host sends a burst as an
 event, not its rounds, so the client makes them again with the simulation's own
 rules: the muzzle (the station's mount on the aircraft), the spread
-(`live::projectile_launch_direction`), the launch speed, the way a round flies
+(`live::projectile_launch_direction`), the launch velocity (the shooter's
+velocity plus the muzzle velocity, `combat::gun_launch`, 2026-12-22: the
+client takes the shooter's velocity from its predicted aircraft or the drawn
+pose, which the picture already carries; a moving ship's or vehicle's drawn
+rounds still leave as from rest, since the picture carries no surface
+velocity, a cosmetic difference of the unit's speed), the way a round flies
 each tick (the speed command, the 120 Hz service cadence of 2 and 3 units, the
 fall, the life) and the cadence the gun releases rounds on. The rounds are
 cosmetic: they hit nothing on the client, and hits stay the host's. They join
@@ -4680,7 +4691,7 @@ shared 3), UTF-8 key length `u32`, key bytes, and its existing manifest digest
 `u64`. All integers are little endian. The content probes, rather than a new
 file list, determine the items and fingerprints.
 
-`SIMULATION_VERSION` is 11 for protocol 82: hidden shoulder-fired SAM teams and the helicopter move-ahead ambush, on top of version 10's rules. Version 10 was for protocol 81: helicopter threat rings from real launch reach, flight-time advance, unknown-shooter ambushes and stand-off releases outside known rings, on top of version 9's rules. Version 9 was for protocol 80: AI helicopters keep out of known threat rings they planned through, on top of version 8's rules. Version 8 was for protocol 79: the AI strike's early retarget and 5 second release commitment, on top of version 7's rules. Version 7 was for protocol 78: the Quick Mission situation (advantage and disadvantage starts) and the fixed distance table, on top of version 6's rules. Version 6 was for protocol 77: the chaff multiplier doubled to 2.60, on top of version 5's rules. Version 5 was for protocol 76: AI countermeasure pair spacing, the chaff buff, range-cue regions in the shared prediction service and new motor fits for three stores, on top of version 4's rules. Version 4 was for protocol 75: the energy model for guided ordnance (thrust, mass, drag, lift-limited turning, class control budgets, post-burn defeat, physical decoys and the shared prediction service), even paired store loading, the reworked AI missile defense, bridge grounding and Quick Mission placement and seed retry, on top of version 3's rules. Version 3 was for protocol 74: tanks against aircraft (a 20 degree
+`SIMULATION_VERSION` is 12 for protocol 84: surface-to-air detection (SAM-1), the bomber batch A weapon bays (a magazine grid, bay doors that gate the release and the open-bay signature) and the fuel cap at the maximum take-off weight, on top of version 11's rules. Version 11 was for protocol 82 (protocol 83 only widened the aircraft identity): hidden shoulder-fired SAM teams and the helicopter move-ahead ambush, on top of version 10's rules. Version 10 was for protocol 81: helicopter threat rings from real launch reach, flight-time advance, unknown-shooter ambushes and stand-off releases outside known rings, on top of version 9's rules. Version 9 was for protocol 80: AI helicopters keep out of known threat rings they planned through, on top of version 8's rules. Version 8 was for protocol 79: the AI strike's early retarget and 5 second release commitment, on top of version 7's rules. Version 7 was for protocol 78: the Quick Mission situation (advantage and disadvantage starts) and the fixed distance table, on top of version 6's rules. Version 6 was for protocol 77: the chaff multiplier doubled to 2.60, on top of version 5's rules. Version 5 was for protocol 76: AI countermeasure pair spacing, the chaff buff, range-cue regions in the shared prediction service and new motor fits for three stores, on top of version 4's rules. Version 4 was for protocol 75: the energy model for guided ordnance (thrust, mass, drag, lift-limited turning, class control budgets, post-burn defeat, physical decoys and the shared prediction service), even paired store loading, the reworked AI missile defense, bridge grounding and Quick Mission placement and seed retry, on top of version 3's rules. Version 3 was for protocol 74: tanks against aircraft (a 20 degree
 gun ceiling, a lay and wider aim) and the host migration resume fixes, on top of
 version 2's cumulative mission accounting, its checkpoint state and revival
 member retention. Raise it and the network protocol whenever

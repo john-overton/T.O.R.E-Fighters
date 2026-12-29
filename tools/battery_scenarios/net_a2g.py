@@ -194,19 +194,25 @@ COCKPIT = re.compile(
 )
 
 
-def handback_problems(strike: str, watch: str, back: str) -> list[str]:
+def handback_problems(
+    strike: str, watch: str, back: str, weapon: str = "MK82.JT", same_station: bool = True
+) -> list[str]:
     """What the three bots printed against `net-ai-strike-handback`'s rules: the pass set up, the AI's release
     seen from plane 1, and the rejoined cockpit as left with fewer bombs."""
     problems: list[str] = []
     set_up = STRIKE_SET.search(strike)
     if set_up is None:
         return ["the Strike bot never set up its pass (no `strike set` line)"]
-    if re.search(r"^Stay: a2g: saw MK82\.JT \d+ from plane 0 ", watch, re.M) is None:
-        problems.append("Stay never saw a Mk 82 leave plane 0: the AI did not continue the pass")
+    if re.search(rf"^Stay: a2g: saw {re.escape(weapon)} \d+ from plane 0 ", watch, re.M) is None:
+        problems.append(f"Stay never saw a {weapon} leave plane 0: the AI did not continue the pass")
     found = [m.groupdict() for m in COCKPIT.finditer(back)]
     if not found:
         return problems + ["the rejoined game never read its cockpit (no `cockpit` line)"]
     first = found[0]
+    # A B-2's ripple hands the selection to its other bay after a release, and a bay holds 32: the
+    # rejoined cockpit then reads the other station at full count (BMB-AI).
+    if not same_station:
+        return problems
     if first["station"] != set_up["station"]:
         problems.append(f"the rejoined cockpit has station {first['station']}, the human left {set_up['station']}")
     if first["mode"] != "LVL":
@@ -220,14 +226,17 @@ def handback_problems(strike: str, watch: str, back: str) -> list[str]:
     return problems
 
 
-def drive_strike_handback(d: Drive) -> None:
-    """A bomber's game dropped mid-pass: the AI finishes the pass, the game rejoins and finds its cockpit."""
+def drive_strike_handback(
+    d: Drive, mission: str = STRIKE_MISSION, load: str = "MK82.JT", doors: bool = False
+) -> None:
+    """A bomber's game dropped mid-pass: the AI finishes the pass, the game rejoins and finds its cockpit. With
+    `doors` (a bay aircraft) the other client also sees the AI's bay doors open for the release (BMB-AI)."""
     port = d.port()
-    server = start_server(d, port, STRIKE_MISSION, king="first-player", loadouts="any")
+    server = start_server(d, port, mission, king="first-player", loadouts="any")
     token_file = d.work / "strike.token"
     # Strike wears the crown and its start waits for both players, so its Cheat loading goes with its ready.
     strike = start_bots(
-        d, port, "strike", 120, "--callsign", "Strike", "--slot", "0", "--a2g", "strike", "--load", "MK82.JT",
+        d, port, "strike", 120, "--callsign", "Strike", "--slot", "0", "--a2g", "strike", "--load", load,
         "--token-file", str(token_file), "--king", "loadouts=any", "--players", "2",
     )
     if not server.wait_for(r"Strike wears the crown", 60):
@@ -237,8 +246,8 @@ def drive_strike_handback(d: Drive) -> None:
         raise DriveError("the Strike bot never set up its pass")
     # On a straight line at the target before the drop.
     d.sleep(8)
-    if re.search(r"^Stay: a2g: saw MK82\.JT \d+ from plane 0 ", stay.text(), re.M):
-        d.problem("a Mk 82 left plane 0 before the drop")
+    if re.search(rf"^Stay: a2g: saw {re.escape(load)} \d+ from plane 0 ", stay.text(), re.M):
+        d.problem(f"a {load} left plane 0 before the drop")
     d.log("killing Strike (SIGKILL)")
     strike.stopped = True
     strike.popen.kill()
@@ -247,7 +256,7 @@ def drive_strike_handback(d: Drive) -> None:
         d.problem("the server did not keep plane 0 for the dropped Strike")
     # The pass the human set up, or the re-attack after it (the level run's cue does not always come
     # inside the gate on the first pass from the human's line).
-    if not stay.wait_for(r"^Stay: a2g: saw MK82\.JT \d+ from plane 0 ", 240):
+    if not stay.wait_for(rf"^Stay: a2g: saw {re.escape(load)} \d+ from plane 0 ", 240):
         d.problem("the AI never released on the human's target")
     d.sleep(15)
     back = d.start(
@@ -264,8 +273,11 @@ def drive_strike_handback(d: Drive) -> None:
     server.finish(40, 0)
     for bot in (stay, back):
         bot.forbid(NET_BAD, "a network problem")
-    for problem in handback_problems(strike.text(), stay.text(), back.text()):
+    for problem in handback_problems(strike.text(), stay.text(), back.text(), load, same_station=not doors):
         d.problem(problem)
+    if doors:
+        for problem in doors_problems(stay.text(), "Stay", 0, "the AI bomber"):
+            d.problem(problem)
     log_must(
         d,
         server_log(d),
@@ -278,6 +290,84 @@ def drive_strike_handback(d: Drive) -> None:
 STORES_MISSION = STRIKE_MISSION.replace(
     "wing friendly 1 F16C.PT 2 average\n", "wing friendly 1 F16C.PT 2 average\nwing enemy 1 MIG29.PT 2 average\n"
 ).replace("cheats easy-targeting\n", "cheats easy-targeting damage=invulnerable\n")
+
+# B2-9: the same two-player stores mission with both players in B-2s (one wing of two), so each client
+# must draw the other's bay stores (a gridded magazine: 32 Mk 82 a bay) and see them leave.
+B2_STORES_MISSION = STORES_MISSION.replace("wing friendly 1 F16C.PT 2 average\n", "wing friendly 1 B2.PT 2 average\n")
+
+# BMB-AI (2026-11-16): the same two-player stores mission with both players in F-117s, bomb-only jets
+# whose bomb is a GBU-27 (`tore-bot --a2g bomb` takes the first bomb of its load, not the Mk 82 by
+# name). Each client must see the other's bay doors open for the release.
+F117_STORES_MISSION = STORES_MISSION.replace("wing friendly 1 F16C.PT 2 average\n", "wing friendly 1 F117.PT 2 average\n")
+# B52-9 (2026-11-16): the same mission with both players in B-52s. `tore-bot --load` hangs each store on the first
+# station after the others that takes it, two of each: `AGM84E.JT,MK82.JT` puts two Harpoons on the wing pylons
+# (row 7, station 1) and two Mk 82 in the forward bay row (station 2), and `--a2g bomb` takes the first bomb, the
+# Mk 82 (a Harpoon is not on the bomb equation). The watching client must draw the pylon Harpoons and the bay
+# stores, and see a Mk 82 leave with the bay doors open.
+B52_STORES_MISSION = STORES_MISSION.replace("wing friendly 1 F16C.PT 2 average\n", "wing friendly 1 B52.PT 2 average\n")
+# The stores round with both players in B-1Bs (B1B-9): the Bomber's `--load MK82.JT` puts Mk 82 on the first bay row (an
+# unguided store is the first bomb), the other bay rows keep the default seven-packs, and the watching client must draw
+# the bay stores, see a Mk 82 leave and see the bay doors open for it.
+B1B_STORES_MISSION = STORES_MISSION.replace("wing friendly 1 F16C.PT 2 average\n", "wing friendly 1 B1.PT 2 average\n")
+# T160-9 (2026-11-16): the same mission with both players in Tu-160s. `tore-bot --load MK82.JT` hangs two Mk 82 in the
+# forward bay row (station 0, the default load's row; the pylon-less Tu-160 has bay rows only), and `--a2g bomb` takes
+# the Mk 82. The watching client must draw the bay stores (a gridded magazine) and see a Mk 82 leave with the bomber's
+# bay doors open.
+TU160_STORES_MISSION = STORES_MISSION.replace("wing friendly 1 F16C.PT 2 average\n", "wing friendly 1 TU160.PT 2 average\n")
+# F111-9 (2026-11-16): the same mission with both players in F-111Fs. `tore-bot --load` hangs each store on the first
+# station after the others that takes it, two of each, in the station order: the four wing rows (5 to 8), then the bay,
+# then the rails. Four Harpoons (`AGM84E.JT`, a surface missile that is not on the bomb equation) fill the wing rows
+# (the outer pair carrying them holds the wing at 26 degrees), so the Mk 82 after them takes the bay row, and
+# `--a2g bomb` (the first bomb station with a round) takes it from there: the watching client must draw the Harpoons
+# on the pylons, see the Mk 82 leave the bay and see the bay doors open for it.
+F111_STORES_MISSION = STORES_MISSION.replace("wing friendly 1 F16C.PT 2 average\n", "wing friendly 1 F111.PT 2 average\n")
+F111_LOAD = "AGM84E.JT,AGM84E.JT,AGM84E.JT,AGM84E.JT,MK82.JT"
+# T26-9 (2026-11-16): the same mission with both players in Tu-26s. `tore-bot --load` hangs each store on the first
+# station after the others that takes it, two of each: the Tu-26's stations run gun, intake pair (row 6), inner
+# glove (7), outer glove (8), belly bay (5), and every pylon row takes the Mk 82, so `AS16.JT,MK82.JT` would hang
+# the bomb on the inner glove with the doors shut. `AS16.JT,AS16.JT,AS16.JT,MK82.JT` fills the three pylon rows
+# with AS-16 first and leaves the bay for the two Mk 82; `--a2g bomb` takes the first bomb, the Mk 82. The
+# watching client must draw the pylon and bay stores, and see a Mk 82 leave the bay with the belly doors open.
+TU26_STORES_MISSION = STORES_MISSION.replace("wing friendly 1 F16C.PT 2 average\n", "wing friendly 1 TU26.PT 2 average\n")
+# T95-9 (2026-11-16): the same mission with both players in Tu-95s. The bay row (row 7, station 1) is the only
+# station that takes a Mk 82 (the wing beams carry the AS-16 only), so `tore-bot --load MK82.JT` hangs two
+# Mk 82 in the belly bay, and `--a2g bomb` takes it. The watching client must draw the bay stores and see a Mk 82
+# leave with the bay doors open.
+TU95_STORES_MISSION = STORES_MISSION.replace("wing friendly 1 F16C.PT 2 average\n", "wing friendly 1 TU95.PT 2 average\n")
+# SU34-9 (2026-11-16): the same mission with both players in Su-34s, a jet with no bay: its stores hang on the
+# fuselage and wing rows and the tip rails, so the watching client has no doors to see, only stores to draw and
+# see leave. `tore-bot --load MK82.JT` hangs the Mk 82 on the first station that takes it and `--a2g bomb` takes
+# the first bomb, so a Mk 82 must leave the bomber's pylon on the watcher's screen.
+SU34_STORES_MISSION = STORES_MISSION.replace("wing friendly 1 F16C.PT 2 average\n", "wing friendly 1 SU34.PT 2 average\n")
+# The strike handback with a B-2 (the F-117 has no radar to set up a pass with), airborne at 20,000 ft so the heavy needs no climb to its release floor: the human's pass is
+# continued by the AI, whose bay doors must open for the release and be seen to open from the other client.
+B2_STRIKE_MISSION = STRIKE_MISSION.replace(
+    "wing friendly 1 F16C.PT 2 average\n", "wing friendly 1 B2.PT 2 average\n"
+).replace("start airborne 5000\n", "start airborne 20000\n")
+
+DOORS_LINE = re.compile(r"^(?P<name>\w+): bay doors \[(?P<doors>[\d.= ]*)\]$", re.M)
+
+
+def last_doors(text: str) -> dict[str, dict[int, float]]:
+    """Each bot's last `bay doors [ID=WIDEST ...]` line (BMB-AI), by callsign: the widest each other aircraft's
+    doors stood open on that bot's screen, 0 to 1."""
+    found: dict[str, dict[int, float]] = {}
+    for m in DOORS_LINE.finditer(text):
+        found[m.group("name")] = {
+            int(k): float(v) for k, v in (pair.split("=") for pair in m.group("doors").split())
+        }
+    return found
+
+
+def doors_problems(text: str, watcher: str, plane: int, who: str) -> list[str]:
+    """`watcher` saw `plane`'s (`who`) bay doors open wide (0.95 or more) on its screen."""
+    seen = last_doors(text).get(watcher)
+    if seen is None:
+        return [f"{watcher} printed no bay doors line"]
+    if seen.get(plane, 0.0) < 0.95:
+        return [f"{watcher} saw {who}'s (plane {plane}) bay doors open at most {seen.get(plane, 0.0):.2f}, want 0.95 or more"]
+    return []
+
 
 STORES_LINE = re.compile(
     r"^(?P<name>\w+): stores: told (?P<told>\d+), bytes (?P<bytes>\d+), largest (?P<largest>\d+), "
@@ -318,12 +408,23 @@ def stores_problems(text: str, players: tuple[int, ...]) -> list[str]:
     return problems
 
 
-def drive_stores(d: Drive) -> None:
-    """Another player's and an AI's stores empty on a client's screen as they release (protocol 27)."""
+def drive_strike_handback_b2(d: Drive) -> None:
+    """`net-ai-strike-handback` with a B-2 (BMB-AI): the human's Mk 82 pass is finished by the AI, which opens
+    the bay doors for the release, and the other client sees the doors open on the AI's plane."""
+    drive_strike_handback(d, B2_STRIKE_MISSION, "MK82.JT", doors=True)
+
+
+def drive_stores(d: Drive, mission: str = STORES_MISSION, load: str = "MK82.JT", doors: bool = False,
+                 bomb: str | None = None, no_doors: bool = False) -> None:
+    """Another player's and an AI's stores empty on a client's screen as they release (protocol 27). With
+    `doors` (a bay aircraft) the watching client also sees the bomber's bay doors open (BMB-AI). `bomb` is the
+    store the watcher must see leave when it is not the whole `load` (a comma list of stores). `no_doors` (an
+    aircraft with no bay, SU34-9) has the watcher see no bay door open on any aircraft."""
+    bomb = bomb or load
     port = d.port()
-    server = start_server(d, port, STORES_MISSION, king="first-player", loadouts="any")
+    server = start_server(d, port, mission, king="first-player", loadouts="any")
     bomber = start_bots(
-        d, port, "bomber", 120, "--callsign", "Bomber", "--slot", "0", "--a2g", "bomb", "--load", "MK82.JT",
+        d, port, "bomber", 120, "--callsign", "Bomber", "--slot", "0", "--a2g", "bomb", "--load", load,
         "--king", "loadouts=any", "--players", "2",
     )
     if not server.wait_for(r"Bomber wears the crown", 60):
@@ -335,12 +436,74 @@ def drive_stores(d: Drive) -> None:
     server.finish(40, 0)
     bomber.expect(r"^Bomber: seat \d+, plane 0, at tick \d+$", "plane 0")
     watch.expect(r"^Watch: seat \d+, plane 1, at tick \d+$", "plane 1")
-    watch.expect(r"^Watch: a2g: saw MK82\.JT \d+ from plane 0 ", "a Mk 82 leaving plane 0")
+    watch.expect(rf"^Watch: a2g: saw {re.escape(bomb)} \d+ from plane 0 ", f"a {bomb} leaving plane 0")
     for bot in (bomber, watch):
         bot.forbid(NET_BAD, "a network problem")
     for problem in stores_problems(bomber.text() + watch.text(), (0, 1)):
         d.problem(problem)
+    if doors:
+        for problem in doors_problems(watch.text(), "Watch", 0, "the Bomber"):
+            d.problem(problem)
+    if no_doors:
+        opened = {k: v for k, v in last_doors(watch.text()).get("Watch", {}).items() if v > 0.05}
+        if opened:
+            d.problem(f"Watch saw bay doors open on a jet with no bay: {opened}")
     log_must(d, server_log(d), r"joined as Bomber", r"joined as Watch", forbid=r"protocol error|bad packets|\bfault\b")
+
+
+def drive_stores_f117(d: Drive) -> None:
+    """`net-a2g-stores` with both players in F-117s (BMB-AI): `tore-bot --a2g bomb` takes the first bomb of its
+    load, the GBU-27, so a bomb-only jet bombs over the wire, and the watching client sees the bomber's bay
+    doors open for each release."""
+    drive_stores(d, F117_STORES_MISSION, "PAVEWA3.JT", doors=True)
+
+
+def drive_stores_b2(d: Drive) -> None:
+    """`net-a2g-stores` with both players in B-2s: the same Mk 82 leaves the bomber's left bay on the watcher's
+    screen, and the AI's stores still empty."""
+    drive_stores(d, B2_STORES_MISSION)
+
+
+def drive_stores_b52(d: Drive) -> None:
+    """`net-a2g-stores` with both players in B-52s (B52-9): a Mk 82 leaves the bomber's bay on the watcher's
+    screen, the watcher sees the bomber's bay doors open for it, and the AI's stores still empty."""
+    drive_stores(d, B52_STORES_MISSION, "AGM84E.JT,MK82.JT", doors=True, bomb="MK82.JT")
+
+
+def drive_stores_b1b(d: Drive) -> None:
+    """`net-a2g-stores` with both players in B-1Bs (B1B-9): a Mk 82 leaves the bomber's bay on the watcher's
+    screen, the watcher sees the bomber's bay doors open for it, and the AI's stores still empty."""
+    drive_stores(d, B1B_STORES_MISSION, "MK82.JT", doors=True)
+
+
+def drive_stores_tu160(d: Drive) -> None:
+    """`net-a2g-stores` with both players in Tu-160s (T160-9): a Mk 82 leaves the bomber's forward bay row on the
+    watcher's screen, the watcher sees the bomber's bay doors open for it, and the AI's stores still empty."""
+    drive_stores(d, TU160_STORES_MISSION, "MK82.JT", doors=True)
+
+
+def drive_stores_f111(d: Drive) -> None:
+    """`net-a2g-stores` with both players in F-111Fs (F111-9): a Mk 82 leaves the bomber's bay on the watcher's
+    screen, the watcher sees the bomber's bay doors open for it, and the AI's stores still empty."""
+    drive_stores(d, F111_STORES_MISSION, F111_LOAD, doors=True, bomb="MK82.JT")
+
+
+def drive_stores_tu26(d: Drive) -> None:
+    """`net-a2g-stores` with both players in Tu-26s (T26-9): a Mk 82 leaves the bomber's belly bay or glove row on
+    the watcher's screen, the watcher sees the stores empty, and the AI's stores still empty."""
+    drive_stores(d, TU26_STORES_MISSION, "AS16.JT,AS16.JT,AS16.JT,MK82.JT", doors=True, bomb="MK82.JT")
+
+
+def drive_stores_tu95(d: Drive) -> None:
+    """`net-a2g-stores` with both players in Tu-95s (T95-9): a Mk 82 leaves the bomber's belly bay on the
+    watcher's screen, the watcher sees the bomber's bay doors open for it, and the AI's stores still empty."""
+    drive_stores(d, TU95_STORES_MISSION, "MK82.JT", doors=True)
+
+
+def drive_stores_su34(d: Drive) -> None:
+    """`net-a2g-stores` with both players in Su-34s (SU34-9): a Mk 82 leaves the bomber's pylon on the watcher's
+    screen, the AI's stores still empty, and no bay door is drawn open (the Su-34 has no bay)."""
+    drive_stores(d, SU34_STORES_MISSION, "MK82.JT", no_doors=True)
 
 
 def scenarios() -> list[Scenario]:
@@ -355,5 +518,45 @@ def scenarios() -> list[Scenario]:
         ),
         Scenario(
             name="net-a2g-stores", lane="net", args=[], driver=drive_stores, uses=("server", "bot"), timeout=420,
+        ),
+        Scenario(
+            name="net-a2g-stores-b2", lane="net", args=[], driver=drive_stores_b2, uses=("server", "bot"),
+            timeout=420,
+        ),
+        Scenario(
+            name="net-a2g-stores-b52", lane="net", args=[], driver=drive_stores_b52, uses=("server", "bot"),
+            timeout=420,
+        ),
+        Scenario(
+            name="net-a2g-stores-b1b", lane="net", args=[], driver=drive_stores_b1b, uses=("server", "bot"),
+            timeout=420,
+        ),
+        Scenario(
+            name="net-a2g-stores-tu160", lane="net", args=[], driver=drive_stores_tu160, uses=("server", "bot"),
+            timeout=420,
+        ),
+        Scenario(
+            name="net-a2g-stores-f111", lane="net", args=[], driver=drive_stores_f111, uses=("server", "bot"),
+            timeout=420,
+        ),
+        Scenario(
+            name="net-a2g-stores-tu26", lane="net", args=[], driver=drive_stores_tu26, uses=("server", "bot"),
+            timeout=420,
+        ),
+        Scenario(
+            name="net-a2g-stores-tu95", lane="net", args=[], driver=drive_stores_tu95, uses=("server", "bot"),
+            timeout=420,
+        ),
+        Scenario(
+            name="net-a2g-stores-su34", lane="net", args=[], driver=drive_stores_su34, uses=("server", "bot"),
+            timeout=420,
+        ),
+        Scenario(
+            name="net-a2g-stores-f117", lane="net", args=[], driver=drive_stores_f117, uses=("server", "bot"),
+            timeout=420,
+        ),
+        Scenario(
+            name="net-ai-strike-handback-b2", lane="net", args=[], driver=drive_strike_handback_b2,
+            uses=("server", "bot"), timeout=900,
         ),
     ]

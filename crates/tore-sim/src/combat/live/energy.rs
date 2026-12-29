@@ -592,6 +592,7 @@ mod tests {
             alive: true,
             body_present: true,
             controls: Default::default(),
+            deployed: Default::default(),
         };
         let point = [0., 0., 3000. / FT];
         let observed = seeker::Observation {
@@ -650,6 +651,7 @@ mod tests {
             alive: true,
             body_present: true,
             controls: Default::default(),
+            deployed: Default::default(),
         };
         let observed = seeker::Observation {
             id: 42,
@@ -808,6 +810,7 @@ mod tests {
                 alive: true,
                 body_present: true,
                 controls: Default::default(),
+                deployed: Default::default(),
             };
             let input = [OwnshipInput {
                 aircraft: 0,

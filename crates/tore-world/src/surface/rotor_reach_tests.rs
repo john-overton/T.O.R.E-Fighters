@@ -3,9 +3,11 @@
 //! 2026-10-29). A synthetic shoulder-launched missile with the retail
 //! record's layout; no retail data.
 use super::*;
+use crate::surface::UnitId;
 use tore_formats::weapons::{
     Burst, Damage, Effects, Guidance, Movement, Seeker as SeekerRecord, Weapon, Zone,
 };
+use tore_sim::combat::live::Side;
 
 fn zone(min_range: i32, max_range: i32, min_altitude: i32, max_altitude: i32) -> Zone {
     Zone {
@@ -215,4 +217,53 @@ fn a_store_with_no_motor_has_no_energy_reach() {
     let mut weapon = launcher(2);
     weapon.record.movement.fuel_t = weapon.record.movement.ignite_t;
     assert_eq!(RotorReach::default().reach_ft(&weapon, 0., [0.; 3]), None);
+}
+
+fn arms_of(weapons: Vec<WeaponArms>) -> super::fire::Arms {
+    super::fire::Arms {
+        unit: UnitId(0x5000_0001),
+        position: [0.; 3],
+        heading: 0.,
+        skill: 0,
+        side: Side(2),
+        react: 0,
+        search_limit: None,
+        ship: false,
+        weapons,
+        radar: None,
+        battery: None,
+        loads: Vec::new(),
+        npc: [40, 144, 60, 32_767],
+        team: false,
+    }
+}
+
+#[test]
+fn a_units_radar_band_is_its_radar_missiles_search_range_and_nothing_for_an_infrared_one() {
+    // SAM-3 (2026-11-16): the AI's threat ring shrinks only for a radar
+    // weapon, by the record's search range against a signature-100 aircraft.
+    let arc = MountArc {
+        index: 0,
+        rest: [0., 0.],
+        limit: [0., 0.],
+        offset: [0., 6., 0.],
+        barrel: None,
+    };
+    let infrared = launcher(0);
+    assert!(infrared.radar.is_none());
+    let mut record = manpad();
+    record.seeker.signature = 3;
+    record.seeker.zones[0].maximum_range = 60_000;
+    let radar = WeaponArms::missile(record, arc, 0, [40, 144, 60, 32_767], false).unwrap();
+    assert!(radar.radar.is_some());
+    assert_eq!(arms_of(vec![radar.clone()]).radar_band_ft(true), 60_000.);
+    // An infrared missile (and a mixed load) has none: stealth does nothing.
+    assert_eq!(arms_of(vec![infrared.clone()]).radar_band_ft(true), 0.);
+    assert_eq!(
+        arms_of(vec![radar.clone(), infrared]).radar_band_ft(true),
+        0.
+    );
+    // No gun, no band; and a missile unit has no gun band.
+    assert_eq!(arms_of(vec![radar]).radar_band_ft(false), 0.);
+    assert_eq!(arms_of(Vec::new()).radar_band_ft(true), 0.);
 }

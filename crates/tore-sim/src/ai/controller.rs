@@ -82,10 +82,12 @@ const ACE_SEARCH_LIMIT_TICKS: u64 = 120 * 120;
 
 /// The behavior family an actor belongs to.
 ///
-/// All twelve ported aircraft bind to the fighter/strike family
-/// (AI experience spec, "Currently ported aircraft"). The other retail
-/// families are recorded there and are not implemented, so constructing one is
-/// an explicit error rather than a silent substitution of fighter behavior.
+/// Two families are built: fighter/strike and, since 2026-12-19, the bomber
+/// pilot ([`super::bomber`], docs/spec/ai.md "B21"). The other retail
+/// families are recorded in the AI experience spec and are not implemented,
+/// so constructing one is an explicit error rather than a silent substitution
+/// of fighter behavior. The host picks the family from the aircraft record's
+/// behaviour script ([`Self::of_script`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BehaviorFamily {
     FighterStrike,
@@ -96,6 +98,27 @@ pub enum BehaviorFamily {
     LargeAircraft,
     Airliner,
     Moth,
+}
+
+impl BehaviorFamily {
+    /// The family an aircraft flies, from the AI script its record binds
+    /// (the NPC block's `ctName`): the compiled `B.AI`, `b.BI`, gives the
+    /// bomber pilot, as retail binds it (the B-2, B-52, Tu-160, Tu-26 and
+    /// Tu-95). Every other script, or none, keeps the fighter/strike family,
+    /// as before: T.O.R.E has no pilot of their own for the helicopter,
+    /// AC-130, F-117, transport, airliner and MOTH scripts yet (their
+    /// strike behaviour comes from the bombing class, docs/spec/ai-strike.md).
+    pub fn of_script(script: Option<&str>) -> Self {
+        match script {
+            Some(name) if name.eq_ignore_ascii_case("b.BI") => Self::Bomber,
+            _ => Self::FighterStrike,
+        }
+    }
+
+    /// [`Self::of_script`] of an imported record.
+    pub fn of_aircraft(aircraft: &tore_formats::aircraft::Aircraft) -> Self {
+        Self::of_script(aircraft.ai_script.as_deref())
+    }
 }
 
 /// The actor's mission role, kept separate from its family and its capability.
@@ -179,6 +202,10 @@ pub struct OwnState {
     pub time_home_s: Option<f64>,
     pub internal_fuel_lbs: f64,
     pub radar_emitting: bool,
+    /// How far open its bay doors are, 0 shut to 1 open (BMB-AI,
+    /// 2026-11-16); 1 for an aircraft with no bay, so a store there never
+    /// waits for doors.
+    pub bay_doors: f64,
     /// The aircraft is a helicopter or the V-22 flown through the rotor
     /// adapter (slice H3): its flight home is planned and flown at
     /// [`route::rotorcraft_cruise_speed`], and its fuel states use
@@ -308,6 +335,11 @@ pub struct LeaderView {
     pub on_ground: bool,
 }
 
+/// Fitted (BMB-AI, 2026-11-16): the AI starts opening its bay doors this many
+/// quarter seconds before a missile or store in the bay is due to leave:
+/// 6, a second and a half, for the doors' second of travel and a margin.
+pub const BAY_LEAD_QUARTERS: u64 = 6;
+
 /// One carried store, as the weapon service sees it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StationView {
@@ -332,6 +364,11 @@ pub struct StationView {
     pub requires_sensor: bool,
     pub employment_zone: Option<tore_formats::weapons::Zone>,
     pub mount: [f64; 3],
+    /// The mount's rest direction and arcs ([`crate::combat::slew`]): the
+    /// nose line unless this is a slewed gun (the B-52's tail gun).
+    pub slew: crate::combat::slew::Slew,
+    /// The store hangs in a weapon bay behind doors ([`super::mission::StationSpec::bay`]).
+    pub bay: bool,
     pub damage_vs_category: f64,
     /// Nominal store speed, for the fitted lead prediction.
     pub store_speed: ScalarSpeed,
@@ -342,10 +379,15 @@ pub struct StationView {
 
 /// Mount-relative geometry of one store against one target.
 struct MountGeometry {
+    /// The mount's own frame (the aircraft's for every store but a slewed
+    /// gun).
     basis: crate::attitude::Basis,
     origin: [f64; 3],
     range: f64,
     error: f64,
+    /// Whether the target is inside a slewed gun's arcs (always true for
+    /// any other store).
+    in_arc: bool,
 }
 
 impl StationView {
@@ -363,6 +405,10 @@ impl StationView {
         });
         let delta = crate::combat::missiles::sub(target.position, origin);
         let range = crate::combat::missiles::length(delta);
+        // A slewed gun (the B-52's tail gun) measures from its own rest
+        // direction; every other store from the nose, as it always did.
+        let body = basis;
+        let basis = self.slew.basis(body);
         let forward = crate::attitude::dot(delta, basis.forward);
         let right = crate::attitude::dot(delta, basis.right);
         let up = crate::attitude::dot(delta, basis.up);
@@ -376,6 +422,7 @@ impl StationView {
             origin,
             range,
             error,
+            in_arc: !self.slew.is_slewed() || self.slew.contains(body, delta),
         }
     }
 
@@ -419,11 +466,14 @@ impl StationView {
             origin,
             range,
             error,
+            in_arc,
+            ..
         } = self.mount_geometry(own, target);
         let permitted = self.energy_target.is_none_or(|id| id == Some(target.id))
             && self.infrared_fit(origin, target)
             && range >= self.minimum_range_ft
             && self.maximum_range_ft.is_none_or(|max| range <= max)
+            && in_arc
             && self.employment_limit_deg.is_none_or(|limit| error <= limit)
             && self.employment_zone.is_none_or(|zone| {
                 crate::combat::missiles::geometry(&zone, origin, basis, target.position, None)
@@ -444,6 +494,8 @@ impl StationView {
             origin,
             range,
             error,
+            in_arc,
+            ..
         } = self.mount_geometry(own, target);
         EmploymentCheck {
             range_ft: range,
@@ -451,7 +503,8 @@ impl StationView {
             below_minimum_range: !(range >= self.minimum_range_ft),
             beyond_maximum_range: self.energy_target.is_some_and(|id| id != Some(target.id))
                 || !self.maximum_range_ft.is_none_or(|max| range <= max),
-            beyond_angle_limit: !self.employment_limit_deg.is_none_or(|limit| error <= limit),
+            beyond_angle_limit: !in_arc
+                || !self.employment_limit_deg.is_none_or(|limit| error <= limit),
             outside_zone: !self.infrared_fit(origin, target)
                 || !self.employment_zone.is_none_or(|zone| {
                     crate::combat::missiles::geometry(&zone, origin, basis, target.position, None)
@@ -783,6 +836,10 @@ pub struct Controller {
     gun_views: Vec<super::gunnery::View>,
     gun_cycles: std::collections::BTreeMap<u8, super::gunnery::Cycle>,
     gun_phase: Option<weapon_service::Phase>,
+    /// The chosen store hangs in a bay and its launch is near: the AI wants
+    /// its doors open (BMB-AI, 2026-11-16). Worked out again every step, so a
+    /// checkpoint leaves it out.
+    bay_demand: bool,
     damage_recovery: bool,
     /// Opinionated (requested by John, 2026-09-29): the mission is over for
     /// this aircraft and it has no runway to land on, so it flies the B48
@@ -837,7 +894,10 @@ pub struct Controller {
     strike: Option<super::strike::Order>,
     /// How the adapter is to fly the strike steer this step flew (slice
     /// ST-T2); the mission takes it right after the step.
-    strike_handling: super::strike::Handling,
+    strike_handling: Option<super::strike::Handling>,
+    /// The bomber pilot's move and the fighter it evades (bomber family
+    /// only; always empty for every other family).
+    bomber: super::bomber::Pilot,
     /// Write-only record of the latest advancing tick. No decision reads it.
     trace: thought::Record<ControllerTrace>,
 }
@@ -989,9 +1049,9 @@ impl Controller {
 
     /// Build a controller for one actor.
     ///
-    /// Only the fighter/strike family is implemented. Any other family is
-    /// rejected rather than served fighter behavior, because the spec records
-    /// the others as separate contracts (B20). A human-controlled actor is
+    /// The fighter/strike and bomber families are implemented. Any other
+    /// family is rejected rather than served fighter behavior, because the
+    /// spec records the others as separate contracts (B20). A human-controlled actor is
     /// rejected too: no AI path may drive one, and the human-control bit is
     /// what exempts an aircraft from the experience G adjustment.
     pub fn new(
@@ -1005,15 +1065,19 @@ impl Controller {
                 "a human-controlled aircraft is never driven by an AI controller",
             ));
         }
-        if profile.family != BehaviorFamily::FighterStrike {
+        if !matches!(
+            profile.family,
+            BehaviorFamily::FighterStrike | BehaviorFamily::Bomber
+        ) {
             return Err(AiError::UnspecifiedRule(
-                "B20 behavior families other than fighter/strike",
+                "B20 behavior families other than fighter/strike and bomber",
             ));
         }
         Ok(Self {
             gun_views: Vec::new(),
             gun_cycles: Default::default(),
             gun_phase: None,
+            bay_demand: false,
             damage_recovery: false,
             mission_complete: false,
             gun_tracking: None,
@@ -1077,7 +1141,8 @@ impl Controller {
             mission_rejoin: None,
             mission_search_bearing: None,
             strike: None,
-            strike_handling: super::strike::Handling::PLAIN,
+            strike_handling: None,
+            bomber: super::bomber::Pilot::default(),
             trace: thought::Record::default(),
         })
     }
@@ -1095,10 +1160,10 @@ impl Controller {
     }
 
     /// How the adapter is to fly this step's motion: a striker's attack
-    /// handling when the step flew its steer, else plain. Taken, so it never
-    /// outlives the step (slice ST-T2).
-    pub fn take_strike_handling(&mut self) -> super::strike::Handling {
-        std::mem::take(&mut self.strike_handling)
+    /// handling when the step flew its steer, else `None` (plain). Taken, so
+    /// it never outlives the step (slice ST-T2).
+    pub fn take_strike_handling(&mut self) -> Option<super::strike::Handling> {
+        self.strike_handling.take()
     }
 
     /// The controller flies a B47 defence (a missile or gunfire) now.
@@ -1177,6 +1242,13 @@ impl Controller {
         self.gun_phase.unwrap_or(self.service.phase())
     }
 
+    /// Whether a missile or store in a bay is about to leave and the doors
+    /// should be open (BMB-AI): the weapon service is firing, or fires within
+    /// [`BAY_LEAD_QUARTERS`] quarter seconds, from a bay station.
+    pub fn bay_demand(&self) -> bool {
+        self.bay_demand
+    }
+
     pub fn set_damage_recovery(&mut self, recovery: bool) {
         self.damage_recovery = recovery;
     }
@@ -1221,7 +1293,7 @@ impl Controller {
     /// reroll a tactic. A tick that goes backwards is invalid input.
     pub fn step(&mut self, frame: &DecisionFrame<'_>) -> Result<IntentBatch> {
         let strike = self.strike.take();
-        self.strike_handling = super::strike::Handling::PLAIN;
+        self.strike_handling = None;
         match self.last_tick {
             Some(last) if frame.tick < last => {
                 return Err(AiError::InvalidInput("controller tick went backwards"));
@@ -1339,6 +1411,22 @@ impl Controller {
         // 6. Motion. An active maneuver runs to its completion rule before a
         //    new tactic is chosen (B13), except when a higher reason restarts
         //    the script.
+        // The bomber pilot (B21) flies below the shared defences, damage
+        // recovery and a striker's pass; any of those ends its move.
+        let bomber_flies = self.profile.family == BehaviorFamily::Bomber
+            && self.defense_motion.is_none()
+            && !self.damage_recovery
+            && strike
+                .filter(|o| !recovering || o.homeward)
+                .and_then(|o| o.steer)
+                .is_none();
+        if !bomber_flies
+            && let Some(m) = self.bomber.maneuver.take()
+            && m.plan.kind == super::bomber::Kind::Break
+        {
+            // An unfinished break gives way; the next launch restarts.
+            self.reason = None;
+        }
         if let Some(defense) = self.defense_motion {
             let id = *self.defense_motion_id.get_or_insert_with(|| {
                 let id = self.next_motion_id;
@@ -1404,9 +1492,14 @@ impl Controller {
             batch.motion = Some(self.resolve(frame, clock, request, None, None, &mut batch)?);
             batch.activity = Some(Activity::ReturningToBase);
             self.trace.0.motion.branch = MotionBranch::DamageRecovery;
-        } else if let Some(steer) = strike.and_then(|o| o.steer).filter(|_| !recovering) {
+        } else if let Some(steer) = strike
+            .filter(|o| !recovering || o.homeward)
+            .and_then(|o| o.steer)
+        {
             // A striker's pass (slice ST-T): the strike owns the motion, so
-            // whatever maneuver was running is dropped.
+            // whatever maneuver was running is dropped. A finished striker's
+            // way home round the rings it knows is flown while it recovers
+            // too (SAM check, 2026-12-27).
             self.active = None;
             self.pursuit = None;
             // The gunship's orbit flies its own bank (slice ST-F); every
@@ -1416,7 +1509,7 @@ impl Controller {
                     Bank::Unconstrained,
                     |deg| Bank::Explicit(deg.round() as i32),
                 );
-            self.strike_handling = steer.handling;
+            self.strike_handling = Some(steer.handling);
             let request = MotionRequest::new(
                 steer.heading_deg.round() as i32,
                 PitchRequest::Explicit(steer.pitch_deg.round() as i32),
@@ -1446,31 +1539,10 @@ impl Controller {
                 heading_deg: steer.heading_deg,
                 pitch_deg: steer.pitch_deg,
             };
+        } else if bomber_flies {
+            self.bomber_motion(frame, clock, reason, recovering, view, &mut batch)?;
         } else if let Some(point) = self.mission_rejoin.filter(|_| !recovering) {
-            let delta = std::array::from_fn::<_, 3, _>(|i| point[i] - frame.own.position[i]);
-            let heading = delta[0].atan2(delta[2]).to_degrees();
-            let pitch = delta[1]
-                .atan2(delta[0].hypot(delta[2]))
-                .to_degrees()
-                .clamp(-20., 20.);
-            let request = MotionRequest::new(
-                heading.round() as i32,
-                PitchRequest::Explicit(pitch.round() as i32),
-                Bank::Unconstrained,
-                SpeedRequest::Corner,
-                Duration::Timed(3),
-            );
-            self.pursuit = None;
-            batch.motion = Some(self.resolve(
-                frame,
-                clock,
-                request,
-                None,
-                None,
-                &mut IntentBatch::default(),
-            )?);
-            batch.activity = Some(Activity::Rejoining);
-            self.trace.0.motion.branch = MotionBranch::MissionRejoin { point };
+            self.rejoin_motion(frame, clock, point, &mut batch)?;
         } else if let Some(bearing) = self
             .mission_search_bearing
             .filter(|_| view.is_none() && !recovering)
@@ -1577,6 +1649,253 @@ impl Controller {
         self.last_batch = batch.clone();
         self.trace.0.pursuit = self.pursuit;
         Ok(batch)
+    }
+
+    /// Fly back toward an escorted aircraft or into the patrol region.
+    fn rejoin_motion(
+        &mut self,
+        frame: &DecisionFrame<'_>,
+        clock: CommandClock,
+        point: [f64; 3],
+        batch: &mut IntentBatch,
+    ) -> Result<()> {
+        let delta = std::array::from_fn::<_, 3, _>(|i| point[i] - frame.own.position[i]);
+        let heading = delta[0].atan2(delta[2]).to_degrees();
+        let pitch = delta[1]
+            .atan2(delta[0].hypot(delta[2]))
+            .to_degrees()
+            .clamp(-20., 20.);
+        let request = MotionRequest::new(
+            heading.round() as i32,
+            PitchRequest::Explicit(pitch.round() as i32),
+            Bank::Unconstrained,
+            SpeedRequest::Corner,
+            Duration::Timed(3),
+        );
+        self.pursuit = None;
+        batch.motion = Some(self.resolve(
+            frame,
+            clock,
+            request,
+            None,
+            None,
+            &mut IntentBatch::default(),
+        )?);
+        batch.activity = Some(Activity::Rejoining);
+        self.trace.0.motion.branch = MotionBranch::MissionRejoin { point };
+        Ok(())
+    }
+
+    /// The bomber pilot (B21, [`super::bomber`]): retail's `B.AI`. It never
+    /// flies at an aircraft: a launch breaks it 90 degrees, a hostile fighter
+    /// close by is evaded, and otherwise it flies as an aircraft with no
+    /// target would (rejoin, formation, its orders, home). The selected
+    /// target is kept for its guns.
+    fn bomber_motion(
+        &mut self,
+        frame: &DecisionFrame<'_>,
+        clock: CommandClock,
+        reason: Option<ScriptReason>,
+        recovering: bool,
+        view: Option<TargetView>,
+        batch: &mut IntentBatch,
+    ) -> Result<()> {
+        use super::bomber::{self, Kind, Maneuver, Threat};
+        let tick = frame.tick;
+        let can_climb = geometry::can_climb(frame.own.speed, &frame.own.limits);
+        let pitch_toward = |position: Option<[f64; 3]>| {
+            let Some(p) = position else { return 0. };
+            let d: [f64; 3] = std::array::from_fn(|i| p[i] - frame.own.position[i]);
+            fitted::engagement_pitch_deg(d[1], d[0].hypot(d[2]), can_climb)
+        };
+        // A launch (a new reason restarts the script) breaks 90 degrees, and
+        // the wing with it.
+        if matches!(
+            reason,
+            Some(ScriptReason::IrLaunch) | Some(ScriptReason::RadarLaunch)
+        ) {
+            let pitch = pitch_toward(view.map(|t| t.position));
+            let (plan, offset) =
+                bomber::missile_break(frame.own.heading_deg, pitch, &mut self.random);
+            batch.wing.push(WingRequest::Break {
+                heading_offset_deg: offset,
+                pitch_deg: pitch.round() as i32,
+            });
+            self.bomber.maneuver = Some(Maneuver {
+                plan,
+                threat: None,
+                leg: 0,
+                leg_started: tick,
+                motion_id: self.take_motion_id(),
+            });
+        }
+        // A wing order's maneuver flies over an evade (never over a break).
+        let ordered = self.active.is_some_and(|a| {
+            a.ordered
+                && match a.intent.completion {
+                    Completion::Deadline(deadline) => !motion::is_expired(deadline, clock),
+                    Completion::Axis(_) => !self.axis_complete(frame, &a.intent),
+                }
+        }) || self.ordered_approach.is_some();
+        if ordered
+            && self
+                .bomber
+                .maneuver
+                .is_some_and(|m| m.plan.kind != Kind::Break)
+        {
+            self.bomber.maneuver = None;
+        }
+        let fighters: Vec<Threat> = frame
+            .targets
+            .iter()
+            .filter(|t| t.valid && t.is_aircraft && t.is_fighter && t.side != self.identity.side)
+            .map(|t| Threat::of(t.id, frame.own.position, t.position, t.heading_deg))
+            .collect();
+        // The running move: its legs in turn; an evade ends early when its
+        // fighter is gone.
+        if let Some(mut m) = self.bomber.maneuver {
+            let leg = m.current();
+            let done = if m.plan.kind == Kind::Break {
+                bomber::angle_between(frame.own.heading_deg, leg.heading_deg)
+                    <= bomber::BREAK_DONE_DEG
+                    || tick.saturating_sub(m.leg_started) >= u64::from(bomber::BREAK_LIMIT_S) * 120
+            } else {
+                motion::is_expired(
+                    motion::deadline_for(
+                        Duration::Timed(leg.seconds),
+                        CommandClock::at_tick(m.leg_started),
+                    )
+                    .expect("timed bomber leg"),
+                    clock,
+                )
+            };
+            let gone = m
+                .threat
+                .is_some_and(|id| !fighters.iter().any(|f| f.id == id));
+            if gone {
+                self.bomber.maneuver = None;
+            } else if done {
+                if m.leg + 1 < m.plan.count {
+                    m.leg += 1;
+                    m.leg_started = tick;
+                    m.motion_id = self.take_motion_id();
+                    self.bomber.maneuver = Some(m);
+                } else {
+                    self.bomber.maneuver = None;
+                    if m.plan.kind == Kind::Break {
+                        // The launch is answered; the next one restarts.
+                        self.reason = None;
+                    }
+                }
+            }
+        }
+        // Choose again: the nearest hostile fighter inside the start range,
+        // else the one already evaded while retail would still evade it.
+        if self.bomber.maneuver.is_none() && !ordered {
+            let nearest = fighters
+                .iter()
+                .filter(|f| f.starts_evade())
+                .min_by(|a, b| a.distance_ft.total_cmp(&b.distance_ft));
+            let kept = self
+                .bomber
+                .threat
+                .and_then(|id| fighters.iter().find(|f| f.id == id && f.perceived()));
+            let threat = nearest.or(kept).copied();
+            self.bomber.threat = threat.map(|t| t.id);
+            if let Some(threat) = threat {
+                let position = frame
+                    .targets
+                    .iter()
+                    .find(|t| t.id == threat.id)
+                    .map(|t| t.position);
+                let own = bomber::Own {
+                    heading_deg: frame.own.heading_deg,
+                    altitude_ft: frame.own.altitude_msl_ft,
+                    speed_fps: frame.own.speed.0,
+                    minimum_fps: frame.own.limits.minimum.0,
+                    engagement_pitch_deg: pitch_toward(position),
+                };
+                let plan = bomber::evade(&own, &threat, self.experience.level, &mut self.random);
+                self.bomber.maneuver = Some(Maneuver {
+                    plan,
+                    threat: Some(threat.id),
+                    leg: 0,
+                    leg_started: tick,
+                    motion_id: self.take_motion_id(),
+                });
+            }
+        }
+        let Some(m) = self.bomber.maneuver else {
+            // Nothing to evade: fly as an aircraft with no target would. The
+            // target stays selected for the guns; the bomber does not fly at
+            // it. A hit is no reason (B21), and a launch was answered above.
+            if let Some(point) = self.mission_rejoin.filter(|_| !recovering) {
+                self.rejoin_motion(frame, clock, point, batch)?;
+            } else {
+                self.motion(frame, clock, reason, recovering, None, None, batch)?;
+            }
+            if batch.activity.is_none() {
+                batch.activity = Some(self.activity(frame, recovering, false));
+            }
+            return Ok(());
+        };
+        // Fly the leg.
+        self.active = None;
+        self.pursuit = None;
+        let leg = m.current();
+        let speed_request = match leg.speed {
+            bomber::Speed::Maximum => SpeedRequest::Maximum,
+            bomber::Speed::Corner => SpeedRequest::Corner,
+        };
+        let seconds = if leg.seconds == 0 { 1 } else { leg.seconds };
+        let request = MotionRequest::new(
+            leg.heading_deg.round() as i32,
+            PitchRequest::Explicit(leg.pitch_deg.round() as i32),
+            Bank::Unconstrained,
+            speed_request,
+            Duration::Timed(seconds),
+        );
+        let started = if leg.seconds == 0 {
+            clock
+        } else {
+            CommandClock::at_tick(m.leg_started)
+        };
+        batch.motion = Some(MotionIntent {
+            id: m.motion_id,
+            request,
+            heading_deg: leg.heading_deg,
+            flight_path_pitch_deg: leg.pitch_deg.clamp(-90., 90.),
+            speed: speed_request.resolve(frame.own.limits)?,
+            bank: Bank::Unconstrained,
+            completion: Completion::Deadline(
+                motion::deadline_for(Duration::Timed(seconds), started).expect("timed bomber leg"),
+            ),
+            steering_point: None,
+            mode: CommandMode::OtherState,
+            formation_flight: false,
+            afterburner: false,
+        });
+        // The pilot's move is the label, whatever a tail gun does: the
+        // gunner's bursts would otherwise flip it every few ticks.
+        batch.activity = Some(if m.plan.kind == Kind::Break {
+            Activity::Defending
+        } else {
+            Activity::Evading
+        });
+        self.trace.0.motion.branch = MotionBranch::Bomber {
+            kind: m.plan.kind,
+            threat: m.threat,
+            leg: m.leg,
+            heading_deg: leg.heading_deg,
+            pitch_deg: leg.pitch_deg,
+        };
+        Ok(())
+    }
+
+    fn take_motion_id(&mut self) -> u64 {
+        let id = self.next_motion_id;
+        self.next_motion_id += 1;
+        id
     }
 
     /// Refresh instantaneous physical state before between-tick commands.
@@ -1749,7 +2068,11 @@ impl Controller {
         for event in &events {
             match event {
                 FrameEvent::Hit => {
-                    highest = Some(highest.map_or(ScriptReason::Hit, |r| r.max(ScriptReason::Hit)));
+                    // `B.AI` does nothing on a hit (docs/spec/ai.md, B21).
+                    if self.profile.family != BehaviorFamily::Bomber {
+                        highest =
+                            Some(highest.map_or(ScriptReason::Hit, |r| r.max(ScriptReason::Hit)));
+                    }
                     self.trace.0.events.hit = true;
                 }
                 FrameEvent::ThreatReported(report) => {
@@ -2026,6 +2349,7 @@ impl Controller {
             Some(_) => weapon_service::TargetClass::Surface,
             None => weapon_service::TargetClass::Air,
         };
+        self.bay_demand = false;
         let mut stations = Vec::new();
         let station = self.choose_station(frame, class, target, batch, &mut stations);
         let chosen_gun = station
@@ -2069,6 +2393,9 @@ impl Controller {
                                 && g.solution.is_some()
                                 && frame.stations.iter().any(|s| {
                                     s.station == g.station
+                                        // A slewed gun swings its own barrel:
+                                        // it never turns the aircraft to lay it.
+                                        && !s.slew.is_slewed()
                                         && target.is_some_and(|t| {
                                             matches!(
                                                 s.verdict(&frame.own, &t, class),
@@ -2203,7 +2530,12 @@ impl Controller {
             } else {
                 LockStatus::Failed
             },
-            path_blocked: target.is_some_and(|t| t.terrain_blocked),
+            // The bay doors in the way count as a blocked path (BMB-AI): the
+            // service holds the shot a tick at a time until they are open.
+            path_blocked: target.is_some_and(|t| t.terrain_blocked)
+                || station.is_some_and(|i| {
+                    frame.stations[i].bay && frame.own.bay_doors < crate::combat::bays::DOORS_READY
+                }),
             pacing: station
                 .map(|s| frame.stations[s].pacing)
                 .unwrap_or(ProjectilePacing {
@@ -2244,6 +2576,19 @@ impl Controller {
             Err(other) => return Err(other),
         };
 
+        // The doors open for a launch that is close (BMB-AI): while the
+        // service fires, or within a second of it.
+        if station.is_some_and(|i| frame.stations[i].bay) {
+            let now = weapon_service::quarter_clock(frame.tick);
+            self.bay_demand = match self.service.phase() {
+                weapon_service::Phase::Fire => true,
+                weapon_service::Phase::Tracking => self
+                    .service
+                    .deadline()
+                    .is_some_and(|due| due <= now + BAY_LEAD_QUARTERS),
+                _ => false,
+            };
+        }
         let mut recorded = outcome;
         if let ServiceOutcome::Fire(mut request) = outcome {
             request.request_id = weapon_service::RequestId(self.next_request_id);
@@ -2448,6 +2793,8 @@ impl Controller {
             && !recovering
             && target.is_none()
             && self.recipient.target_order != Some(wing::TargetOrder::HoldFire)
+            // A bomber never hunts an aircraft (B21).
+            && self.profile.family != BehaviorFamily::Bomber
             && self.search_motion(frame, clock, batch)?
         {
             return Ok(());
@@ -3534,7 +3881,11 @@ impl Controller {
         if !self.identity.is_leader() && frame.wing.leader.is_some() {
             return Activity::Formation;
         }
-        if self.profile.role == MissionRole::AirToAir {
+        // A bomber never searches for aircraft (B21), so it is not shown
+        // searching.
+        if self.profile.role == MissionRole::AirToAir
+            && self.profile.family != BehaviorFamily::Bomber
+        {
             return Activity::Searching;
         }
         Activity::Idle
@@ -3778,6 +4129,7 @@ mod tests {
             alive: true,
             fuel_endurance_s: 3600.0,
             time_home_s: Some(600.0),
+            bay_doors: 1.0,
             rotorcraft: false,
             internal_fuel_lbs: 8000.0,
             radar_emitting: true,
@@ -3835,6 +4187,8 @@ mod tests {
                 targets: vec![enemy(2, [0.0, 20000.0, 8000.0])],
                 events: Vec::new(),
                 stations: vec![StationView {
+                    slew: Default::default(),
+                    bay: false,
                     station: StationId(0),
                     guided: true,
                     capability: StoreCapability::AIR_TO_AIR_MISSILE,
@@ -3894,11 +4248,10 @@ mod tests {
     }
 
     #[test]
-    fn only_the_fighter_strike_family_is_implemented() {
+    fn only_the_fighter_strike_and_bomber_families_are_implemented() {
         for family in [
             BehaviorFamily::F117,
             BehaviorFamily::Helicopter,
-            BehaviorFamily::Bomber,
             BehaviorFamily::AC130,
             BehaviorFamily::LargeAircraft,
             BehaviorFamily::Airliner,
@@ -3919,6 +4272,17 @@ mod tests {
             );
         }
         assert!(Controller::new(identity(), profile(), resolved(Experience::Ace), 1).is_ok());
+        let bomber = BehaviorProfile {
+            family: BehaviorFamily::Bomber,
+            role: MissionRole::AirToAir,
+        };
+        assert!(Controller::new(identity(), bomber, resolved(Experience::Ace), 1).is_ok());
+    }
+
+    /// The bomber pilot through the controller (B21).
+    mod bomber {
+        use super::*;
+        include!("controller_bomber_tests.rs");
     }
 
     #[test]
@@ -3953,6 +4317,42 @@ mod tests {
         assert!(next.motion.unwrap().heading_deg < 0.);
         assert_eq!(first.motion.unwrap().id, next.motion.unwrap().id);
         assert_eq!(random, c.random, "slot tracking must not redraw every tick");
+    }
+
+    #[test]
+    fn a_finished_strikers_way_home_is_flown_while_it_recovers_and_no_other_strike_steer_is() {
+        // SAM check (2026-12-27): with its mission complete (recovering), a
+        // strike steer marked homeward is flown; an ordinary one is not.
+        let order = |homeward: bool| super::super::strike::Order {
+            steer: Some(super::super::strike::Steer::plain(
+                135.,
+                0.,
+                SpeedRequest::Corner,
+                false,
+            )),
+            release: None,
+            activity: Some(Activity::ReturningToBase),
+            homeward,
+        };
+        let mut scene = Scene::new();
+        scene.targets.clear();
+        for (tick, homeward) in [(0, true), (1, false)] {
+            let mut c =
+                Controller::new(identity(), profile(), resolved(Experience::Ace), 7).unwrap();
+            c.set_mission_complete(true);
+            c.set_strike(Some(order(homeward)));
+            let batch = c.step(&scene.frame(tick, own())).unwrap();
+            let flown = matches!(c.trace.0.motion.branch, MotionBranch::Strike { .. });
+            assert_eq!(
+                flown, homeward,
+                "homeward {homeward}: {:?}",
+                c.trace.0.motion.branch
+            );
+            if homeward {
+                assert_eq!(batch.motion.unwrap().heading_deg, 135.);
+                assert_eq!(batch.activity, Some(Activity::ReturningToBase));
+            }
+        }
     }
 
     #[test]
@@ -4209,6 +4609,42 @@ mod tests {
                     .is_empty()
             );
         }
+    }
+
+    /// BMB-AI (2026-11-16): a missile in a bay (the F-22's) leaves only with
+    /// the doors open. The controller asks for them within a second and a half
+    /// of the launch and holds the shot, tick by tick, until they are open; a
+    /// missile on a pylon, and a bay aircraft whose doors are open, fire as
+    /// before.
+    #[test]
+    fn a_missile_in_a_bay_waits_for_the_doors_and_the_controller_asks_for_them() {
+        // The tick of each run's first launch, and whether the doors were
+        // ever asked for before it.
+        let run = |bay: bool, doors: f64| {
+            let mut scene = Scene::new();
+            scene.stations[0].bay = bay;
+            let mut c = controller(Experience::Ace);
+            let mut asked = false;
+            for tick in 0..2400 {
+                let mut state = own();
+                state.bay_doors = doors;
+                let batch = c.step(&scene.frame(tick, state)).unwrap();
+                asked |= c.bay_demand();
+                if !batch.weapons.is_empty() {
+                    return (Some(tick), asked);
+                }
+            }
+            (None, asked)
+        };
+        let (open, open_asked) = run(false, 1.);
+        let (open_bay, open_bay_asked) = run(true, 1.);
+        let (shut_bay, shut_asked) = run(true, 0.);
+        assert!(open.is_some(), "the missile fires with no bay");
+        assert!(!open_asked, "a pylon store never asks for doors");
+        assert_eq!(open_bay, open, "doors already open change nothing");
+        assert!(open_bay_asked, "the doors are asked for as the shot nears");
+        assert_eq!(shut_bay, None, "shut doors hold the shot for good");
+        assert!(shut_asked, "and they are asked for while it waits");
     }
 
     #[test]

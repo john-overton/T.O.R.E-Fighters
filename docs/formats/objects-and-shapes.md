@@ -702,8 +702,10 @@ No branch: the bridge ends (BR1END, BR2END, BR3END, BRDEND), the runways
 (STRIP*, DTSTRP), roads, lots, crops, rocks, flags, trees, the apartment and
 city blocks (APT*, CTYBK*, TWNBK*, CITY1-3), the city groups (CGRP, HGRP,
 SGRP), houses, slums, IND1-2, RES1-2, FCTYB, KING, CASTLE, the HAWK and SA-3
-sites, tents, crates and containers. `CRATER.SH` does not read (native
-re-entry). The generic damaged unit shapes `AAA_A`, `SAM_A`, `TANK_A` and
+sites, tents, crates and containers. `CRATER.SH` reads since OT-1 (2026-11-06):
+its long native prelude resumes on the decal program and projects one face
+([decoded records](#what-the-bounded-reader-accepts)). The generic damaged unit
+shapes `AAA_A`, `SAM_A`, `TANK_A` and
 `VEHI_A` and `DEBRIS.SH` exist but no record names them; units keep the
 `DEST.OT` wreck.
 
@@ -780,8 +782,9 @@ the reviewed byte patterns named here; no imported code runs.
 | `ea` | centre slot, width, height | sprite facing the viewer (`Shape::billboards`) |
 | `12`, `c4`, `38`, `1e`, `00` | relative links | call, transformed call, scope, scope end, return |
 | `48` | relative link | jump, followed by the export and scenery paths only |
+| `dc` | u16 slot count, that many u16 byte slots | positioned face using the current texture and the preceding `e4` corners (CRATER, WAVE) |
 | `bc`, `ca`, `f6`, `42`, `40`, `44`, `ff ff` | | lines, fog, vertex colour, source name, skipped tables |
-| `f0` | x86 envelope | only the reviewed forms below; otherwise the first trampoline is the resume |
+| `f0` | x86 envelope | only the reviewed forms below; otherwise the first trampoline within 512 bytes is the resume |
 
 Texture coordinates count PIC rows up from the bottom row: a face's `v` of 0
 is the last row of the PIC. Reading them top-down puts the Krivak's deck on
@@ -789,6 +792,16 @@ the wrong strip of `_KRIV.PIC` and leaves holes; bottom-up covers every deck
 face. Sprite corners follow the same rule, in the order bottom left, top
 left, top right, bottom right. The game renderer's static path already flips
 `v` this way.
+
+`CRATER.SH` (OT-1, 2026-11-06) is why the fallback bound is 512 bytes. Its `f0`
+prelude computes the crater's picture and corner size from the object record,
+hands control to the main program and resumes 0xb5 bytes after the marker, past
+the old 128-byte bound. The SH program then names `CRATERS.PIC`, writes four `e4`
+corners and closes the square with one `dc` record. The import does not run the
+prelude, so its static pose keeps the file's placeholder 500-unit corners and
+`0xffff` corner columns. Retail draws live craters from the effect sheet
+([explosions](explosions.md#cratersh)); the shape is catalog data for an
+`CRATER.OT` placement.
 
 ### Reviewed f0 envelopes
 
@@ -1407,6 +1420,529 @@ this identity in smooth mode too, following the existing
 [panel contract](../spec/aircraft-animation.md#double-sided-panels). No mesh
 bytes or exported geometry are committed.
 
+## MiG-25 skin review
+
+On 2026-11-07, slice M25-2 checked the flyable `M25.PT` import's skin (media
+identity in [the MiG-25 source review](aircraft-variety.md#mig-25-source-review-m3-2026-11-07)).
+The flyable path draws the reviewed `MIG25.SH`, 320 faces on the runtime state
+path, and the four damage shapes `MIG25_A.SH` to `MIG25_D.SH` with their
+textures `_MIG25_A.PIC` to `_MIG25_D.PIC` load through
+[`DamageArt::load`](../../crates/tore-app/src/damage_art.rs). No damage variant
+is registered for this identity, so a destroyed MiG-25 draws the intact skin
+with regional cuts rather than an A/C body substitution, as the F-104 and the
+other reviewed variety aircraft do; the A/B and C/D shapes stay available to the
+shared debris pieces.
+
+The MiG-25 does **not** need the [MiG-21 stored-normal
+exception](#mig-21-skin-review). Its two coincident up and down plates are exact
+vertex twins with opposite stored normals (`3daa`/`3e4a` and `434c`/`43a2`, the
+outboard wing panels at source Z -1), and the other double-sided panels pair the
+same way (`320f`/`3237`, `325f`/`327d`, `4cd3`/`4cfa`). Smooth mode therefore
+pairs every one of them through the shared
+[panel contract](../spec/aircraft-animation.md#double-sided-panels) and hides
+the rear member, so the wing top skin does not flicker and the underside does
+not show through. A top capture in smooth mode (`TORE_WEATHER_SMOOTH` unset)
+shows the same upper skin pattern as the stepped capture, with only the shared
+lighting difference; no per-face mapping correction was needed.
+
+The shape carries two `E0` runtime decal slots, slot 3 at address `4420` on the
+left wing and slot 4 at address `3e19` on the right (the guide's left and right
+wing markings). The runtime projector omits both, and neither is filled with a
+piece of the main skin, following [texture state and
+decals](#texture-state-and-decals). No mesh bytes, exported geometry or retail
+art are committed; the review frames live under
+`.local/m3-imports/scratch/m25-2/` and `.local/m3-aircraft/frames/M25-2/`.
+
+## F-16A skin review
+
+On 2026-11-08, slice F16A-2 checked the flyable `F16.PT` import's skin (media
+identity in [the F-16A source review](aircraft-variety.md#f-16a-source-review-m3-2026-11-08)).
+The identity's stem is `F16`, so the flyable path draws the same reviewed
+`F16.SH` the F-16C does: 356 faces on the runtime state path, 361 on the export
+path (the five extra are the decals below), one texture `_F16.PIC`. The F-16A
+reports 356 exterior faces and the F-16C reports 356 from the same source, and a
+top and an under capture of each draw the same skin up to the store load.
+
+The four damage shapes `F16_A.SH` to `F16_D.SH` and their textures
+`_F16_A.PIC` to `_F16_D.PIC` load through
+[`DamageArt::load`](../../crates/tore-app/src/damage_art.rs) (the import report
+lists all nine resources). No damage variant is registered for this identity, so
+a destroyed F-16A draws the intact skin with regional cuts rather than an A/C
+body substitution, as the MiG-25, F-104 and the other reviewed variety aircraft
+do; the A/B and C/D shapes stay available to the shared debris pieces.
+
+The F-16A does **not** need the [MiG-21 stored-normal
+exception](#mig-21-skin-review); the only identity that carries it is the MiG-21.
+`F16.SH` has 23 coincident position twin groups (the same 23 in the runtime and
+export face sets), so smooth mode pairs every double-sided panel through the
+shared [panel contract](../spec/aircraft-animation.md#double-sided-panels) and
+hides the rear member. A top capture in smooth mode (`TORE_WEATHER_SMOOTH`
+unset) shows the same upper skin as the stepped capture, with only the shared
+lighting difference, and no grey underside pattern shows through it; the under
+capture shows the belly, gear and stores with no flicker. No per-face mapping
+correction was needed.
+
+The shape carries five `E0` runtime decal slots, the whole set the guide names,
+all on the visible airframe: slot 0 at address `4a26` and slot 1 at `4b72` on the
+two sides of the vertical fin (left and right tail art), slot 2 at `3d9a` on the
+nose (nose art), slot 3 at `5560` on the left wing and slot 4 at `51a7` on the
+right (the wing markings). The runtime projector omits all five, and none is
+filled with a piece of the main skin, following [texture state and
+decals](#texture-state-and-decals). No mesh bytes, exported geometry or retail
+art are committed; the review frames live under
+`.local/m3-imports/scratch/f16a/frames/` and
+`.local/m3-aircraft/frames/F16A-2/`.
+
+## MiG-31 skin review
+
+On 2026-11-08, slice M31-2 checked the flyable `MIG31.PT` import's skin (media
+identity in [the MiG-31 source review](aircraft-variety.md#mig-31-source-review-m3-2026-11-08)).
+The flyable path draws the reviewed `MIG31.SH`, 214 faces on the runtime state
+path (216 on the export path, the two extra being the decals below), one texture
+`_MIG31.PIC`. The four damage shapes `MIG31_A.SH` to `MIG31_D.SH` and their
+textures `_MIG31_A.PIC` to `_MIG31_D.PIC` load through
+[`DamageArt::load`](../../crates/tore-app/src/damage_art.rs) (the import report
+lists all ten resources). No damage variant is registered for this identity, so
+a destroyed MiG-31 draws the intact skin with regional cuts rather than an A/C
+body substitution, as the MiG-25, F-16A, F-104 and the other reviewed variety
+aircraft do; the A/B and C/D shapes stay available to the shared debris pieces.
+
+The MiG-31 does **not** need the [MiG-21 stored-normal
+exception](#mig-21-skin-review); the only identity that carries it is the MiG-21.
+`MIG31.SH` has 25 exact-vertex twin groups, every one an opposed pair inside
+1/64 source unit with opposite stored normals, so smooth mode pairs each
+double-sided panel through the shared
+[panel contract](../spec/aircraft-animation.md#double-sided-panels) and hides
+the rear member. Unlike the MiG-21 it has no near-coincident opposed up and down
+plate pair: the six nearly-coincident face pairs in its dump are coplanar
+adjacent fuselage spine strips that face the same way, not a differently divided
+upper and lower skin. A top capture in smooth mode (`TORE_WEATHER_SMOOTH`
+unset) shows the same upper skin pattern as the stepped capture, with only the
+shared lighting difference, and no grey underside shape shows through the top;
+the under capture shows the belly, engines and gear with no flicker. No per-face
+mapping correction was needed.
+
+The shape carries two `E0` runtime decal slots on the upper wing: slot 3 at
+address `38f4` at x -58 to -37 and slot 4 at `3d2d` at x 54 to 75, z about 0 to 3
+(the guide's left and right wing markings). The runtime projector omits both,
+and neither is filled with a piece of the main skin, following [texture state and
+decals](#texture-state-and-decals). The source model span is 54.0 ft against the
+real 44.2 ft (22% wide), recorded here as a model fact, not corrected. No mesh
+bytes, exported geometry or retail art are committed; the review frames live
+under `.local/m3-aircraft/frames/M31-2/`.
+
+## Aircraft shape scale (2026-11-09)
+
+Implementation, slice M2K-2 of the Mirage 2000 port. Every aircraft shape draws
+at the aircraft convention: one shape unit is one third of a foot (times the
+SH header factor, `tore_sim::combat::debris::scale`). On top of that scalar,
+each aircraft now has a per-axis multiplier, `[x, y, z]` in shape units (x
+right, y forward, z up), held in one table:
+`tore_formats::aircraft::scale::shape_axis_scale`. It is `[1, 1, 1]` for every
+aircraft but the Mirage 2000, pinned by a test that walks every `AircraftId`.
+The factors are exact constants (four decimals, rounded once to `f32` where the
+vertices are multiplied), never read from a device, so every multiplayer peer
+draws and measures the same aircraft.
+
+| Aircraft | `[x, y, z]` | Provenance |
+| --- | --- | --- |
+| Every aircraft but the Mirage 2000 | `[1, 1, 1]` | spec-derived (no change) |
+| Mirage 2000 (`M2000.PT`, `m20.SH`) | `[1.3616, 1.2290, 1.5053]` | **opinionated** (John, 2026-11-09, "Per axis to real", over uniform scaling); the factors are **fitted** (agent derivation, below) |
+| Mirage F1 (`MF1.PT`, `mf1.SH`) | `[1.0335, 1.1804, 1.0546]` | **opinionated** (John, 2026-11-10, per axis to the real span, length and height, as the Mirage 2000); the factors are **fitted** (agent derivation, [Mirage F1 shape scale](#mirage-f1-shape-scale-mf1-2-2026-11-10)) |
+
+Update (F117-2, 2026-11-15): the F-117A (`F117.PT`, `f117.SH`) joins the table
+with `[0.7647, 1.0463, 0.8869]` (**opinionated**, John, 2026-11-15, decision 24, per
+axis to the real span, length and height; the factors are **fitted**, agent
+derivation, [F-117 shape and real
+size](aircraft-variety.md#f-117-shape-and-real-size-f117-2-2026-11-15)). Every
+other aircraft is still `[1, 1, 1]` apart from the two Mirages.
+
+**Fit.** `m20.SH` with the gear down measures x -33 to 33 (66 units, 22.0 ft),
+y -44 to 71 (115 units, 38.3 ft) and z -12 to 22 (34 units, 11.3 ft), checked
+against the shape on 2026-11-09. The real Mirage 2000 is 9.13 m (29.95 ft) in
+span, 14.36 m (47.11 ft) long and 5.20 m (17.06 ft) high from the ground to the
+fin tip with the gear down (MILAVIA Mirage 2000 specifications, mirror page;
+Deagel gives 5.2 m height too; Dassault Aviation's data sheet gives 29.9 ft span
+and 47 ft length; accessed 2026-11-09. Other pages round the length and height
+differently, 14.55 m and 5.15 m on MILAVIA's main page and 5.30 m at FAS, under
+3%). Each factor is `real feet * 3 / extent in units`: 1.36155 (span), 1.22903
+(length) and 1.50529 (height), rounded to four places. The scaled shape lands
+within 0.05% of the three real dimensions, pinned by a test over the retail
+shape (skipped without media). The sweep angle changes a little because x and y
+scale differently (John accepted this). The tall factor stretches the fin and
+fuselage height more than the span; the frames in
+`.local/m3-aircraft/frames/M2K-2/` show it.
+
+**Where the scale applies, and the order with animation.** A non-uniform scale
+applied after a panel turns shears it (a turned strip stops being rigid), so
+the scale is applied first, to the shape's vertices as they are loaded
+(`Shape::scaled`; the face's stored normal turns with the inverse scale and
+keeps its length). Rigs then work on scaled geometry and every panel stays
+rigid. A rig that names a hinge or an axis in shape units scales those points
+with `scale::scale_point` (an axis is the line between two scaled points), or
+reads them off the scaled geometry as the generic gear, brake and flame groups
+do. A distance a record gives in shape units follows the matching axis
+(`scale::right_up_forward` gives the factors in the order a hardpoint row, a CE
+vector or a world offset uses).
+
+| Consumer | Status |
+| --- | --- |
+| Drawn aircraft (external views, the stores preview) | scaled at load: `variety_animation::Rig::load` scales the shape and every branch pose |
+| Damage looks and regional damage sections | `DamageArt::load` scales the intact, body and fragment shapes; sections are cut on the drawn size |
+| Rig hinges and device groups | generic groups measured on scaled geometry; the M2000's own rig (M2K-3, M2K-4) must scale any shape-unit point it names |
+| Wingtip vapor attachments | `Airframe::streamer_points` scales the CE point |
+| Station rows as drawn and as fired | `hardpoints::placed_on` scales the record row, and the underside the stores hang from is built on the scaled shape; M2K-5 measures and sets the real stations |
+| Breakup piece offsets | `debris::attachment` scales per axis |
+| Gear low point | `models/variety.rs`: 12 units become 18.06 units, 6.02 ft |
+| Parked placement and size | the parked path's identity is unchanged; a parked Mirage 2000 stands on and draws the scaled gear-down shape |
+| Contrail and nozzle positions | come from the scaled shape; M2K-4 maps the nozzle faces |
+| Hit size | not shape-derived: every aircraft uses one 28 ft contact sphere (`AIRCRAFT_RADIUS_FT`), unchanged |
+| Cockpit eye point | one fixed seat offset for every aircraft (`mirrors::pilot_eye`), unchanged; M2K-7 owns the cockpit |
+
+Tests: the walk over every `AircraftId` in `aircraft_scale.rs`, the
+real-size and normal checks (`crates/tore-import/tests/m2000_shape_scale.rs`),
+the rigid-panel check (`variety_animation::tests`), the station and gear low
+point checks in `tore-sim`. No mesh bytes, exported geometry or retail art are
+committed.
+
+Cockpit eye point, 2026-11-10 (M2K-7, agent decision, unchanged): the table row
+above stays true. The Mirage 2000's canopy top on the scaled shape is 3.5 ft above
+the model origin and 9.8 to 18.0 ft ahead of it, against the fixed pilot's eye 7
+ft up and 10 ft ahead, the same relation the Rafale's own canopy has to the same
+eye (top 3.0 ft, 8 to 16 ft ahead). No per-aircraft eye was added; see [the
+Mirage sensors, HUD and cockpit section](aircraft-variety.md#mirage-2000-sensors-hud-and-cockpit-m2k-7-2026-11-10).
+
+Cockpit eye point, 2026-11-10 (F15E-7, agent decision, unchanged): the F-15E's
+canopy top is 5.3 ft above the model origin and 14.3 to 24.3 ft ahead of it, the
+F-15C's 5.3 ft and 15.0 to 25.7 ft, against the fixed pilot's eye 7 ft up and 10
+ft ahead. No per-aircraft eye was added; see [the F-15E sensors, HUD and cockpit
+section](aircraft-variety.md#f-15e-sensors-hud-and-cockpit-f15e-7-2026-11-10).
+
+## Mirage 2000 skin review
+
+On 2026-11-09, slice M2K-2 checked the flyable `M2000.PT` import's skin (media
+identity in [the Mirage 2000 source review](aircraft-variety.md#mirage-2000-source-review-2026-11-09)),
+drawn at its [per-axis real size](#aircraft-shape-scale-2026-11-09). The
+flyable path draws the reviewed `M20.SH`: 206 faces on the runtime state path
+(208 on the export path, the two extra being the decals below), one texture
+`_M20.PIC`. The four damage shapes `M20_A.SH` to `M20_D.SH` and their textures
+`_M20_A.PIC` to `_M20_D.PIC` load through
+[`DamageArt::load`](../../crates/tore-app/src/damage_art.rs), scaled alike. No
+damage variant is registered for this identity, so a destroyed Mirage 2000
+draws the intact skin with regional cuts rather than an A/C body substitution,
+as the MiG-25, MiG-31 and F-16A do; the damage sections are cut on the scaled
+body.
+
+The Mirage 2000 does **not** need the [MiG-21 stored-normal
+exception](#mig-21-skin-review). `M20.SH` has 25 exact-vertex twin groups, every
+one a pair with opposite stored normals (pinned by a retail-reading test), so
+smooth mode pairs each double-sided panel through the shared [panel
+contract](../spec/aircraft-animation.md#double-sided-panels) and hides the rear
+member. A top and an under capture in smooth mode, gear down, show no grey
+underside through the top, no flicker and no clipped marking (the tail serial
+and fin art and the fuselage code are textured faces and draw whole).
+
+The shape carries two `E0` runtime decal slots on the wing underside: slot 4 at
+address `2289` (x 8 to 17, y -29 to -20, z -4) and slot 3 at `23e1` (x -17 to
+-8, y -25 to -16, z -2). The runtime projector omits both, and neither is
+filled with a piece of the main skin, following [texture state and
+decals](#texture-state-and-decals). The per-axis scale stretches the fin and
+fuselage height by half (z 1.5053): the fin and canopy read tall against the
+span, as the real aircraft's fin does; the review frames live under
+`.local/m3-aircraft/frames/M2K-2/`. No mesh bytes, exported geometry or retail
+art are committed.
+
+## F-15E skin review
+
+On 2026-11-10, slice F15E-2 checked the flyable `F15E.PT` import's skin (media
+identity in [the F-15E source review](aircraft-variety.md#f-15e-source-review-2026-11-10)).
+The shape draws at its own size: `aircraft_scale` stays identity for the F-15E
+(the size question is open with John). The flyable path draws the reviewed
+`F15E.SH`: 350 faces on the runtime state path (352 on the export path, the two
+extra being the decals below), one texture `_F15E.PIC`. The four damage shapes
+`F15E_A.SH` to `F15E_D.SH` (311, 138, 350 and 33 faces) and textures
+`_F15E_A.PIC` to `_F15E_D.PIC` load through
+[`DamageArt::load`](../../crates/tore-app/src/damage_art.rs). No damage variant
+is registered for this identity, so a destroyed F-15E draws the intact skin
+with regional cuts rather than an A/C body substitution, as the F-15C, MiG-25,
+MiG-31, F-16A and Mirage 2000 do. A damage capture at 1.0 shows the cuts and
+smoke without a blank or skin-filled patch.
+
+The F-15E does **not** need the [MiG-21 stored-normal
+exception](#mig-21-skin-review). `F15E.SH` has 17 exact-vertex twin groups,
+every one a pair with opposite stored normals (pinned by a retail-reading
+test), so smooth mode pairs each double-sided panel through the shared [panel
+contract](../spec/aircraft-animation.md#double-sided-panels) and hides the rear
+member. A top and an under capture in smooth mode, gear down, show no grey
+underside through the top and no flicker.
+
+The shape carries two `E0` runtime decal slots on the wings, both in the guide's
+wing-marking slots: slot 3 at address `4294` (left, x -55 to -41, y -19 to -5,
+z 5) and slot 4 at `4a93` (right, x 43 to 57, y -21 to -6, z 1 to 2). The
+runtime projector omits both, and neither is filled with a piece of the main
+skin, following [texture state and decals](#texture-state-and-decals); the
+3x wing crops show plain skin with panel lines and no patch. There is no tail
+or nose art slot (slots 0 to 2 are absent). The fins are plain dark skin with
+panel lines: no serial or marking is lost, and neither fin clips the other or
+the stabilators. No mesh bytes, exported geometry or retail art are committed.
+
+**Conformal fuel tanks are not part of the shape.** Compared with the F-15C's
+shape (same outline), the F-15E adds one lower-fuselage feature only: a flat
+shelf on each side from the belly edge (x 16) out to x 21 (1.7 ft), 2.3 ft
+tall at the wall (z -5 to -11) and about 16 ft long (y -24 to 25). The plan and
+side silhouettes are the F-15C's within two units, the under views are the same
+layout, and no tank-sized volume, pylon or flat tank face appears. So no
+tank has to be hidden or replaced; F15E-5 decides any external tank as a store
+under the usual pylon rules. The
+review frames live under `.local/m3-aircraft/frames/F15E-2/`.
+
+## Saab Gripen skin review
+
+On 2026-11-10, slice GRI-2 checked the flyable `GRIPEN.PT` import's skin (media
+identity in [the Gripen source review](aircraft-variety.md#gripen-source-review-2026-11-10)).
+The flyable path draws the reviewed `GRI.SH`: 383 faces on the runtime state
+path (388 on the export path, the five extra being the decals below), one
+texture `_GRI.PIC`. It draws at the aircraft convention of one third of a foot
+a unit with **no per-axis scale**: the review measured the gear-down shape at
+27.3 ft by 46.0 ft by 15.0 ft against the JAS 39A's 27.56, 46.25 and 14.76 ft
+(-0.9%, -0.5%, +1.6%), so `aircraft::scale::shape_axis_scale(Gripen)` stays
+`[1, 1, 1]` (the walk over every identity in `aircraft_scale.rs` pins it) and a
+retail-reading test pins the extents 82 by 138 by 45 units
+(`crates/tore-import/tests/gripen_shape.rs`).
+
+**Damage looks.** The four damage shapes `GRI_A.SH` (409 faces), `GRI_B.SH`
+(50), `GRI_C.SH` (296) and `GRI_D.SH` (256) and their textures `_GRI_A.PIC` to
+`_GRI_D.PIC` load through
+[`DamageArt::load`](../../crates/tore-app/src/damage_art.rs) from the stem
+`GRI`; each names only its own texture, none carries a private palette (the
+damage atlas refuses one), and the shared `_F18_A.PIC` patch is used as for
+every identity. No damage variant is registered for this identity
+(`debris::damage_variant` returns none for every section), so a destroyed Gripen draws
+the intact skin with regional cuts rather than an A/C body substitution, as the
+MiG-25, MiG-31, F-16A and Mirage 2000 do. The shared breakup pieces use the
+C body with the D fragment (roster index 41, odd, through `debris::variant`) at
+one third of a foot a unit. A `--damage-preview 0.6` and `1.0` capture, whole
+aircraft and the left-wing, tail and nose sections, draws the intact skin with
+the dark patch and smoke and no missing body.
+
+**Twin faces.** `GRI.SH` has 19 exact-vertex twin groups, all pairs. 18 are
+double-sided panels: each pair has opposite stored normals (pinned by a
+retail-reading test), so smooth mode pairs them through the shared [panel
+contract](../spec/aircraft-animation.md#double-sided-panels) and hides the rear
+member without the [MiG-21 stored-normal exception](#mig-21-skin-review). They
+are eight fin plates (the single-thickness fin at x 0: `4a5f`, `4a86`, the
+cap `4c1f`, `4c36`, `4c5d`, `4c78`, `4c9f` and the neutral rudder `5d92`, each
+with its partner), two centreline plates (`3be0` at y 9 to 11, z 6 to 8 and
+`2f40` at y 46 to 49, z -8 to -6), the canard plate and root filler triangle
+on each side (`212d`, `22f3`, `24ae`, `25c2`), one outboard elevon triangle on
+each wing (`5674`, `4fb2`) and the two wingtip edge strips (`541a`, `5304`).
+The 19th group, `2856` and `286e`, is a
+two-corner sliver at x 8, y 30 to 38, z -5 (three vertices, two equal): it has
+no area, draws nothing, and its stored normals are meaningless, so it is not a
+panel. A top and an under capture in smooth mode, gear down, show no grey
+underside through the top, no flicker and no clipped marking; the
+`render-gripen-skin` battery scenario repeats that pair.
+
+**Decal clipping review.** The shape carries all five `E0` runtime decal slots.
+The runtime projector omits every one and none is filled with a piece of the
+main skin, following [texture state and decals](#texture-state-and-decals).
+Each lies on or within one unit of a fully drawn skin face, so omitting it
+leaves skin, not a hole:
+
+| Slot | Address | Where | Verdict |
+| --- | --- | --- | --- |
+| 2 (nose art) | `2edb` | left side of the nose, x -4, y 50 to 53, z 0 to -3 | Omitted; the left nose panel `2eb4` under it draws whole, with the skin's own markings (arrow, roundel, stripes) |
+| 1 (tail art) | `4ac6` | right side of the fin, x 0, y -43 to -29, z 7 to 20 | Omitted; the fin plates draw whole |
+| 0 (tail art) | `4b7a` | left side of the fin, same rectangle, reversed winding | Omitted; same |
+| 3 (left wing mark) | `5288` | x -38 to -26, y -27 to -16, z 0, one unit above the drawn wing top (z -1) | Omitted; the wing top skin `5265`, `5322` draws whole |
+| 4 (right wing mark) | `57ee` | x 18 to 30, y -24 to -14, z -3, one unit below the drawn wing underside (z -2) | Omitted; the right wing skin `55dc`, `572e`, `550b`, `559a` draws whole |
+
+No clipped panel, no skin-filled patch and no blank patch appeared in the top,
+side, three-quarter and under captures or in the 3x crops of the nose, fin and
+wing. The left wing mark lies over the wing top and the right over its
+underside: the two wing slots are on opposite faces of the wing. No mesh bytes,
+exported geometry or retail art are committed; the review frames live under
+`.local/m3-aircraft/frames/GRI-2/`.
+
+## Mirage F1 shape scale (MF1-2, 2026-11-10)
+
+Update (MF1-2, 2026-11-10) to [aircraft shape scale](#aircraft-shape-scale-2026-11-09):
+the Mirage F1 is the second aircraft in the table. The mechanism, the order with
+animation and the consumer list are the Mirage 2000's and are not repeated; this
+section gives the Mirage F1's fit, the consumers as they apply to it and its
+[skin review](#mirage-f1-skin-review).
+
+**Fit (fitted constants, opinionated choice).** `mf1.SH` with the gear down (gear
+word `0x5adc`) measures x -40 to 40 (80 units, 26.7 ft), y -45 to 82 (127 units,
+42.3 ft) and z -17 to 25 (42 units, 14.0 ft), pinned by a retail-reading test.
+The real Mirage F1C is 8.40 m (27.56 ft) in span, 15.23 m (49.97 ft) long and
+4.50 m (14.76 ft) high (Jane's text in the game's own `MF1.INF` and MILAVIA's
+Mirage F1 specifications give 8.40 m and 15.23 m; Aerospaceweb gives 15.30 m
+length and 4.50 m height; accessed 2026-11-10). Each factor is `real feet * 3 /
+extent in units`: 1.03346 (span), 1.18035 (length) and 1.05456 (height), rounded
+to four places to `[1.0335, 1.1804, 1.0546]` (x right, y forward, z up). The
+scaled shape lands within 0.05% of the three real dimensions, pinned by a test.
+
+**Definitions matched.** The **length** is measured with the nose probe: the
+shape's y maximum 82 is the tip of the pitot-style spike that runs from the
+radome end (y 68) to y 82, and the real 15.23 m is the length with the probe, so
+both use the same definition (the shape's length to the radome alone, 113 units,
+would give a factor of 1.3265 and a 56 ft aircraft, which is why the
+radome-only definition is not used). The **span** includes the two wingtip
+missile rails (the wing alone is x -39 to 39, 78 units, which would give a span
+factor 1.0598); the real 8.40 m is the published span, and the rails are part of
+the shape's own extent, so rails are included, which makes the wing about 0.7 ft
+(2.5%) narrower in the drawing than the wing alone would. The **height** is
+ground to fin tip with the gear down, both.
+
+| | Shape (units) | Shape (ft) | Factor | Scaled (ft) | Real F1C |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Span | 80 | 26.7 | 1.0335 | 27.56 | 27.56 (8.40 m) |
+| Length (with probe) | 127 | 42.3 | 1.1804 | 49.97 | 49.97 (15.23 m) |
+| Height (gear down) | 42 | 14.0 | 1.0546 | 14.76 | 14.76 (4.50 m) |
+
+The small span and height factors leave the F1 close to its authored shape; the
+length factor stretches the nose and tail by 18%, so the gear wheelbase (mains
+to nose, 43 units) becomes 50.8 units (16.9 ft), and the sweep angle changes a
+little because x and y scale differently.
+
+| Consumer | Status for the Mirage F1 |
+| --- | --- |
+| Drawn aircraft (external views, the stores preview) | scaled at load by the generic path (`Rig::load`); the interim rig's six words and gear faces are unchanged |
+| Damage looks and regional damage sections | `DamageArt::load` scales the intact shape, `MF1_A.SH` and `MF1_C.SH` bodies and the `MF1_B.SH` and `MF1_D.SH` fragments alike; all five load and fit the scaled body |
+| Rig hinges and device groups | no reviewed rig yet (MF1-3, MF1-4 scale any shape-unit point they name with `scale_point`) |
+| Wingtip vapor attachments | `Airframe::streamer_points` scales the CE point |
+| Station rows as drawn and as fired | `hardpoints::placed_on` scales the record row and the underside is built on the scaled shape (a test pins it); MF1-5 measures the stations |
+| Breakup piece offsets | `debris::attachment` scales per axis |
+| Gear low point | `models/variety.rs`: 17 units become 17.93 units, 5.98 ft (was 5.67 ft) |
+| Parked placement and size | `("MF1.PT", Some(0x5adc))` unchanged (identity, hit points 95, gear word); a parked Mirage F1 draws and stands on the scaled gear-down shape, `origin-up` 5.98 ft |
+| Contrail and nozzle positions | come off the scaled shape; the F1 has no mapped nozzle (`outlet_count` 0) until MF1-4, so the contrail falls back to the aft end of the scaled shape |
+| Hit size, cockpit eye point | unchanged, as for the Mirage 2000 (one 28 ft contact sphere, one fixed seat offset) |
+
+Frames are under `.local/m3-aircraft/frames/MF1-2/`. No mesh bytes, exported
+geometry or retail art are committed.
+
+Cockpit eye point, 2026-11-10 (MF1-7, agent decision, unchanged): the table row
+above stays true. On the scaled Mirage F1 the roof line (faces within 4 units of
+the centreline, ahead of the fin) is 2.1 ft above the model origin and runs 2.8 to
+22.8 ft ahead of it, against the fixed pilot's eye 7 ft up and 10 ft ahead: the
+eye is 4.9 ft above the roof and over its span. The Mirage 2000's canopy top is
+3.5 ft below the eye, the Rafale's 4.0 ft. No per-aircraft eye was added; see [the
+Mirage F1 sensors, HUD and cockpit section](aircraft-variety.md#mirage-f1-sensors-hud-and-cockpit-mf1-7-2026-11-10).
+
+## Mirage F1 skin review
+
+On 2026-11-10, slice MF1-2 checked the flyable `MF1.PT` import's skin (media
+identity in [the Mirage F1 source review](aircraft-variety.md#mirage-f1-source-review-2026-11-10)),
+drawn at its [per-axis real size](#mirage-f1-shape-scale-mf1-2-2026-11-10). The
+flyable path draws `MF1.SH`: 236 faces on the runtime state path (238 on the
+export path, the two extra being the decals below), one texture `_MF1.PIC`. The
+four damage shapes `MF1_A.SH` (225 faces), `MF1_B.SH` (53), `MF1_C.SH` (216) and
+`MF1_D.SH` (49) and their textures load through
+[`DamageArt::load`](../../crates/tore-app/src/damage_art.rs), scaled alike. No
+damage variant is registered for this identity, so a destroyed Mirage F1 draws
+the intact skin with regional cuts rather than an A/C body substitution, as the
+Mirage 2000, MiG-25, MiG-31 and F-16A do. A `--damage-preview` capture at 0.6
+(intact body, smoke at the tail) and 1.0 (the C look) shows both looks cut on the
+scaled size.
+
+The Mirage F1 does **not** need the [MiG-21 stored-normal
+exception](#mig-21-skin-review). `MF1.SH` has 23 exact-vertex twin groups, every
+one a pair with opposite stored normals (pinned by a retail-reading test), so
+smooth mode pairs each double-sided panel through the shared [panel
+contract](../spec/aircraft-animation.md#double-sided-panels) and hides the rear
+member. A top and an under capture, gear down (the `render-mf1-skin` scenario),
+show no grey underside through the top and no flicker; the fuselage code, the
+tail art and the red fuselage markings are textured faces and draw whole.
+
+The shape carries two `E0` runtime decal slots, both on the export path only:
+slot 3 at address `2587` (x -29 to -15, y -7 to 6, z 2 to 3, the left wing
+marking) and slot 4 at `2d74` (x 17 to 27, y -4 to 6, z 0, the right wing
+marking). The runtime projector omits both, and neither is filled with a piece of
+the main skin, following [texture state and decals](#texture-state-and-decals):
+a 3x crop of the upper wing shows the whole camouflage skin and no blank or
+skin-filled patch where a marking would sit. Each slot is deliberately omitted
+for the same reason as the MiG-31's and the Mirage 2000's: the projector has no
+runtime slot textures. A test pins the two addresses. The nose probe draws as
+the dark spike on the radome in the 3x crop. No mesh bytes, exported geometry or
+retail art are committed.
+
+## Tornado shape, scale and skin review
+
+On 2026-11-10, slice TOR-2 of the Tornado IDS port checked what TORE draws for
+`AircraftId::Tornado` (media identity in [the Tornado source
+review](aircraft-variety.md#tornado-source-review-2026-11-10)). Implementation
+mode, Claude Sonnet (sonnet-high).
+
+**What is loaded.** The shape is `TOR.SH` from `FA_2.LIB` (CODE 28,150 bytes,
+287 runtime faces, 313 with the gear down, one texture `_TOR.PIC`). The toolkit
+patch archive `swpatch.lib` holds a different `TOR.SH` (CODE 28,198 bytes), but
+the importer reads only `FA_1.LIB` and `FA_2.LIB`, so TORE never sees it and
+never substitutes it; a retail test pins the CODE size of the base shape.
+
+**Scale: the header scale, true size, no per-axis factor.** The SH header
+exponent gives scale 2, so one unit is 2/3 ft at the aircraft convention
+(`tore_sim::combat::debris::scale`, which lists `Tornado` beside `Mig23`).
+`aircraft::scale::shape_axis_scale` stays `[1, 1, 1]`. Measured on 2026-11-10
+(retail test `crates/tore-import/tests/tornado_shape.rs`): x -34 to 33, y -36 to
+45 (the flame plates reach y -43), z -11 (gear down) to 19, so 44.7 ft span
+with the wing spread (real 45.6), 54.0 ft long (54.8) and 20.0 ft high (19.5):
+-2.0, -1.5 and +2.6 percent. The generic rig's scale equals `debris::scale` for
+every identity that has a generic spec (unit test), the animation probe prints
+`source_units_to_feet` 0.6666667 for the Tornado and the MiG-23, and the two
+draw at the same scale side by side (frames under
+`.local/m3-aircraft/frames/TOR-2/`).
+
+| Consumer | At 2/3 ft a unit? |
+| --- | --- |
+| Drawn aircraft | Yes: `Rig::load` takes `debris::scale`; the Tornado's generic rig spec says 2/3 |
+| Stores preview, station rows, underside the stores hang from | Yes: both use `debris::scale` |
+| Damage looks (regional marks and cuts) | Yes: the marks and the feet-based section thresholds take the drawn scale; the extents the wing and tail cuts use are relative to the shape |
+| Damage bodies `TOR_A.SH`, `TOR_C.SH` and pieces `TOR_B.SH`, `TOR_D.SH` | Yes: the same header scale (test); loaded by `DamageArt::load` at the same scale as the intact shape |
+| Breakup piece offsets | Yes: `debris::attachment` multiplies by `scale(id)` |
+| Gear low point | Yes: 11 units, 7.33 ft (unit test) |
+| Parked placement | None exists (`TOR.PT` is not a parked target); the parked path reads the header scale (`object_scale / 3`), so it would be 2/3 |
+| Contrail and nozzle offsets | Yes: they take the rig scale; the nozzle faces are not mapped yet, so the fitted fallback sits behind the body (TOR-4 maps them) |
+| Wingtip vapor | Yes: the streamer record is in third-of-a-foot units whatever the header scale; the spread-wing point is 68 units, 22.67 ft, exactly the drawn wing tip (34 units at 2/3; retail test) |
+| Hit size, cockpit eye point | Not shape-derived; unchanged (one 28 ft sphere, one fixed seat offset) |
+
+No consumer is still at 1/3.
+
+**Skin.** `TOR.SH` has 22 exact-vertex twin groups. Twenty-one are double-sided
+panels with opposite stored normals, so smooth mode pairs them through the
+shared [panel contract](../spec/aircraft-animation.md#double-sided-panels) and
+hides the rear member; the Tornado does not need the [MiG-21 stored-normal
+exception](#mig-21-skin-review). The 22nd group (`255c` and `257a`, a thin
+vertical sliver on the centreline at x 0, y 0 to -25, z 3 to 4, in the dorsal
+ridge line) carries two normals mirrored in x rather than opposite, so the
+pairing skips it and both members draw; they lie inside the ridge, and no
+flicker shows in the top, side or under frames. A top and an under capture with
+the gear down show no grey underside through the top skin and no z-fighting
+(`render-tornado-skin`).
+
+**Decal slots.** The export path of the reader finds two `E0` runtime decal
+slots that the runtime path omits (315 faces against 313): slot 3 at address
+`2ce3` and slot 4 at `2e3d`, both a 5 by 6 unit plate on the centreline at x 0,
+y -21 to -16, z 6 to 12 (the fin, two windings of one plate). By the guide they
+are the wing-marking slots, but this shape uses them on the fin. Both stay
+omitted, not filled with a piece of the main skin, following [texture state and
+decals](#texture-state-and-decals): the fin draws as plain camouflage, with no
+blank or skin-filled patch (the fin crop frame). Every other marking (fuselage
+code, chevrons, stencils, the nose art) is a textured face of `_TOR.PIC` and
+draws whole.
+
+**Damage looks.** No whole-body variant is registered for the Tornado
+(`debris::damage_variant` has none), as for the MiG-25, the MiG-31 and the
+Mirage 2000, so a destroyed Tornado draws the intact skin with regional cuts
+and marks rather than a `TOR_A.SH` or `TOR_C.SH` body. The bodies and pieces
+load at the same scale (frames at damage 0.6 and 1.0). Registering a section
+would be a later decision.
+
+Provenance: scale spec-derived (the shape's own header), true size confirmed
+against the real aircraft (cited in the source review); every other finding is
+a measurement of the retail shape. No mesh bytes, exported geometry or retail
+art are committed.
+
 ## Pilot escape shapes
 
 [EJECT.SH](ejection.md) uses a bounded chain of the reviewed word-state guards
@@ -1468,15 +2004,167 @@ ground shadows. PIC UV rows count upward, as documented above.
 An archive-wide scan of successfully decoded `.SH` scenery poses found `ea`
 billboards in CATGUY, CLOUDS and SOLDIER, not in these vegetation shapes.
 This does not prove the executable never synthesizes vegetation sprites.
-`TREE1.OT` and `TREE2.OT` refer to absent TREE1/2 shapes in this media selection;
-no original placement path for the pictured tree field has been established.
+
+### TREE1 and TREE2 missing shapes (2026-11-06)
+
+**Evidence.** `TREE1.OT`'s `:shape` block holds `string "tree1.SH"`, and
+`TREE2.OT`'s holds `string "tree2.SH"`, exactly as written here. A `TREE*`
+scan of every archive in the reviewed media selection (FA_1, FA_2, FA_4B,
+FA_4D, swpatch and the disc archives) finds no `TREE1.SH` or `TREE2.SH`. It
+finds only `TREEA.SH` to `TREED.SH` in FA_2.LIB, plus the demo
+`TREE1.PNT`/`TREE2.PNT` pictures in the LHX1 archive. TREEA to TREED are
+different records (11, 11, 7 and 7 faces), and no OT, MM or M resource in the
+selection names them. They are not renamed TREE1/2 shapes. No base layout or
+mission map places TREE1.OT or TREE2.OT.
+
+**What the original does.** In the reviewed FA.EXE 1.02F above, `SetupOT`
+(`0x4a6eb0`) sends the type's shape slots +0x0f, +0x13 and +0x17 through
+`object_shape_resolve` (`0x4a71e0`). That routine calls `RMAccess(name,
+0x8000)` whenever the slot holds a name and stores the result, including null.
+Setup never tests the result and returns normally. A missing shape is therefore
+a null shape pointer on an object that is still created, not a load failure.
+The drawing branch that consumes that null slot is not traced here, so the
+exact visible result beyond "no geometry to draw" is **unknown**.
+
+**Import handling.** `Placements::add_type` tolerates a missing main shape only
+for a short, named list the reviewed media is known to lack: `TREE1.SH` and
+`TREE2.SH` (`tore_formats::surface_set::SHAPES_ABSENT_FROM_MEDIA`, shared with
+the import selection). For those two only, a placed type keeps
+its definition and placement, stores no shape or scale, returns no stance, and
+is listed in `unreadable`; the scene logs it as retained without visual
+geometry. A mission may place TREE1.OT or TREE2.OT without failing the terrain
+build. Every other absent shape still fails the import with the existing
+`missing shape ... re-import media` error, so a damaged or partial import
+cannot turn a runway or building into an invisible object. No alias to TREEA to
+TREED is made. This handling is `fitted` to the null native slot; it is not a
+claim that retail places a tree field or that TREEA to TREED are the missing
+artwork.
+
 The supplied retail screenshots establish appearance only. Original vegetation
 camera rotation, world scale, draw distance and size transitions remain
 **unknown**. Next research step: identify the executable's terrain clutter
-resource references and decode its distance/size tables. Do not infer those
-rules from these filenames or screenshots.
+resource references, or a retail mission placement, and decode its
+distance/size tables. Do not infer those rules from these filenames or
+screenshots.
 
 This artwork is research evidence only. The exploratory vegetation renderer
 uses original text-generated material sprites. Its camera-facing, distance and
 density rules are agent choices in the
 [vegetation specification](../spec/terrain-detail.md#sprites-and-cached-placement).
+
+Cockpit eye point, 2026-11-10 (GRI-7, agent decision, unchanged): the Gripen's
+canopy top on the neutral shape (1/3 ft a unit) is 2.3 to 2.7 ft above the model
+origin and 6.7 to 15.7 ft ahead of it, against the fixed pilot's eye 7 ft up and 10
+ft ahead. No per-aircraft eye was added; see [the Gripen sensors, HUD and cockpit
+section](aircraft-variety.md#gripen-sensors-hud-and-cockpit-gri-7-2026-11-10).
+
+## F-5E skin review (2026-11-10)
+
+Slice F5E-2 checked the flyable `F5E.PT` import's skin (media identity in [the
+F-5E source review](aircraft-variety.md#f-5e-source-review-2026-11-10)). Size
+is unchanged: the F-5E has no [aircraft shape scale](#aircraft-shape-scale-2026-11-09)
+entry (`[1, 1, 1]`, pending John's size decision), so everything below is on
+the retail shape. The flyable path draws `F5E.SH`: 253 faces on the runtime
+state path (255 on the export path, the two extra being the decals below), one
+texture `_F5E.PIC`. The four damage shapes `F5E_A.SH` to `F5E_D.SH` and their
+textures `_F5E_A.PIC` to `_F5E_D.PIC` load through
+[`DamageArt::load`](../../crates/tore-app/src/damage_art.rs).
+
+**Own art, no alias.** Resources are read by exact name. The importer keeps
+every resource whose name starts `_F5E` or `F5E_`, which also brings in the
+desert record's `_F5EE*` skins (byte-identical to the F-5E's) and the snow
+record's `_F5EV*` skins; the F-5E never reads them. The desert and snow shapes
+(`F5EE.SH`, `F5EV.SH`) are not carried by that prefix and are separate shapes
+at other addresses. A retail-reading test
+(`crates/tore-import/tests/f5e_shape.rs`) pins that the three shapes differ and
+that no F-5E face names a `_F5EE` picture.
+
+The F-5E does **not** need the [MiG-21 stored-normal exception](#mig-21-skin-review).
+`F5E.SH` has 8 exact-vertex twin groups, each a pair with opposite stored
+normals (the canopy and windshield centre plates, both stabilators, the fin
+plates and the rudder; pinned by the retail test), so smooth mode pairs each
+double-sided panel through the shared [panel
+contract](../spec/aircraft-animation.md#double-sided-panels) and hides the rear
+member. The wing's upper and lower surfaces are separate layers (z -3 and -4),
+not twins. A top and an under capture in smooth mode, gear down, show no grey
+underside through the top, no flicker and no clipped marking.
+
+**Decal slots.** The shape carries two `E0` runtime decal slots on the wings,
+both 12 by 12 units (4 ft): slot 4 at address `3c2f` (x 18 to 30, y -4 to 8,
+z -4, right wing) and slot 3 at `40b9` (x -30 to -18, y -4 to 8, z -3, left
+wing); the guide's slots 3 and 4 are the wing markings. The runtime projector
+omits both and neither is filled with a piece of the main skin, following
+[texture state and decals](#texture-state-and-decals). No other slot (the tail
+art slots 0 and 1, the nose slot 2) exists in the shape, so there is no tail
+art to omit. The wing underside under the omitted slots is plain skin, so no
+blank patch shows (3x crop in the frames). The round mark seen under each wing
+in the under frame is the gear-down main wheel plate, not a decal. Every other
+textured face draws whole.
+
+**Damage looks.** Their reviewed pairing and geometry are in the [F-5E shape,
+skin and damage looks](aircraft-variety.md#f-5e-shape-skin-and-damage-looks-f5e-2-2026-11-10)
+section. The review frames live under `.local/m3-aircraft/frames/F5E-2/`. No
+mesh bytes, exported geometry or retail art are committed.
+
+**Cockpit family (F5E-7, 2026-11-10).** The F-5E draws the X-29's `~F29H.PIC` cockpit
+art (the record names `f29.HUD`; John, 2026-11-10, opinionated), the first aircraft
+to use the family. Its HUD glass aperture and mirror seeds are measured on that
+art; see [the F-5E sensors, HUD and cockpit
+section](aircraft-variety.md#f-5e-sensors-hud-and-cockpit-f5e-7-2026-11-10).
+No F-5E cockpit art exists, and no retail art is committed.
+
+**Cockpit family (TOR-7, 2026-11-11).** The Tornado draws the Eurofighter 2000's
+`~EF2H.PIC` cockpit art (the record names `e2000.HUD`; John, 2026-11-10, opinionated),
+the first aircraft to use the family. Its HUD glass aperture and mirror seeds are
+measured on that art; see [the Tornado sensors, HUD and cockpit
+section](aircraft-variety.md#tornado-sensors-hud-and-cockpit-tor-7-2026-11-11). No
+Tornado cockpit art exists, and no retail art is committed.
+
+**Cockpit family (B2-7, 2026-11-15).** The B-2 draws its own `~B2H.PIC` cockpit art
+(1394 x 508, an open three-pane window with no combiner and no overlay pictures; the record's
+HUD field is null and `B2.HUD` is bound by name; John, 2026-11-15, opinionated). Its HUD glass
+aperture is measured on that art and its pilot's eye is a per-aircraft table entry; see
+[the B-2 sensors, HUD and cockpit section](aircraft-variety.md#b-2-sensors-hud-and-cockpit-b2-7-2026-11-15). No retail art is committed.
+
+**Cockpit family (SU34-7, 2026-11-16).** The Su-34 draws the Su-33 family's `~SU33H.PIC` (1280 x 490, the
+combiner frame closes one 68,414 pixel glass) by its record's `su33cc.HUD`; no Su-34 picture exists. Its HUD
+glass aperture is the MiG-29 family's, measured on that art (66,681 pixels, none opaque, 97.5 percent of the
+glass) and its pilot's eye is a per-aircraft table entry; see
+[the Su-34 section](aircraft-variety.md#su-34-ordnance-sensors-hud-and-cockpit-su34-67-2026-11-16).
+
+## F-117A skin review (F117-2, 2026-11-15)
+
+`F117.SH` draws at its header scale (1/3 ft a unit) times the per-axis scale
+`[0.7647, 1.0463, 0.8869]`, 43.3 by 65.9 by 12.4 ft. It has 207 runtime faces
+(238 with the gear down, 242 with the bay open) with one texture
+`_F117.PIC`, 19 exact-vertex twin groups (all pairs, all with opposite stored
+normals, so the smooth-mode panel contract hides the rear member without the
+MiG-21 exception) and five `E0` decal slots that stay omitted at runtime, as in
+the Mirage 2000 and Tornado reviews: two wing markings (slots 4 and 3), one on each
+ruddervator (slots 1 and 0) and one on the fuselage side (slot 2). The top and under
+frames show no underside through the top, no z-fighting and no blank or skin-filled patch.
+`F117_A.SH` to `F117_D.SH` (233, 48, 199 and 55 faces) load at the same
+scale; no whole-body damage variant is registered. The `render-f117-skin`
+scenario pins the look. Details and the list of what follows the scale:
+[F-117 shape and real size](aircraft-variety.md#f-117-shape-and-real-size-f117-2-2026-11-15).
+
+**Cockpit family (F117-7, 2026-11-15).** The F-117 draws its own `~F117H.PIC` cockpit art (1673 x 508, a
+windscreen between two bow posts under a thin bar and two side panes, no combiner and no overlay pictures;
+the record's HUD field is null and `F117.HUD` is bound by name; John, 2026-11-15, opinionated). Its HUD glass
+aperture is measured on that art (the windscreen, 56,562 of 56,572 pixels) and its pilot's eye is a
+per-aircraft table entry; see [the F-117 ordnance, sensors and cockpit section](aircraft-variety.md#f-117-ordnance-sensors-and-cockpit-f117-67-2026-11-15). No retail art is committed.
+
+Update (F111-2, 2026-11-15): `F111.SH` draws at its header scale (2/3 ft a unit) times the per-axis
+scale `[0.859, 1.0, 0.827]` (BMB-B1), 63.0 by 73.3 by 17.1 ft with the gear down, from 62.99, 73.33
+and 17.09 ft measured on the drawn shape. It has 254 runtime faces (258 with the rig's four fixed glove
+plates) with one texture `_F111.PIC`, 19 exact-vertex twin groups (all pairs, all with opposite windings)
+and no `E0` decal faces, so nothing is omitted. `F111_A.SH` to `F111_D.SH` load at the same scale; no
+whole-body damage variant is registered. The `render-f111-skin` scenario pins the look. Details:
+[F-111F shape and rig](aircraft-variety.md#f-111f-shape-and-rig-f111-23-2026-11-15).
+
+**Cockpit family (F111-7, 2026-11-16).** The F-111F flies the AC-130's cockpit family by its record
+(`AC130.HUD`, stem `AC130`, `~AC130H.PIC`, 1280 x 490: one window the size of the picture, no overlay
+pictures; coordinator first pass, F111 item 8, opinionated). Its HUD glass aperture is the whole picture
+trimmed by the art's own transparency, now measured on the imported art (a retail-reading test in
+`hud_aperture.rs`), and its pilot's eye is a per-aircraft table entry (5 ft up, 25 ft ahead, fitted from the
+scaled shape); see [the F-111F ordnance, sensors, HUD and cockpit section](../formats/aircraft-variety.md#f-111f-ordnance-sensors-hud-and-cockpit-f111-67-2026-11-16). No retail art is committed.

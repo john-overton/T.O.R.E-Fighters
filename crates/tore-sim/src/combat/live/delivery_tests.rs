@@ -67,6 +67,7 @@ fn carrying_as(weapon: Weapon, count: u16, class: StrikeClass) -> State {
     config.stations = vec![
         gun,
         Station {
+            slew: Default::default(),
             weapon,
             mount: [0.; 3],
             count,
@@ -100,6 +101,7 @@ fn pass(altitude: f64, z: f64, knots: f64, dive: f64) -> Launcher {
         alive: true,
         body_present: true,
         controls: sensors::Controls::default(),
+        deployed: Default::default(),
     }
 }
 

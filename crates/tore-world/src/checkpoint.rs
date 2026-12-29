@@ -444,6 +444,9 @@ impl World {
             // Stage F phase 2's revival bookkeeping (F2-V), the revival
             // section.
             revival,
+            // Diagnostics of the last jammer review (SAM-2): the decisions
+            // are on the combat rows.
+            jammer_review: _,
         } = self;
         match section {
             Section::Roster => roster.save(s, None),

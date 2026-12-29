@@ -402,9 +402,10 @@ fn put(world: &mut World, victim: PlaneId, position: [f64; 3], like: &tore_sim::
 fn aim(world: &mut World, burst: &Burst) {
     let shooter = flight_of(world, burst.shooter).clone();
     let forward = attitude::Basis::new(shooter.yaw, shooter.pitch, shooter.bank).forward;
-    let position = std::array::from_fn(|i| {
-        shooter.position[i] + (forward[i] * ROUND_FPS - shooter.velocity[i]) / 120. * FLIGHT
-    });
+    // Since 2026-12-22 a round carries the shooter's velocity, so a victim
+    // flying that velocity meets it at the muzzle speed alone.
+    let position =
+        std::array::from_fn(|i| shooter.position[i] + forward[i] * ROUND_FPS / 120. * FLIGHT);
     put(world, burst.victim, position, &shooter);
 }
 

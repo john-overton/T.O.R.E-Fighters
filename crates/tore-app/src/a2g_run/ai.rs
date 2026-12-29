@@ -18,7 +18,8 @@
 //!     [--from NM] [--altitude FT] [--speed KT] [--heading DEG] [--dive DEG]
 //!     [--defenses AAA SAM] [--surface-seed N] [--seconds S]
 //!     [--sead-at S | --sead-after-shot S] [--sead-site ID]...
-//!     [--follow-threat] [--follow-egress]
+//!     [--follow-threat] [--follow-egress] [--follow-through] [--site-pass]
+//!     [--quick-wing-load]
 //!     [--place-site ID,BEARING,RANGE_FT]... [--site-sight ID,FEET]...
 //!     [--terrain-map RADIUS_FT,STEP_FT] [--terrain-nodes RADIUS_FT]
 //! ```
@@ -115,6 +116,21 @@
 //!   The summary's `reach_margin_ft` is the least margin the striker kept,
 //!   sampled every quarter second, to the reach of any defence it knew at
 //!   the time (its ring less the ring's margin); negative inside one.
+//! - `PLAN t= range_ft=R seconds=S advance_ft=A`: a fixed-wing striker's
+//!   stand-off release plan, when it is made or moves by 100 ft or more (the
+//!   range from the target, the round's flight and the turn away's advance;
+//!   docs/spec/ai-strike.md, "Stand-off reach" and "Stealth against threat
+//!   rings", SAM-3). With `--site-pass`: `SITEPASS id= name= closest_ft=F`
+//!   at the end of the run, how near the striker came to each hostile SAM
+//!   site (horizontal, a quarter-second sample), `SITEHOME id= name=
+//!   closest_ft=F` the same for its way home once its strike is over (SAM
+//!   check, 2026-12-27), and `sam_ft=` on `BAY`
+//!   lines, how far it was from the nearest one when the doors moved; and
+//!   `SITERING t= id= name= clean_ft=C ring_ft=R jammer=yes|no` when the
+//!   striker's picture first holds a hostile SAM site's ring or it moves by
+//!   100 ft: R the ring it plans with, C the same with its jammer off
+//!   (RADAR-MERGE, 2026-11-17: a jamming aircraft's rings are the jammed
+//!   detection ranges).
 //! - `LASER plane=P state=S mask=M`: the laser of the striker, and of the
 //!   buddy when there is one, each time its state or mask changes (slice
 //!   ST-L). The summary counts the seconds a laser weapon of the run was in
@@ -134,7 +150,7 @@ use tore_sim::{
         controller::Activity, engagement::StrikeRole, mission::AiActor, strike::Pass as StrikePass,
         weapon_service::Rounds, wing::PlayerOrder,
     },
-    attitude::Vector,
+    attitude::{Vector, dot},
     combat::{
         blast::MarkKind,
         delivery::DeliveryMode,
@@ -341,6 +357,33 @@ pub(crate) struct Config {
     /// `--seconds`) until the striker egresses, and settles from there, so
     /// what happens on the way out is seen (slice HF1).
     pub follow_egress: bool,
+    /// `--follow-through`: the run goes on (within `--seconds`) until the
+    /// striker's strike is over (home, or gone from the strike) and no
+    /// round of its flies, and settles from there, so a watch, a second
+    /// shot, the next target and the egress are all seen (FOLLOW-THROUGH,
+    /// John, 2026-12-27).
+    pub follow_through: bool,
+    /// `--quick-wing-load`: with `--quick-wing`, the wing mate is fitted
+    /// with the striker's store as well, so a bomb run is not left with
+    /// nothing to do by a mate's stand-off rounds that cover every target
+    /// (FOLLOW-THROUGH, 2026-12-27).
+    pub quick_wing_load: bool,
+    /// `--steer-trace`: ten times a second, a `STEER` line with the
+    /// striker's heading, ground track, the heading the AI asked for, its
+    /// bank, roll stick and pedal and the bomb cue's offset from the aim, so a
+    /// line-up's heading capture can be measured (overshoot, stick
+    /// reversals, bank swings; slice LINEUP, 2026-12-21). Reporting only:
+    /// the flight is the same with or without it.
+    pub steer_trace: bool,
+    /// `--site-pass`: reports how near the striker flew to each hostile SAM
+    /// site (`SITEPASS` lines) and, on a `BAY` line, how far it was from
+    /// the nearest one when the doors moved (SAM-3, 2026-11-16).
+    pub site_pass: bool,
+    /// `--ecm-failed`: the striker starts with its ECM lost, as damage
+    /// leaves it (no jammer on its combat row), so it neither jams nor plans
+    /// its threat rings with a jammer (RADAR-MERGE, 2026-11-17). An `ECM`
+    /// line says so.
+    pub ecm_failed: bool,
     /// `--place-site ID,BEARING_DEG,RANGE_FT`: the hostile SAM or gun site
     /// `ID` is moved, before the first tick, to that compass bearing and
     /// range from the target, so a test can lay out the threats a
@@ -748,6 +791,11 @@ struct Watch {
     gunship_bursts: usize,
     /// The strike phase last reported.
     phase: Option<tore_sim::ai::strike::Phase>,
+    /// When the striker's strike was last seen over with no round of its
+    /// flying (`--follow-through`).
+    through_at: Option<f64>,
+    /// The striker's wing mates' strike phases, as last reported (`MATE`).
+    mates: BTreeMap<u32, tore_sim::ai::strike::Phase>,
     /// The strike target last reported, and whether the committed-to-release
     /// window was open and when it first held a defence back (T.O.R.E,
     /// 2026-10-28).
@@ -760,6 +808,13 @@ struct Watch {
     threat_call: Option<(tore_sim::ai::helicopter_threat::Decision, u64)>,
     /// A helicopter's move-ahead plan last reported (its planning tick).
     ahead: Option<u64>,
+    /// Whether the striker's bay doors last read open (0.95 or more) or shut
+    /// (0.05 or less), for the `BAY` lines (BMB-AI, 2026-11-16): none until
+    /// the first reading, and always none for an aircraft with no bay.
+    doors: Option<bool>,
+    /// Whether the striker's jammer was on at the last tick, for the
+    /// `JAMMER` lines (SAM-2, 2026-11-16).
+    jamming: bool,
     /// The planes whose lasers are reported, and what each last showed.
     lasers: Vec<(u32, Option<LaserShown>)>,
     /// Ticks a laser weapon of the run flew guiding, and ticks of those its
@@ -778,6 +833,23 @@ struct Watch {
     /// The least margin the striker kept to the reach of any defence it
     /// knew then (its ring less the ring's margin), feet; negative inside.
     reach_margin_ft: f64,
+    /// `--site-pass` is on: the `SITEPASS` lines and the `BAY` line's
+    /// `sam_ft`.
+    site_pass: bool,
+    /// `--steer-trace` (slice LINEUP).
+    steer_trace: bool,
+    /// The nearest the striker came to each hostile SAM site, by id, feet
+    /// (horizontal, a quarter-second sample): `SITEPASS` lines.
+    site_closest: BTreeMap<u32, f64>,
+    /// The same once its strike is over (home, or the strike dropped): the
+    /// way home's `SITEHOME` lines (SAM check, 2026-12-27).
+    site_home: BTreeMap<u32, f64>,
+    /// The stand-off release plan last reported (`PLAN` lines), by its
+    /// range, whole hundreds of feet.
+    plan_reported: Option<i64>,
+    /// Each hostile site's ring last reported (`SITERING` lines), with and
+    /// without the striker's jammer, whole hundreds of feet.
+    rings_reported: BTreeMap<u32, (i64, i64)>,
     break_ticks: u64,
     /// The striker's hit points last reported (`HURT` lines, slice ST-H).
     hp: Option<i32>,
@@ -844,9 +916,13 @@ impl Watch {
             gunship_burst: None,
             gunship_bursts: 0,
             phase: None,
+            mates: BTreeMap::new(),
+            through_at: None,
             strike_target: None,
             committed: false,
             commit_held: None,
+            doors: None,
+            jamming: false,
             no_laze: None,
             threat_call: None,
             ahead: None,
@@ -858,6 +934,12 @@ impl Watch {
             hits_tick: 0,
             min_agl_ft: f64::INFINITY,
             reach_margin_ft: f64::INFINITY,
+            site_pass: false,
+            steer_trace: false,
+            site_closest: BTreeMap::new(),
+            site_home: BTreeMap::new(),
+            plan_reported: None,
+            rings_reported: BTreeMap::new(),
             break_ticks: 0,
             hp: None,
             shots_seen: BTreeSet::new(),
@@ -926,6 +1008,43 @@ impl Scene {
     }
 }
 
+/// `--steer-trace`: the striker's heading, track, asked heading, bank, roll
+/// stick and the bomb cue's offset from the aim (slice LINEUP).
+fn report_steer(scene: &Scene, w: &Watch, t: f64) {
+    let Some(actor) = scene.actor(w.plane) else {
+        return;
+    };
+    let Some(fly) = actor.trace().fly.as_ref() else {
+        return;
+    };
+    let f = actor.flight();
+    let track = f.velocity[0]
+        .atan2(f.velocity[2])
+        .to_degrees()
+        .rem_euclid(360.);
+    let asked = fly.intent.map_or("none".to_owned(), |i| {
+        format!("{:.2}", i.heading_deg.rem_euclid(360.))
+    });
+    let roll = fly.adapter.as_ref().map_or(0., |a| a.input.roll);
+    // The pedal: an attack run's fine rudder corrections (2026-12-21).
+    let yaw = fly.adapter.as_ref().map_or(0., |a| a.input.yaw);
+    // The cue's offset from the aim along and across the track, feet.
+    let cue = actor.strike().and_then(|s| s.cue_offset_ft()).map_or(
+        "none".to_owned(),
+        |[east, north]| {
+            let (s, c) = track.to_radians().sin_cos();
+            format!("{:.0},{:.0}", east * s + north * c, east * c - north * s)
+        },
+    );
+    println!(
+        "ai-strike: STEER t={t:.3} heading={:.2} track={track:.2} asked={asked} bank={:.2} roll={roll:.3} yaw={yaw:.3} kt={:.1} activity={} cue={cue}",
+        fly.achieved.heading_deg.rem_euclid(360.),
+        fly.achieved.bank_deg,
+        f.speed / 1.687_81,
+        actor.activity().label().replace(' ', "_"),
+    );
+}
+
 /// The strike target whenever it changes (an early retarget picks the next
 /// one inside a pass), and the committed-to-release window as it opens and
 /// closes, with whether it held a defence back (T.O.R.E, John, 2026-10-28).
@@ -975,10 +1094,38 @@ fn report_strike_flow(scene: &Scene, w: &mut Watch, t: f64) {
 }
 
 /// The reporter: called after every tick.
+/// The striker's wing mates' strike phases when they change (`MATE`), so a
+/// run can tell when each member is done and goes home (FOLLOW-THROUGH,
+/// John, 2026-12-27).
+fn observe_mates(scene: &Scene, w: &mut Watch, t: f64) {
+    let Some(wings) = scene.world.ai_wings.as_ref() else {
+        return;
+    };
+    let Some(own) = scene.actor(w.plane).map(|a| *a.identity()) else {
+        return;
+    };
+    for mate in wings.mission().actors() {
+        let identity = mate.identity();
+        if mate.id() == w.plane.0 || identity.side != own.side || identity.wing != own.wing {
+            continue;
+        }
+        let Some(phase) = mate.strike().map(|s| s.phase()) else {
+            continue;
+        };
+        if w.mates.insert(mate.id(), phase) != Some(phase) {
+            println!(
+                "ai-strike: MATE t={t:.3} plane={} phase={phase:?}",
+                mate.id()
+            );
+        }
+    }
+}
+
 fn observe(scene: &mut Scene, w: &mut Watch) {
     let t = scene.seconds();
     let tick = scene.world.combat.state.tick();
     let target_at = scene.target_row().map(|r| r.position);
+    observe_mates(scene, w, t);
     // The AI's activity, when it changes.
     let (activity, alive) = match scene.actor(w.plane) {
         Some(actor) => (Some(actor.activity()), actor.alive()),
@@ -1039,11 +1186,109 @@ fn observe(scene: &mut Scene, w: &mut Watch) {
             w.gunship_rounds,
         );
     }
+    // The bay doors of a striker with a bay, when they open and shut
+    // (BMB-AI, 2026-11-16): `BAY t=.. state=open|shut bay=..`, the first
+    // reading kept quiet so only changes are lines.
+    if let Some(actor) = scene.actor(w.plane)
+        && actor.flight().bay_available()
+    {
+        let door = actor.flight().bay;
+        let reading = if door >= tore_sim::combat::bays::DOORS_READY {
+            Some(true)
+        } else if door <= 0.05 {
+            Some(false)
+        } else {
+            None
+        };
+        if let Some(open) = reading
+            && w.doors != Some(open)
+        {
+            if w.doors.is_some() {
+                // `sam_ft`: how far the striker is from the nearest hostile
+                // SAM site when the doors move (SAM-3: a stealth aircraft
+                // opens them outside the ring the open bay gives).
+                let sam = state
+                    .targets
+                    .iter()
+                    .filter(|row| {
+                        row.category & 0x1000 != 0 && row.aircraft.is_none() && row.hp > 0
+                    })
+                    .map(|row| horizontal(actor.flight().position, row.position))
+                    .fold(f64::INFINITY, f64::min);
+                let near = if w.site_pass && sam.is_finite() {
+                    format!(" sam_ft={sam:.0}")
+                } else {
+                    String::new()
+                };
+                println!(
+                    "ai-strike: BAY t={t:.3} state={} bay={door:.2}{near}",
+                    if open { "open" } else { "shut" },
+                );
+            }
+            w.doors = Some(open);
+        }
+    }
+    // The striker's jammer as it switches (SAM-2, 2026-11-16): `JAMMER t=..
+    // state=on|off locked= guided= threat=` with the review's cues, and
+    // `rings=` each hostile radar on the air in its line of sight as
+    // distance/clean detection range, nautical miles, nearest first.
+    if let Some(row) = scene
+        .world
+        .combat
+        .state
+        .targets
+        .iter()
+        .find(|t| t.id == w.plane.0)
+        && row.jammer_active != w.jamming
+    {
+        let yes = |b: bool| if b { "yes" } else { "no" };
+        let cues = scene
+            .world
+            .jammer_review
+            .iter()
+            .find(|(id, _)| *id == w.plane.0)
+            .map(|(_, cues)| *cues)
+            .unwrap_or_default();
+        let rings: Vec<String> = scene
+            .world
+            .jammer_rings(w.plane.0)
+            .iter()
+            .take(4)
+            .map(|(distance, ring)| format!("{distance:.2}/{ring:.2}"))
+            .collect();
+        println!(
+            "ai-strike: JAMMER t={t:.3} state={} locked={} guided={} threat={} rings={}",
+            if row.jammer_active { "on" } else { "off" },
+            yes(cues.locked),
+            yes(cues.guided_on),
+            yes(cues.inside_threat),
+            if rings.is_empty() {
+                "none".to_owned()
+            } else {
+                rings.join(",")
+            }
+        );
+        w.jamming = row.jammer_active;
+    }
     // The lowest the striker flew and, for a helicopter, its break once a
     // second (slice ST-H): heading, the threat's bearing and the break's
     // angle off it, what the terrain hid, the height, speed and bank.
     if alive && let Some(actor) = scene.actor(w.plane) {
         let f = actor.flight();
+        // The way home after the strike (SAM check, 2026-12-27): how near it
+        // flies to each hostile SAM site once its strike is over, when the
+        // ground picture may be gone.
+        if w.site_pass && tick.is_multiple_of(30) && actor.strike().is_none_or(|s| s.home()) {
+            for site in state
+                .targets
+                .iter()
+                .filter(|row| row.category & 0x1000 != 0 && row.aircraft.is_none() && row.hp > 0)
+            {
+                let distance = horizontal(f.position, site.position);
+                let nearest = w.site_home.entry(site.id).or_insert(f64::INFINITY);
+                *nearest = nearest.min(distance);
+            }
+        }
         w.min_agl_ft = w
             .min_agl_ft
             .min(f.position[1] - scene.ground(f.position[0], f.position[2]));
@@ -1058,6 +1303,65 @@ fn observe(scene: &mut Scene, w: &mut Watch) {
                 w.reach_margin_ft = w
                     .reach_margin_ft
                     .min(horizontal(f.position, ring.centre) - reach);
+            }
+            // How near it flew to each hostile SAM site (SA-6 or SA-2 against
+            // a stealth aircraft: SAM-3, 2026-11-16), and its stand-off plan.
+            for site in state
+                .targets
+                .iter()
+                .filter(|row| row.category & 0x1000 != 0 && row.aircraft.is_none() && row.hp > 0)
+            {
+                let distance = horizontal(f.position, site.position);
+                let nearest = w.site_closest.entry(site.id).or_insert(f64::INFINITY);
+                *nearest = nearest.min(distance);
+            }
+            // The ring it plans with round each hostile SAM site, and the one
+            // it would plan with its jammer off (RADAR-MERGE, 2026-11-17).
+            if w.site_pass {
+                let side = actor.identity().side;
+                let clean = picture.echo().clone().jamming(None);
+                let rings = tore_sim::ai::helicopter_threat::jet_rings(picture, side);
+                let quiet =
+                    tore_sim::ai::helicopter_threat::jet_rings_as(picture, side, &clean, false);
+                for (ring, quiet) in rings.iter().zip(&quiet) {
+                    let is_sam = state.targets.iter().any(|row| {
+                        row.id == ring.id && row.category & 0x1000 != 0 && row.aircraft.is_none()
+                    });
+                    let key = (
+                        (quiet.radius_ft / 100.).round() as i64,
+                        (ring.radius_ft / 100.).round() as i64,
+                    );
+                    if is_sam && w.rings_reported.get(&ring.id) != Some(&key) {
+                        w.rings_reported.insert(ring.id, key);
+                        println!(
+                            "ai-strike: SITERING t={t:.3} id={:#010x} name={} clean_ft={:.0} ring_ft={:.0} jammer={}",
+                            ring.id,
+                            scene
+                                .world
+                                .combat
+                                .ground_name(ring.id)
+                                .unwrap_or("unnamed")
+                                .replace(' ', "_"),
+                            quiet.radius_ft,
+                            ring.radius_ft,
+                            if picture.echo().jammer.is_some() {
+                                "yes"
+                            } else {
+                                "no"
+                            },
+                        );
+                    }
+                }
+            }
+            if let Some(plan) = actor.strike().and_then(|s| s.release_plan()) {
+                let key = (plan.range_ft / 100.).round() as i64;
+                if w.plan_reported != Some(key) {
+                    w.plan_reported = Some(key);
+                    println!(
+                        "ai-strike: PLAN t={t:.3} range_ft={:.0} seconds={:.1} advance_ft={:.0}",
+                        plan.range_ft, plan.seconds, plan.advance_ft
+                    );
+                }
             }
         }
         if let Some((b, bearing)) = actor.trace().rotor_break {
@@ -1147,6 +1451,9 @@ fn observe(scene: &mut Scene, w: &mut Watch) {
         }
     }
     report_strike_flow(scene, w, t);
+    if w.steer_trace && tick.is_multiple_of(12) {
+        report_steer(scene, w, t);
+    }
     let no_laze = scene
         .actor(w.plane)
         .and_then(|a| a.strike())
@@ -1294,10 +1601,10 @@ fn observe(scene: &mut Scene, w: &mut Watch) {
         .filter(|p| p.owner == w.plane.0 && !w.seen.contains(&p.id))
         .filter(|p| p.weapon.as_ref().is_none_or(|wp| !live::is_gun(wp)))
         .filter(|p| p.gun_round.is_none())
-        .map(|p| (p.id, p.position, p.station, p.weapon.clone()))
+        .map(|p| (p.id, p.position, p.previous, p.station, p.weapon.clone()))
         .collect();
     let at = scene.striker_at(w.plane);
-    for (id, position, station, weapon) in fresh {
+    for (id, position, previous, station, weapon) in fresh {
         w.seen.insert(id);
         if let Some(store) = weapon
             .as_ref()
@@ -1357,8 +1664,25 @@ fn observe(scene: &mut Scene, w: &mut Watch) {
             });
         let lead = scene.actor(w.plane).map_or(0., hooks::lead);
         let dive = hooks::dive_deg(scene.striker_velocity(w.plane));
+        // How far open its bay doors stood at the release (BMB-AI, 2026-11-16):
+        // 0 for an aircraft with no bay, which has none to open.
+        let doors = scene.actor(w.plane).map_or(0., |a| a.flight().bay);
+        // Where the round started against the aircraft, feet right, up and
+        // forward (B2-9, as the human run's `origin` line): the AI's release
+        // from a bay grid is checked against the grid's cells.
+        if let Some(actor) = scene.actor(w.plane) {
+            let launcher = tore_world::combat::launcher(actor.flight());
+            let from: Vector = std::array::from_fn(|i| previous[i] - launcher.position[i]);
+            println!(
+                "ai-strike: ORIGIN t={t:.3} n={} station={station} right={:.2} up={:.2} forward={:.2}",
+                w.releases,
+                dot(from, launcher.basis.right),
+                dot(from, launcher.basis.up),
+                dot(from, launcher.basis.forward),
+            );
+        }
         println!(
-            "ai-strike: RELEASE t={t:.3} n={} weapon={} station={station} alt_ft={alt:.0} speed_kt={speed:.0} range_ft={range:.0}{aim} lead_ft={lead:.0} dive_deg={dive:.0}{guided}",
+            "ai-strike: RELEASE t={t:.3} n={} weapon={} station={station} alt_ft={alt:.0} speed_kt={speed:.0} range_ft={range:.0}{aim} lead_ft={lead:.0} dive_deg={dive:.0}{guided} bay={doors:.2}",
             w.releases,
             if name.is_empty() { "unknown" } else { &name },
         );
@@ -1645,7 +1969,12 @@ fn print_rings(scene: &Scene, w: &Watch, t: f64, target_at: Option<Vector>) {
     if let Some(actor) = scene.actor(w.plane)
         && let Some(picture) = actor.ground_picture()
     {
-        let rings = tore_sim::ai::helicopter_threat::known_rings(picture, actor.identity().side);
+        // A fixed-wing striker's rings are sized for its own echo (SAM-3).
+        let rings = if actor.is_rotorcraft() {
+            tore_sim::ai::helicopter_threat::known_rings(picture, actor.identity().side)
+        } else {
+            tore_sim::ai::helicopter_threat::jet_rings(picture, actor.identity().side)
+        };
         let text: Vec<String> = rings
             .iter()
             .map(|r| {
@@ -2062,6 +2391,7 @@ pub(super) fn run(o: &Options, resources: &BTreeMap<String, Vec<u8>>) -> AppResu
     let skill = Skill::ALL[o.skill.unwrap_or(1) as usize];
     let ordering = cfg.order.is_some();
     let mut spec = MissionSpec::new(&o.theater, o.aircraft);
+    spec.weather.wind = crate::scenery::launch_overrides()?.wind;
     spec.ground_target = Some(o.stem.clone());
     spec.aaa = Defense::from_level(o.defenses.0).ok_or("defense levels are 0 to 3")?;
     spec.sam = Defense::from_level(o.defenses.1).ok_or("defense levels are 0 to 3")?;
@@ -2123,6 +2453,10 @@ pub(super) fn run(o: &Options, resources: &BTreeMap<String, Vec<u8>>) -> AppResu
     }
     spec.validate()?;
     let mut world = World::new(&spec, resources, Seating::Open)?;
+    if spec.weather.wind.is_some() {
+        let [east, _, north] = world.terrain.wind();
+        println!("ai-strike: WIND east_fps={east:.2} north_fps={north:.2}");
+    }
     if let Some(why) = &world.terrain.surface.unresolved {
         return Err(format!("the ground target stands nowhere: {why}").into());
     }
@@ -2278,6 +2612,14 @@ pub(super) fn run(o: &Options, resources: &BTreeMap<String, Vec<u8>>) -> AppResu
         // (a takeover does not keep it yet, slice ST-K), so the mission's
         // role rule runs again.
         scene.world.give_back_plane(SEAT)?;
+        // `--quick-wing-load`: the wing mate carries the striker's store
+        // too, in place of its default load.
+        if cfg.quick_wing_load {
+            let mate = PlaneId(striker.0 + 1);
+            scene.world.take_plane(SEAT, mate)?;
+            fit_store(&mut scene.world, mate.0, o, resources)?;
+            scene.world.give_back_plane(SEAT)?;
+        }
         if let Some(wings) = scene.world.ai_wings.as_mut() {
             wings.apply_strike_roles(
                 &[tore_sim::ai::engagement::GroupObjective::Inherit; 6],
@@ -2323,6 +2665,23 @@ pub(super) fn run(o: &Options, resources: &BTreeMap<String, Vec<u8>>) -> AppResu
         }
     }
     let mut watch = Watch::new(striker, target);
+    watch.site_pass = cfg.site_pass;
+    watch.steer_trace = cfg.steer_trace;
+    if cfg.ecm_failed
+        && let Some(row) = scene
+            .world
+            .combat
+            .state
+            .targets
+            .iter_mut()
+            .find(|t| t.id == striker.0)
+    {
+        // What an ECM lost to damage leaves on an AI aircraft's row
+        // (`AiWings`' fault handling): no jammer.
+        row.jammer = None;
+        row.jammer_active = false;
+        println!("ai-strike: ECM t=0.000 failed=yes");
+    }
     let mut sead_done = false;
     if let Some(b) = &buddy {
         watch.lasers.push((b.plane.0, None));
@@ -2685,15 +3044,31 @@ pub(super) fn run(o: &Options, resources: &BTreeMap<String, Vec<u8>>) -> AppResu
         }
         // Done when the striker is gone or the last round has landed and the
         // striker has had time to leave.
+        if cfg.follow_through {
+            let striking = scene
+                .actor(striker)
+                .and_then(|a| a.strike())
+                .is_some_and(|s| !s.home());
+            // Not over before the strike was first seen.
+            if striking || watch.busy() || watch.phase.is_none() {
+                watch.through_at = None;
+            } else if watch.through_at.is_none() {
+                watch.through_at = Some(t);
+            }
+        }
         let over = [
             watch.lost,
+            watch.through_at,
             watch.last_impact.filter(|_| {
                 !(watch.busy()
+                    || cfg.follow_through
                     || (cfg.follow_threat && watch.keeping_out())
                     || (cfg.follow_egress && !watch.egress))
             }),
             watch.egress_at.filter(|_| {
-                cfg.follow_egress && !(watch.busy() || (cfg.follow_threat && watch.keeping_out()))
+                cfg.follow_egress
+                    && !cfg.follow_through
+                    && !(watch.busy() || (cfg.follow_threat && watch.keeping_out()))
             }),
         ]
         .into_iter()
@@ -2705,6 +3080,31 @@ pub(super) fn run(o: &Options, resources: &BTreeMap<String, Vec<u8>>) -> AppResu
     }
     let t = scene.seconds();
     let hp_end = scene.target_row().map(|r| r.hp);
+    // The nearest the striker came to each hostile SAM site on its way home
+    // (SAM check, 2026-12-27).
+    for (id, feet) in watch.site_home.iter().filter(|_| watch.site_pass) {
+        println!(
+            "ai-strike: SITEHOME id={id:#010x} name={} closest_ft={feet:.0}",
+            scene
+                .world
+                .combat
+                .ground_name(*id)
+                .unwrap_or("unnamed")
+                .replace(' ', "_"),
+        );
+    }
+    // The nearest the striker came to each hostile SAM site (SAM-3).
+    for (id, feet) in watch.site_closest.iter().filter(|_| watch.site_pass) {
+        println!(
+            "ai-strike: SITEPASS id={id:#010x} name={} closest_ft={feet:.0}",
+            scene
+                .world
+                .combat
+                .ground_name(*id)
+                .unwrap_or("unnamed")
+                .replace(' ', "_"),
+        );
+    }
     println!(
         "ai-strike: summary t={t:.3} ran_s={:.1} profile={} releases={} impacts={} kills={} egress={} lost={} activity={} target_hp={}/{} closest_ft={} store_rounds_left={} gun_rounds={} bursts={} fall_s={:.1} blind_s={:.1} min_agl_ft={} break_s={:.1} reach_margin_ft={}",
         t - started,

@@ -10,6 +10,7 @@ mod a4e_animation;
 mod a7_animation;
 mod ac130_animation;
 mod additional_animation;
+mod ai_envelope_probe;
 mod ai_roster_probe;
 mod aim_box;
 mod aircraft;
@@ -23,7 +24,11 @@ mod attitude;
 mod audio;
 mod av8_animation;
 mod awacs_animation;
+mod b1b_animation;
+mod b2_animation;
+mod b52_animation;
 mod b747_animation;
+mod bay_doors;
 mod blast_climate;
 mod blast_preview;
 mod bridge_audit;
@@ -53,12 +58,16 @@ mod effect_renderer;
 mod ejection_art;
 mod engine_material;
 mod f104_animation;
+mod f111_animation;
+mod f117_animation;
 mod f14_animation;
 mod f14_geometry;
 mod f15_animation;
+mod f15e_animation;
 mod f16_animation;
 mod f22_animation;
 mod f4_animation;
+mod f5e_animation;
 mod feedback;
 mod fill_renderer;
 mod flak_pass;
@@ -81,6 +90,7 @@ mod graphics;
 mod graphics_api;
 mod graphics_prompt;
 mod graphics_screen;
+mod gripen_animation;
 mod gun_flash;
 mod gun_flash_preview;
 mod gunsight_probe;
@@ -98,15 +108,21 @@ mod instruments;
 mod internet_screen;
 mod lens_flare;
 mod loading;
+mod loadperf_probe;
 mod lobby_screen;
 mod locate;
 mod look;
+mod m2000_animation;
 mod menu;
+mod mf1_animation;
 mod mi24_animation;
 mod mig17_animation;
 mod mig21_animation;
 mod mig23_animation;
+mod mig25_animation;
 mod mig29_animation;
+mod mig29v_animation;
+mod mig31_animation;
 mod mirrors;
 mod missile_acceptance;
 mod missile_sag;
@@ -153,7 +169,10 @@ mod store_sizes;
 mod stores_preview;
 mod su25_animation;
 mod su27_animation;
+mod su27v_animation;
+mod su34_animation;
 mod su35_animation;
+mod su35b_animation;
 mod surface_battle;
 mod surface_drive;
 mod surface_dump;
@@ -173,10 +192,15 @@ mod terrain_audit;
 mod terrain_chunks;
 mod terrain_colors;
 mod terrain_seams;
+mod tornado_animation;
+mod tu160_animation;
+mod tu26_animation;
+mod tu95_animation;
 mod ui_text;
 mod ui_text_renderer;
 mod updates;
 mod v22_animation;
+mod variant_rebase;
 mod variety_animation;
 mod variety_rotors;
 mod vegetation;
@@ -1392,6 +1416,10 @@ impl App {
                         // The same rule as the keyboard: returning to the air
                         // radar comes before spending the power switch.
                     } else {
+                        if command == tore_input::PilotCommand::Toggle(tore_input::Switch::Jammer) {
+                            let message = self.jammer_message();
+                            self.flight_ui.message(message);
+                        }
                         self.input.queue(command);
                         self.announce_stability(command);
                     }
@@ -2193,6 +2221,10 @@ impl App {
                 if switch == tore_input::Switch::Radar && self.radar_key_returns() {
                     return Action::Click;
                 }
+                if switch == tore_input::Switch::Jammer {
+                    let message = self.jammer_message();
+                    self.flight_ui.message(message);
+                }
                 self.input.queue(tore_input::PilotCommand::Toggle(switch));
                 Action::None
             }
@@ -2478,6 +2510,28 @@ impl App {
             "Air-Ground Radar off"
         });
         Action::Click
+    }
+    /// What a press of the jammer key (`J`) says (SAM-2, 2026-11-16, agent
+    /// decision): the switch's new state when the aircraft's jammer can jam
+    /// radars, else why it cannot. The switch moves either way: the ECM
+    /// record's own missile deception follows it (docs/spec/countermeasures.md).
+    fn jammer_message(&self) -> &'static str {
+        let frame = net::play::current_frame(&self.world, &self.net_flight, &self.net);
+        if !frame
+            .config
+            .sensors
+            .jammer
+            .as_ref()
+            .is_some_and(tore_sim::combat::live::radiates)
+        {
+            "No radar jammer"
+        } else if frame.readout.damage.ecm_failed {
+            "Jammer failed"
+        } else if frame.flight.jammer {
+            "Jammer off"
+        } else {
+            "Jammer on"
+        }
     }
     /// Ctrl+X: the nearest hostile ground object, with the Easy targeting
     /// cheat (or the AC-130's sight) only.
@@ -7643,6 +7697,12 @@ struct ProbeScript {
     ai_flight_model: ai_wings::AiFlightModel,
     threats: Vec<(u64, ProbeThreat)>,
     matrix: Option<PathBuf>,
+    /// `--probe-matrix-opponents`: the matrix's opponents, empty for the
+    /// fighter group ([`probe_matrix_opponents`]).
+    matrix_opponents: Vec<tore_formats::aircraft::AircraftId>,
+    /// `--probe-matrix-skills`: the enemy skills the matrix flies, empty for
+    /// all four.
+    matrix_skills: Vec<usize>,
     /// Take off from the ground start, climb and cruise on the autopilot.
     takeoff: bool,
     /// Aircraft in the player's wing, the player included.
@@ -7673,6 +7733,10 @@ struct ProbeScript {
     wing_route: Vec<[f64; 3]>,
     /// Ticks between `AI fuel:` lines (`--probe-fuel-trace`), 0 for none.
     fuel_trace_ticks: u64,
+    /// Ticks between `AI evade:` lines (`--probe-bomber-trace`), 0 for
+    /// none: each AI aircraft's heading, speed and motion branch, and where
+    /// the nearest hostile fighter it holds sits off its tail (B21).
+    bomber_trace_ticks: u64,
     /// Ticks between `AI rotor:` lines (`--probe-rotor-trace`), 0 for none:
     /// each AI helicopter and V-22's flight state and what the rotor
     /// adapter commanded (slice HF1).
@@ -7681,6 +7745,9 @@ struct ProbeScript {
     /// internal fuel (slice H3), so a return on low fuel can be probed
     /// without a half-hour mission.
     fuel_lbs: Option<f64>,
+    /// `--probe-runway-ft FEET`: every AI aircraft takes its home runway to
+    /// be this long, the ground unchanged (B10/B11). Test harness only.
+    runway_ft: Option<f64>,
     /// `--probe-lose-player TICK`: the player's aircraft crashes at this tick,
     /// so that a probe can test what the wing does without its human leader.
     /// Test harness only.
@@ -8405,9 +8472,52 @@ struct ProbeWatch {
     /// A vertical type's wheels last tick (slice H2): on the ground, sink
     /// ft/s and ground speed kt, for its `TOUCHDOWN` line.
     wheels: std::collections::BTreeMap<u32, (bool, f64, f64)>,
+    /// A conventional landing's last airborne tick on its final (2026-12-21,
+    /// the landing's rudder), for its `WHEELS ON` line.
+    final_wheels: std::collections::BTreeMap<u32, (bool, String)>,
     /// `--probe-redfor`: the player's wing is Enemy Wing 1 and the player
     /// flies this plane, not plane 0.
     redfor: Option<u32>,
+    /// A conventional landing's numbers (2026-12-27, the traffic pattern),
+    /// for its `AI probe landing:` line.
+    landings: std::collections::BTreeMap<u32, ProbeLanding>,
+}
+
+/// One conventional AI landing as the probe saw it (2026-12-27): measured
+/// for the traffic pattern's before and after table, read only.
+#[derive(Default)]
+struct ProbeLanding {
+    label: String,
+    aircraft: String,
+    /// Largest bank, degrees, in the marshal and pattern (before final).
+    bank_pattern: f64,
+    /// Largest bank, degrees, on final above 50 ft.
+    bank_final: f64,
+    /// Lowest height over the ground, ft, in the marshal and pattern.
+    lowest_agl: f64,
+    /// Lowest wheel height over the runway, ft, on final more than 6,000 ft
+    /// out (the go-around gate).
+    lowest_final_out: f64,
+    seen_pattern: bool,
+    go_arounds: u32,
+    /// Touchdown: knots, feet right of the centre line, feet past the
+    /// threshold, and runway length.
+    touchdown: Option<(f64, f64, f64, f64)>,
+    /// Feet of runway left past the stop.
+    runway_left: Option<f64>,
+    /// Internal fuel at the start of the landing and at the touchdown, lb.
+    fuel: (Option<f64>, Option<f64>),
+    /// Ticks spent in the marshal and in the pattern.
+    marshal_ticks: u64,
+    pattern_ticks: u64,
+    /// B10: the landing distance the aircraft works out at its touchdown
+    /// fuel, ft past the threshold (margin included).
+    predicted: Option<f64>,
+    /// The same at a tenth of its internal capacity (the landing reserve).
+    predicted_reserve: Option<f64>,
+    /// B10/B11: ticks in the fuel hold, and fuel dumped, lb.
+    hold_ticks: u64,
+    dumped: Option<f64>,
 }
 
 /// Aircraft on the ground closer than this are reported as touching.
@@ -8475,13 +8585,25 @@ impl ProbeWatch {
             let own_wing = slot.side == own_side && slot.wing_number == 1;
             if own_wing && self.trace > 0 && tick.is_multiple_of(self.trace) {
                 println!(
-                    "t={tick} ({seconds:.1}s) trace {}: {:?} leg={:?} {} thr={:.2} brake={}",
+                    "t={tick} ({seconds:.1}s) trace {}: {:?} leg={:?} pattern={:?} {} thr={:.2} brake={} bank={:.0} gear={:.1} flaps={:.1} vs={:.0} fuel={:.0}",
                     slot.label(),
                     phase,
                     actor.airfield().map(|s| s.leg()),
+                    actor.airfield().and_then(|s| s.pattern()).map(|p| (
+                        p.leg,
+                        p.height_ft as i32,
+                        p.offset_ft as i32,
+                        p.radius_ft as i32,
+                        p.turn_along_ft as i32
+                    )),
                     line(f),
                     f.throttle,
-                    f.brake_out
+                    f.brake_out,
+                    f.bank.to_degrees(),
+                    f.gear,
+                    f.flaps,
+                    f.velocity[1],
+                    f.fuel
                 );
             }
             let key = if own_wing {
@@ -8609,6 +8731,120 @@ impl ProbeWatch {
             } else {
                 self.wheels.remove(&slot.id);
             }
+            // A conventional landing's numbers (2026-12-27).
+            if let Some(sequence) = actor.airfield().filter(|s| {
+                s.lift() == tore_sim::ai::airfield::Lift::Conventional && !s.is_departure()
+            }) {
+                let entry = self
+                    .landings
+                    .entry(slot.id)
+                    .or_insert_with(|| ProbeLanding {
+                        label: slot.label(),
+                        aircraft: format!("{:?}", slot.aircraft),
+                        lowest_agl: f64::INFINITY,
+                        lowest_final_out: f64::INFINITY,
+                        ..ProbeLanding::default()
+                    });
+                entry.fuel.0.get_or_insert(f.fuel);
+                entry.go_arounds = sequence.go_arounds();
+                if sequence.fuel_hold().is_some() {
+                    entry.hold_ticks += 1;
+                }
+                entry.dumped = Some(sequence.dumped_lbs()).filter(|d| *d > 0.);
+                let [x, y, z] = f.position;
+                let agl = y - world.surface(x, z).height;
+                let bank = f.bank.to_degrees().abs();
+                let clearance = f.model().configuration().equipment.ground_clearance_ft;
+                let point = sequence.landing_point();
+                let (along, cross) = sequence.landing_frame(f.position);
+                let wheels = f.research.as_ref().is_some_and(|r| r.on_ground);
+                match sequence.phase() {
+                    Phase::Marshal | Phase::Approach if actor.alive() && !wheels => {
+                        entry.seen_pattern = true;
+                        entry.bank_pattern = entry.bank_pattern.max(bank);
+                        entry.lowest_agl = entry.lowest_agl.min(agl);
+                        if sequence.phase() == Phase::Marshal {
+                            entry.marshal_ticks += 1;
+                        } else {
+                            entry.pattern_ticks += 1;
+                        }
+                    }
+                    Phase::Final if actor.alive() && !wheels => {
+                        let height = y - clearance - point[1];
+                        if height > 50. {
+                            entry.bank_final = entry.bank_final.max(bank);
+                        }
+                        if along < -tore_sim::ai::airfield::GO_AROUND_GATE_FT {
+                            entry.lowest_final_out = entry.lowest_final_out.min(height);
+                        }
+                    }
+                    Phase::Final | Phase::Rollout if wheels && entry.touchdown.is_none() => {
+                        let threshold = along + tore_sim::airport::AIM_PAST_THRESHOLD_FT;
+                        entry.touchdown = Some((
+                            f.speed / 1.68781,
+                            cross,
+                            threshold,
+                            sequence.runway().length_ft,
+                        ));
+                        entry.fuel.1 = Some(f.fuel);
+                        entry.predicted = Some(actor.landing_distance_ft(f.fuel));
+                        let reserve = 0.1 * f.model().configuration().mass.internal_fuel_lbs;
+                        entry.predicted_reserve = Some(actor.landing_distance_ft(reserve));
+                    }
+                    Phase::TaxiClear if entry.runway_left.is_none() => {
+                        if let Some((_, _, _, length)) = entry.touchdown {
+                            let threshold = along + tore_sim::airport::AIM_PAST_THRESHOLD_FT;
+                            entry.runway_left = Some(length - threshold);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            // A conventional landing's touchdown (2026-12-21): how well the
+            // wheels met the runway, from the last tick before they touched
+            // (the tyres straighten the path at once). Heading and track
+            // are degrees right of the runway's course, drift the track
+            // less the heading, side speed the ground velocity across the
+            // body (the touchdown rule's), cross feet right of the centre
+            // line.
+            if let Some(sequence) = actor.airfield().filter(|s| {
+                s.lift() == tore_sim::ai::airfield::Lift::Conventional
+                    && !s.is_departure()
+                    && matches!(s.phase(), Phase::Final | Phase::Rollout)
+            }) {
+                let wheels = f.research.as_ref().is_some_and(|r| r.on_ground);
+                if let Some((false, before)) = self.final_wheels.get(&slot.id)
+                    && wheels
+                {
+                    println!(
+                        "t={tick} ({seconds:.1}s) WHEELS ON {} {before} phase={:?}",
+                        slot.label(),
+                        sequence.phase()
+                    );
+                }
+                let course = sequence.course_deg();
+                let off = |deg: f64| (deg - course + 540.).rem_euclid(360.) - 180.;
+                let heading = off(f.yaw.to_degrees());
+                let track = off(f.velocity[0].atan2(f.velocity[2]).to_degrees());
+                let basis = tore_sim::attitude::Basis::new(f.yaw, f.pitch, f.bank);
+                let side = tore_sim::attitude::dot(f.velocity, basis.right);
+                let (_, cross) = sequence.landing_frame(f.position);
+                self.final_wheels.insert(
+                    slot.id,
+                    (
+                        wheels,
+                        format!(
+                            "heading_deg={heading:.2} track_deg={track:.2} drift_deg={:.2} side_fps={side:.1} cross_ft={cross:.1} sink_fps={:.1} kt={:.0} bank_deg={:.1}",
+                            track - heading,
+                            -f.velocity[1],
+                            f.speed / 1.68781,
+                            f.bank.to_degrees()
+                        ),
+                    ),
+                );
+            } else {
+                self.final_wheels.remove(&slot.id);
+            }
             if !actor.alive() || f.crashed {
                 continue;
             }
@@ -8670,6 +8906,44 @@ impl ProbeWatch {
     }
 
     fn summary(&self) {
+        for l in self.landings.values() {
+            let opt = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{v:.0}"));
+            let low = |v: f64| {
+                if v.is_finite() {
+                    format!("{v:.0}")
+                } else {
+                    "-".into()
+                }
+            };
+            let (kt, cross, past, length) = l
+                .touchdown
+                .map_or((None, None, None, None), |(k, c, p, n)| {
+                    (Some(k), Some(c), Some(p), Some(n))
+                });
+            println!(
+                "AI probe landing: {} {} bank_pattern={:.0} bank_final={:.0} lowest_agl_pattern={} lowest_final_out={} go_arounds={} touchdown_kt={} cross_ft={} past_threshold_ft={} runway_left_ft={} runway_ft={} predicted_ft={} predicted_reserve_ft={} fuel_start={} fuel_touchdown={} marshal_s={:.0} pattern_s={:.0} dumped_lbs={} hold_s={:.0}",
+                l.label,
+                l.aircraft,
+                l.bank_pattern,
+                l.bank_final,
+                low(l.lowest_agl),
+                low(l.lowest_final_out),
+                l.go_arounds,
+                opt(kt),
+                opt(cross),
+                opt(past),
+                opt(l.runway_left),
+                opt(length),
+                opt(l.predicted),
+                opt(l.predicted_reserve),
+                opt(l.fuel.0),
+                opt(l.fuel.1),
+                l.marshal_ticks as f64 / 120.,
+                l.pattern_ticks as f64 / 120.,
+                opt(l.dumped),
+                l.hold_ticks as f64 / 120.,
+            );
+        }
         let mut climbs = Vec::new();
         for (label, phases) in self.firsts.values() {
             let text: Vec<_> = phases
@@ -9215,8 +9489,8 @@ fn probe_on_pipper(
             position: contact.position,
             velocity: contact.velocity,
         });
-    let Ok(Some(solution)) = gunsight::solve(&station.weapon, launcher, station.gun_mount(), radar)
-    else {
+    let (launcher, mount) = station.gun_view(launcher);
+    let Ok(Some(solution)) = gunsight::solve(&station.weapon, &launcher, mount, radar) else {
         return false;
     };
     let pipper = missiles::sub(solution.point, launcher.position);
@@ -9424,6 +9698,47 @@ fn probe_case_name(
             .to_ascii_uppercase(),
         if researched { "researched" } else { "legacy" }
     )
+}
+
+/// The aircraft the player's wing flies in every `--probe-matrix` case.
+const PROBE_MATRIX_PLAYERS: [tore_formats::aircraft::AircraftId; 3] = [
+    tore_formats::aircraft::AircraftId::F22,
+    tore_formats::aircraft::AircraftId::F22n,
+    tore_formats::aircraft::AircraftId::Faxx,
+];
+
+/// The opponents `--probe-matrix-opponents` names: a probe group or aircraft
+/// ids separated by commas. `fighters` (the default) is the fighter and attack
+/// group, `bombers` the bomber group and `support` the airliners, transports,
+/// AWACS and the AC-130 ([`tore_formats::aircraft::ProbeGroup`]). The
+/// helicopters, the V-22, the AV-8 and the Yak-141 are in no group the
+/// matrix takes (their own probes are the `fight-heli-*` and `fight-vtol-*`
+/// scenarios), though an id names one. Every opponent is AI-flyable.
+fn probe_matrix_opponents(value: &str) -> Result<Vec<tore_formats::aircraft::AircraftId>, String> {
+    use tore_formats::aircraft::{AircraftId, ProbeGroup};
+    let group = match value {
+        "fighters" => Some(ProbeGroup::Fighter),
+        "bombers" => Some(ProbeGroup::Bomber),
+        "support" => Some(ProbeGroup::Support),
+        _ => None,
+    };
+    let opponents: Vec<AircraftId> = match group {
+        Some(group) => AircraftId::SELECTABLE
+            .into_iter()
+            .filter(|id| id.probe_group() == group)
+            .collect(),
+        None => value
+            .split(',')
+            .map(|id| AircraftId::parse(id).map_err(|e| format!("--probe-matrix-opponents: {e}")))
+            .collect::<Result<_, _>>()?,
+    };
+    if let Some(id) = opponents.iter().find(|id| !id.ai_flyable()) {
+        return Err(format!(
+            "--probe-matrix-opponents: the AI cannot fly {}",
+            id.selection_key()
+        ));
+    }
+    Ok(opponents)
 }
 
 /// The probe builds its AI bridge even when it holds no aircraft.
@@ -9709,6 +10024,9 @@ fn ai_probe_run(
     if let Some(pounds) = script.fuel_lbs {
         bridge.set_internal_fuel_all(pounds);
     }
+    if let Some(feet) = script.runway_ft {
+        bridge.set_home_runway_length_all(feet);
+    }
     bridge.configure_probe(script.researched, enemy_heading, world.wind())?;
     bridge.set_flight_model(script.ai_flight_model)?;
     bridge.set_ai_test(script.ai_test);
@@ -9947,6 +10265,7 @@ fn ai_probe_run(
         datalink: Default::default(),
         score: None,
         revival: Default::default(),
+        jammer_review: Vec::new(),
         radio,
         phrases,
         // The probe builds its own mission; only a restart reads the setup,
@@ -10203,6 +10522,32 @@ fn probe_render(
     Ok(())
 }
 
+/// What the AI probe saw of one turret's gunner (2026-12-19).
+#[derive(Default)]
+struct ProbeGunner {
+    first_target: Option<u64>,
+    first_fire: Option<u64>,
+    targets: std::collections::BTreeSet<u32>,
+    firing_ticks: u64,
+    peak_barrel: f64,
+}
+
+impl ProbeGunner {
+    fn observe(&mut self, tick: u64, readout: &tore_sim::ai::gunner::Readout) {
+        if let Some(target) = readout.target {
+            self.first_target.get_or_insert(tick);
+            self.targets.insert(target);
+        }
+        if readout.phase == tore_sim::ai::gunner::GunnerPhase::Firing {
+            self.first_fire.get_or_insert(tick);
+            self.firing_ticks += 1;
+        }
+        self.peak_barrel = self
+            .peak_barrel
+            .max(readout.barrel[0].hypot(readout.barrel[1]));
+    }
+}
+
 struct ProbeFlight {
     mission: world::World,
     /// The probe wing's parked start: the scripted takeoff's runway.
@@ -10253,6 +10598,16 @@ fn probe_fly(ticks: usize, script: &ProbeScript, run: ProbeFlight) -> AppResult<
     // flight's damage to 1, so the final value cannot tell an undamaged
     // aircraft that flew into the ground from one that was hit first.
     let mut damage_before_crash = std::collections::BTreeMap::<u32, f64>::new();
+    // Live jammers (SAM-2, 2026-11-16): each AI aircraft's first tick with its
+    // jammer on and its ticks on, and the player's radar strobes. Printed
+    // only when something jammed, so other probes read as before.
+    let mut jamming = std::collections::BTreeMap::<u32, (u64, u64)>::new();
+    let mut strobes: Option<(u64, usize)> = None;
+    // The AI turrets' gunners (2026-12-19): per actor and station, the first
+    // tick a target was taken and the first tick fired on, the targets taken,
+    // the ticks spent firing and the greatest barrel swing. Printed only for
+    // aircraft with a turret, so other probes read as before.
+    let mut gunners = std::collections::BTreeMap::<(u32, u8), ProbeGunner>::new();
     for tick in 0..ticks as u64 {
         if let Some(recording) = &mut recording {
             recording.start_tick(None, &mut mission.combat);
@@ -10395,6 +10750,26 @@ fn probe_fly(ticks: usize, script: &ProbeScript, run: ProbeFlight) -> AppResult<
         }
         stepped?;
         if let Some(wings) = &mission.ai_wings {
+            for slot in wings.slots() {
+                if mission
+                    .combat
+                    .state
+                    .targets
+                    .iter()
+                    .any(|t| t.id == slot.id && t.jammer_active)
+                {
+                    jamming.entry(slot.id).or_insert((tick, 0)).1 += 1;
+                }
+            }
+        }
+        if let Some(own) = mission.combat.state.ownship(mission.cockpits[OWN].plane.0) {
+            let count = own.sensors.strobes().len();
+            if count > 0 {
+                let seen = strobes.get_or_insert((tick, 0));
+                seen.1 = seen.1.max(count);
+            }
+        }
+        if let Some(wings) = &mission.ai_wings {
             print_opportunity_notes(tick, wings, &mut opportunity_notes);
             for actor in
                 wings.mission().actors().iter().filter(|a| {
@@ -10496,6 +10871,61 @@ fn probe_fly(ticks: usize, script: &ProbeScript, run: ProbeFlight) -> AppResult<
                                 actor.controller().target(),
                                 actor.activity(),
                                 actor.incoming_fire_cue()
+                            );
+                        }
+                    }
+                    if script.bomber_trace_ticks > 0 && tick % script.bomber_trace_ticks == 0 {
+                        // Each AI aircraft and the nearest hostile fighter it
+                        // holds: its distance and its angle off the tail (0
+                        // dead astern), for reading the bomber pilot (B21).
+                        for actor in bridge.mission().actors().iter() {
+                            let f = actor.flight();
+                            if f.crashed || !actor.alive() {
+                                continue;
+                            }
+                            let heading = f.yaw.to_degrees().rem_euclid(360.);
+                            let side = actor.identity().side;
+                            let threat = actor
+                                .trace()
+                                .targets
+                                .iter()
+                                .filter(|t| {
+                                    t.valid && t.is_aircraft && t.is_fighter && t.side != side
+                                })
+                                .map(|t| {
+                                    let d: [f64; 3] =
+                                        std::array::from_fn(|i| t.position[i] - f.position[i]);
+                                    let bearing = d[0].atan2(d[2]).to_degrees();
+                                    let off = (bearing - heading - 180.).rem_euclid(360.);
+                                    (
+                                        t.id,
+                                        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt(),
+                                        off.min(360. - off),
+                                    )
+                                })
+                                .min_by(|a, b| a.1.total_cmp(&b.1));
+                            let branch = format!("{:?}", actor.controller().trace().motion.branch);
+                            let name = branch
+                                .split([' ', '{', '('])
+                                .next()
+                                .unwrap_or_default()
+                                .to_owned();
+                            let kind = branch
+                                .split("kind: ")
+                                .nth(1)
+                                .and_then(|k| k.split([',', ' ']).next())
+                                .map(|k| format!(":{k}"))
+                                .unwrap_or_default();
+                            println!(
+                                "AI evade: tick={tick} actor={} aircraft={:?} hdg={heading:.0} kt={:.0} alt={:.0} activity={:?} branch={name}{kind} threat={}",
+                                actor.id(),
+                                actor.identity().aircraft,
+                                f.speed / tore_sim::runway_wind::FEET_PER_SECOND_PER_KNOT,
+                                f.position[1],
+                                actor.activity(),
+                                threat.map_or("-".to_owned(), |(id, d, off)| format!(
+                                    "{id} dist_ft={d:.0} off_tail_deg={off:.0}"
+                                )),
                             );
                         }
                     }
@@ -10629,12 +11059,32 @@ fn probe_fly(ticks: usize, script: &ProbeScript, run: ProbeFlight) -> AppResult<
         {
             probe_render(&mut mission, script, dir, tick, f12)?;
         }
+        let player = mission
+            .combat
+            .state
+            .ownships()
+            .first()
+            .map(|o| (o.aircraft, mission.cockpits[OWN].flight.position));
         invariants.observe(
             tick,
             mission.ai_wings.as_ref().expect(PROBE_BRIDGE),
             &mission.combat,
             &mission.terrain,
+            player,
         );
+        for actor in mission
+            .ai_wings
+            .as_ref()
+            .expect(PROBE_BRIDGE)
+            .mission()
+            .actors()
+        {
+            for gunner in actor.gunners() {
+                let readout = gunner.readout();
+                let seen = gunners.entry((actor.id(), readout.station.0)).or_default();
+                seen.observe(tick, &readout);
+            }
+        }
         for actor in mission
             .ai_wings
             .as_ref()
@@ -10756,6 +11206,30 @@ fn probe_fly(ticks: usize, script: &ProbeScript, run: ProbeFlight) -> AppResult<
             "AI probe CAP: actor={id} first_target_tick={engage:?} shots={shots} max_station_nm={:.3}",
             radius / 6076.
         );
+    }
+    for (id, (first, on)) in &jamming {
+        println!("AI probe jammer: actor={id} first_on_tick={first} ticks_on={on}");
+    }
+    for ((id, station), seen) in &gunners {
+        let gunner = bridge
+            .mission()
+            .actor(*id)
+            .and_then(|a| a.gunner(tore_sim::ai::weapon_service::StationId(*station)))
+            .map(|g| g.readout());
+        println!(
+            "AI probe gunner: actor={id} station={station} first_target_tick={:?} first_fire_tick={:?} targets={:?} bursts={} rounds={} firing_ticks={} peak_barrel_deg={:.1} phase={}",
+            seen.first_target,
+            seen.first_fire,
+            seen.targets,
+            gunner.map_or(0, |g| g.bursts),
+            gunner.map_or(0, |g| g.rounds),
+            seen.firing_ticks,
+            seen.peak_barrel.to_degrees(),
+            gunner.map_or("gone", |g| g.phase.label()),
+        );
+    }
+    if let Some((first, most)) = strobes {
+        println!("AI probe strobes: first_tick={first} most={most}");
     }
     println!(
         "AI probe totals: wings={} ticks={} shots={} dropped={} warnings={} live_projectiles={} player_hp={} target_hp={:?} checksum={checksum:016x}",
@@ -11964,6 +12438,10 @@ fn run(event_loop: &mut Option<EventLoop<()>>, session: Session) -> AppResult<Ou
     let mut ai_probe = None;
     let mut ai_roster_probe = false;
     let mut rotor_probe = false;
+    // `--ai-envelope-probe ALT:KT:PITCH:SECONDS` and `--ai-envelope-scan`
+    // (2026-12-23, docs/spec/ai.md, "Staying inside the envelope").
+    let mut envelope_probe: Option<[f64; 4]> = None;
+    let mut envelope_scan = false;
     // Mission recordings: what happened, not re-simulation tapes.
     let mut record_mission: Option<PathBuf> = None;
     let mut verify_render = false;
@@ -12033,6 +12511,7 @@ fn run(event_loop: &mut Option<EventLoop<()>>, session: Session) -> AppResult<Ou
     let mut flight_devices = None;
     let mut flight_controls = None;
     let mut flight_throttle = None;
+    let mut flight_speed: Option<f64> = None;
     let mut flight_bay = None;
     let mut damage_preview = None;
     let mut ejection_preview = None;
@@ -12054,6 +12533,7 @@ fn run(event_loop: &mut Option<EventLoop<()>>, session: Session) -> AppResult<Ou
     let mut wing_loadout_probe = None;
     let mut animation_probe: Option<std::path::PathBuf> = None;
     let mut sensor_summary = false;
+    let mut loadperf_probe: Option<String> = None;
     let mut validate_weather = false;
     let mut validate_maps = false;
     let mut validate_ils = false;
@@ -12196,6 +12676,17 @@ fn run(event_loop: &mut Option<EventLoop<()>>, session: Session) -> AppResult<Ou
             }
             "--probe-friendly-aircraft" => probe_script.friendly_aircraft = Some(tore_formats::aircraft::AircraftId::parse(&args.next().ok_or("--probe-friendly-aircraft needs an aircraft")?)?),
             "--probe-matrix" => probe_script.matrix = Some(PathBuf::from(args.next().ok_or("--probe-matrix needs a new output directory")?)),
+            "--probe-matrix-opponents" => probe_script.matrix_opponents = probe_matrix_opponents(&args.next().ok_or("--probe-matrix-opponents needs fighters|bombers|support or aircraft ids")?)?,
+            "--probe-matrix-skills" => {
+                probe_script.matrix_skills = Vec::new();
+                for skill in args.next().ok_or("--probe-matrix-skills needs novice,average,experienced,ace (any of them)")?.split(',') {
+                    let skill = match skill { "novice" => 0, "average" => 1, "experienced" => 2, "ace" => 3, _ => return Err("unknown probe matrix skill".into()) };
+                    if !probe_script.matrix_skills.contains(&skill) {
+                        probe_script.matrix_skills.push(skill);
+                    }
+                }
+                probe_script.matrix_skills.sort_unstable();
+            }
             "--probe-enemy-aircraft" => probe_script.enemy_aircraft = Some(tore_formats::aircraft::AircraftId::parse(&args.next().ok_or("--probe-enemy-aircraft needs an aircraft")?)?),
             "--probe-enemy-skill" => probe_script.enemy_skill = Some(match args.next().ok_or("--probe-enemy-skill needs novice|average|experienced|ace")?.as_str() {
                 "novice" => 0, "average" => 1, "experienced" => 2, "ace" => 3, _ => return Err("unknown probe skill".into()),
@@ -12288,6 +12779,13 @@ fn run(event_loop: &mut Option<EventLoop<()>>, session: Session) -> AppResult<Ou
                 }
                 probe_script.fuel_trace_ticks = (seconds * 120.).round().max(1.) as u64;
             }
+            "--probe-bomber-trace" => {
+                let seconds: f64 = args.next().ok_or("--probe-bomber-trace needs seconds")?.parse().map_err(|e| bad_number(&arg, &e))?;
+                if !(seconds > 0. && seconds <= 3600.) {
+                    return Err("--probe-bomber-trace needs 0..3600 seconds".into());
+                }
+                probe_script.bomber_trace_ticks = (seconds * 120.).round().max(1.) as u64;
+            }
             "--probe-rotor-trace" => {
                 let seconds: f64 = args.next().ok_or("--probe-rotor-trace needs seconds")?.parse().map_err(|e| bad_number(&arg, &e))?;
                 if !(seconds > 0. && seconds <= 3600.) {
@@ -12301,10 +12799,21 @@ fn run(event_loop: &mut Option<EventLoop<()>>, session: Session) -> AppResult<Ou
                     .ok_or("--probe-fuel needs pounds of internal fuel")?
                     .parse()
                     .map_err(|e| bad_number(&arg, &e))?;
-                if !(pounds.is_finite() && (0. ..=100_000.).contains(&pounds)) {
-                    return Err("--probe-fuel needs 0..100000 pounds".into());
+                if !(pounds.is_finite() && (0. ..=400_000.).contains(&pounds)) {
+                    return Err("--probe-fuel needs 0..400000 pounds".into());
                 }
                 probe_script.fuel_lbs = Some(pounds);
+            }
+            "--probe-runway-ft" => {
+                let feet: f64 = args
+                    .next()
+                    .ok_or("--probe-runway-ft needs feet")?
+                    .parse()
+                    .map_err(|e| bad_number(&arg, &e))?;
+                if !(feet.is_finite() && (1_000. ..=30_000.).contains(&feet)) {
+                    return Err("--probe-runway-ft needs 1000..30000 feet".into());
+                }
+                probe_script.runway_ft = Some(feet);
             }
             "--probe-lose-player" => {
                 let tick = args.next().ok_or("--probe-lose-player needs a tick")?;
@@ -12464,6 +12973,27 @@ fn run(event_loop: &mut Option<EventLoop<()>>, session: Session) -> AppResult<Ou
                 );
             }
             "--rotor-probe" => rotor_probe = true,
+            "--ai-envelope-scan" => envelope_scan = true,
+            "--ai-envelope-probe" => {
+                let usage = "--ai-envelope-probe needs ALT_FT:KT:PITCH_DEG:SECONDS";
+                let fields: Vec<f64> = args
+                    .next()
+                    .ok_or(usage)?
+                    .split(':')
+                    .map(|f| f.parse::<f64>().map_err(|e| bad_number(&arg, &e)))
+                    .collect::<Result<_, _>>()?;
+                let [altitude, knots, pitch, seconds] = fields[..] else {
+                    return Err(usage.into());
+                };
+                if !((0. ..=60_000.).contains(&altitude)
+                    && (50. ..=2_000.).contains(&knots)
+                    && (-90. ..=90.).contains(&pitch)
+                    && (0. ..=3_600.).contains(&seconds))
+                {
+                    return Err(usage.into());
+                }
+                envelope_probe = Some([altitude, knots, pitch, seconds]);
+            }
             "--ai-probe-ticks" | "--ai-roster-probe-ticks" => {
                 ai_roster_probe = arg == "--ai-roster-probe-ticks";
                 let ticks: usize = option_number(
@@ -12779,8 +13309,10 @@ fn run(event_loop: &mut Option<EventLoop<()>>, session: Session) -> AppResult<Ou
             }
             "--flight-fuel" => {
                 let pounds: f64 = args.next().ok_or("--flight-fuel needs internal fuel in pounds")?.parse()?;
-                if !pounds.is_finite() || !(0. ..=100_000.).contains(&pounds) {
-                    return Err("--flight-fuel needs 0..100000 pounds".into());
+                // 400,000 lb since B52-8 (2026-11-15): the B-52H's tank is 312,197 lb
+                // and the landing scenario flies it at 65 percent; was 100,000.
+                if !pounds.is_finite() || !(0. ..=400_000.).contains(&pounds) {
+                    return Err("--flight-fuel needs 0..400000 pounds".into());
                 }
                 flight_fuel = Some(pounds);
             }
@@ -12803,6 +13335,11 @@ fn run(event_loop: &mut Option<EventLoop<()>>, session: Session) -> AppResult<Ou
                     return Err("rendered flight probe limited to one minute".into());
                 }
                 flight_probe_ticks = Some(ticks);
+            }
+            "--flight-speed" => {
+                let value: f64 = args.next().ok_or("missing flight speed")?.parse().map_err(|e| bad_number(&arg, &e))?;
+                if !value.is_finite() || !(0. ..=2000.).contains(&value) { return Err("--flight-speed requires 0..2000 knots".into()); }
+                flight_speed = Some(value);
             }
             "--flight-bay" => {
                 let value: f64 = args.next().ok_or("missing bay fraction")?.parse().map_err(|e| bad_number(&arg, &e))?;
@@ -13097,6 +13634,12 @@ fn run(event_loop: &mut Option<EventLoop<()>>, session: Session) -> AppResult<Ou
                 animation_probe = Some(args.next().ok_or("--animation-probe needs an output directory")?.into());
             }
             "--sensor-summary" => sensor_summary = true,
+            "--loadperf-probe" => {
+                loadperf_probe = Some(
+                    args.next()
+                        .ok_or("--loadperf-probe needs all or a comma-separated aircraft list")?,
+                );
+            }
             "--sensor-channel" => {
                 sensor_channel = Some(
                     match args
@@ -13140,7 +13683,7 @@ fn run(event_loop: &mut Option<EventLoop<()>>, session: Session) -> AppResult<Ou
             }
             "--help" | "-h" => {
                 println!(
-                    "Visuals: --ejection-preview seat|freefall|chute inspects imported escape poses with --capture-flight. --hud-target-preview bearing,elevation,feet inspects selected-target cues with --capture-flight. --gun-flash-preview OUT_DIR (first argument) renders the AC-130 muzzle flashes, gun light, blast smoke and 105 mm tracer offscreen by day, dusk and night, outside and through the gunsight camera (TORE_PREVIEW_THEATER picks the theater). --blast-preview OUT_DIR (first argument) renders a large ground explosion's shockwave ring through its two seconds, and a water explosion's, offscreen. --impact-preview OUT_DIR (first argument) renders weapon impacts side by side (20 mm, 105 mm, 250, 500 and 2,000 lb bombs) with their light, sparks and smoke, by day and at night, offscreen; add shockwave after OUT_DIR for a 500 lb bomb, a 2,000 lb bomb and an AGM-65G from 0.1 to 60 seconds (shockwave ring, vapor and lingering dust; TORE_PREVIEW_THEATER picks the theater, so its climate), or night-range for bombs and fires at night from 0.3 to 30 nm (the night glow; TORE_NIGHT_GLOW=0 for without). --replay-stills REPLAY FRAME_PLAN OUT_DIR (first argument) draws a recording's director frames offscreen as PNG files. --cockpit-sheet OUT_DIR [ID,ID,...] (first argument) renders every flyable aircraft's cockpit with live mirrors, its cockpit art with the mirror masks tinted, and two contact sheets, offscreen. --dome-sheet OUT_DIR (first argument) renders the E-3, IL-76 and E-2 radar domes at six ticks to show their turn, offscreen. --surface-preview OUT_DIR (first argument) writes contact sheets of the surface-unit shapes (ships, launchers, soldiers) and their damaged shapes from four sides, read from the retail archives without opening a window (add destroyed for each class beside its destroyed look). --surface-scene OUT_DIR THEATER STEM renders a ground target in game offscreen after --seconds, with --kill, --rails and --focus (docs/DEVELOPMENT.md). --hud-a2g-preview OUT_DIR (first argument) writes review frames and sheets of the HUD's bomb and rocket sights (CCIP, the level T, the rocket pipper, LOW and FRAG) without a window. --hud-guided-preview OUT_DIR (first argument) writes review frames of the guided weapons' release range scale (JDAM, laser bomb and laser missile) without a window. --sight-preview heading,elevation,ticks holds the AC-130 sight at a body-relative look and runs the sim that many ticks first, so --capture-flight shows the aim-point box and diamond (add --combat-command sight-pin for a pinned point). --damage-preview 0..1 with --capture-flight inspects original damage bodies and two seconds of smoke. --countermeasure-preview TICKS advances flight and combat after the setup commands, so --combat-command chaff/flare captures show the devices developing.\nCreator: --dummy-aircraft ID,COUNT adds straight-flight fixtures one mile ahead (repeat for mixed aircraft). --quick-mission opens setup; --snapshot-state ordnance opens the loadout preview; --snapshot-state map (or map-lobby) draws the creator's Map of both sides' starts and the objective area, and enemy-ground-start, enemy-ground-start-auto and enemy-airports show the Enemy start rows; --validate-creator checks all imported loadouts and restart without a display; --validate-ordnance checks source station coverage, weapon/tank availability and saved loads for every reviewed aircraft; --validate-wing-loadout OUT_DIR records a four-ship F-16 custom load before and after sharing and checks ground starts and restart.\nCombat: --live-fire starts an explicit PT-default range. Space fires; [ and ] cycle NAV/weapons; T designates; backslash resets target. --weapon-slot N selects a 1-based weapon slot. --loadout none|guns starts with every store off, or everything but the gun off (the Guns only restriction), as the Load Ordnance page leaves them. --combat-command NAME applies a manual setup command before the probe. Shift-K jettisons tanks; Ctrl-Shift-K jettisons the selected external group; ; or L clears designation; Insert/Delete release chaff/flare; Use --combat-command class/fail for damage-class and station-fault fixtures. D reports ownship damage and systems in the sim log; Ctrl-Shift-I launches one incoming selected weapon; Shift-Y toggles target ECM; J toggles own ECM (--jammer-on starts powered). Select is the gamepad combat modifier; see INPUT.md. --record-combat NEW_PATH writes version-7 combat-service inputs, including sensor controls and wreck body presence; --replay-combat PATH replays them headlessly with matching --aircraft/--theater and assets. --gunsight-probe pin-orbit|fire-no-target|track-out-of-arc (with --aircraft ac130) runs a scripted AC-130 gunsight check on flat ground and prints PASS or FAIL lines, and --gunsight-dump PATH writes the orbit's gun train as CSV; --combat-smoke runs all default slots and five damage classes; TORE_COMBAT_EVIDENCE=DIR also roundtrips per-slot tapes. --combat-probe-ticks 1..7200 advances a scripted firing pass before --capture-flight.\nAI wings: Quick Mission uses AI by default, with separate friendly and enemy delta formations. --ai-wings opens the creator; --fixture-wings retains the old straight-flight setup. --ai-mission free|cap|intercept|escort|self-defense|hold selects the next Quick Mission policy; free is the default. --enemy-skill novice|average forces every enemy aircraft to that level for this session only (the original's persistence of this preference is untraced). --probe-matrix NEW_DIR records the 1,008-case F-22/opponent/skill/geometry/adapter suite using --ai-probe-ticks. --probe-enemy-aircraft ID, --probe-enemy-skill novice|average|experienced|ace, --probe-geometry head|rear|side, --probe-guns (player), --probe-ai-guns-only (AI stores), --probe-flight-model legacy|researched, --probe-ai-flight-model standard|all-hybrid and --probe-threat TICK:hit|gun|aaa configure encounter probes. --probe-fault TICK:INDEX injects a reviewed system fault (0..44) into the first enemy through the normal damage bridge. --ai-probe-ticks 1..288000 runs a headless AI mission and prints a deterministic per-actor summary; with --ground-start it also prints phase transitions and ground hazards. --maneuver takeoff flies the player off the ground start and cruises on the autopilot; --probe-wing-size 1..5 sizes the player's wing; --probe-fight FRIENDLY:ENEMY sizes a whole battle (1..15 a side, five to a wing) and --probe-friendly-aircraft ID picks the friendly AI aircraft; --probe-wing-only removes all other wings for isolated probes or creator captures; --probe-redfor (with --probe-wing-only and --ground-start at a Redfor field) seats the probe's wing on Redfor, as Enemy Wing 1 of an open mission whose parked lead the probe takes by handoff; --probe-wing-order TICK:bug-out|land-selected|attack-on-contact|engage-my-target|sort orders all wingmen, or one with a trailing @MEMBER (1..4, the first wingman is 1); --probe-player-lock TICK:ID has the player designate aircraft ID at that tick, so the sensors lock it as they would for a human; --probe-data-link and --probe-player-lock print a `data link:` line for each member (with its radar flag) and each lock taken or dropped in the flight data link's picture; --probe-blind-wing takes the sensors from the player's wingmen, so only the data link can show them an enemy; --probe-player-home FROM:UNTIL flies the player gear down over the departure field; --probe-lose-player TICK crashes the player's aircraft at that tick; --probe-wing-route EAST_NM:NORTH_NM:ALT_FT (repeatable) gives the player's wing waypoints, flown by an AI that takes the lead from the lost player once its search finds nothing; --probe-attack TICK[:SECONDS] has the scripted leader designate the nearest hostile aircraft, select a weapon and fire from that tick, attacking again SECONDS after each shot. --ai-observe-hz 120|60|40|30|20 and --ai-lean-sensors [on|off] are AI test settings (also in the flight menu's Debug tab, which they start): the first makes AI aircraft observe that many times a second, staggered across ticks, with the controller and flight model still at 120 Hz; the second has them skip the visual channel and build the received-radar list only when a warning needs it. Defaults are 60 and on (60 behaves as 120 within a fight's chaos; lean sensors decide exactly as full ones do); the probe prints an `AI probe test settings:` line only when they differ from the defaults. --separation 1|2|5|10|20|50|75|100|150|200|300 sets the Quick Mission enemy distance in nautical miles.\nMissiles: click CUED/BORESIGHT or bind weapon-seeker-mode. --missile-acceptance runs controlled reach probes. --compatibility-weapons retains prior weapon rules independently of the flight model.\nSensors: one shared radar/infrared component serves every imported aircraft. M cycles the available channels, I selects infrared, R returns to radar, Y toggles contact history, comma/period change the scope setting and a click designates a contact. --sensor-summary prints each aircraft's imported capability; --sensor-channel radar|ir, --scope-range 5|10|25|50|100|150 and --scope-history set the scope for a headless capture. Guidance/contact/damage coupling is a development approximation, not native parity."
+                    "Visuals: --ejection-preview seat|freefall|chute inspects imported escape poses with --capture-flight. --hud-target-preview bearing,elevation,feet inspects selected-target cues with --capture-flight. --gun-flash-preview OUT_DIR (first argument) renders the AC-130 muzzle flashes, gun light, blast smoke and 105 mm tracer offscreen by day, dusk and night, outside and through the gunsight camera (TORE_PREVIEW_THEATER picks the theater). --blast-preview OUT_DIR (first argument) renders a large ground explosion's shockwave ring through its two seconds, and a water explosion's, offscreen. --impact-preview OUT_DIR (first argument) renders weapon impacts side by side (20 mm, 105 mm, 250, 500 and 2,000 lb bombs) with their light, sparks and smoke, by day and at night, offscreen; add shockwave after OUT_DIR for a 500 lb bomb, a 2,000 lb bomb and an AGM-65G from 0.1 to 60 seconds (shockwave ring, vapor and lingering dust; TORE_PREVIEW_THEATER picks the theater, so its climate), or night-range for bombs and fires at night from 0.3 to 30 nm (the night glow; TORE_NIGHT_GLOW=0 for without). --replay-stills REPLAY FRAME_PLAN OUT_DIR (first argument) draws a recording's director frames offscreen as PNG files. --cockpit-sheet OUT_DIR [ID,ID,...] (first argument) renders every flyable aircraft's cockpit with live mirrors, its cockpit art with the mirror masks tinted, and two contact sheets, offscreen. --dome-sheet OUT_DIR (first argument) renders the E-3, IL-76 and E-2 radar domes at six ticks to show their turn, offscreen. --surface-preview OUT_DIR (first argument) writes contact sheets of the surface-unit shapes (ships, launchers, soldiers) and their damaged shapes from four sides, read from the retail archives without opening a window (add destroyed for each class beside its destroyed look). --surface-scene OUT_DIR THEATER STEM renders a ground target in game offscreen after --seconds, with --kill, --rails and --focus (docs/DEVELOPMENT.md). --hud-a2g-preview OUT_DIR (first argument) writes review frames and sheets of the HUD's bomb and rocket sights (CCIP, the level T, the rocket pipper, LOW and FRAG) without a window. --hud-guided-preview OUT_DIR (first argument) writes review frames of the guided weapons' release range scale (JDAM, laser bomb and laser missile) without a window. --sight-preview heading,elevation,ticks holds the AC-130 sight at a body-relative look and runs the sim that many ticks first, so --capture-flight shows the aim-point box and diamond (add --combat-command sight-pin for a pinned point). --damage-preview 0..1 with --capture-flight inspects original damage bodies and two seconds of smoke. --countermeasure-preview TICKS advances flight and combat after the setup commands, so --combat-command chaff/flare captures show the devices developing.\nCreator: --dummy-aircraft ID,COUNT adds straight-flight fixtures one mile ahead (repeat for mixed aircraft). --quick-mission opens setup; --snapshot-state ordnance opens the loadout preview; --snapshot-state map (or map-lobby) draws the creator's Map of both sides' starts and the objective area, and enemy-ground-start, enemy-ground-start-auto and enemy-airports show the Enemy start rows; --validate-creator checks all imported loadouts and restart without a display; --validate-ordnance checks source station coverage, weapon/tank availability and saved loads for every reviewed aircraft; --validate-wing-loadout OUT_DIR records a four-ship F-16 custom load before and after sharing and checks ground starts and restart.\nCombat: --live-fire starts an explicit PT-default range. Space fires; [ and ] cycle NAV/weapons; T designates; backslash resets target. --weapon-slot N selects a 1-based weapon slot. --loadout none|guns starts with every store off, or everything but the gun off (the Guns only restriction), as the Load Ordnance page leaves them. --combat-command NAME applies a manual setup command before the probe. Shift-K jettisons tanks; Ctrl-Shift-K jettisons the selected external group; ; or L clears designation; Insert/Delete release chaff/flare; Use --combat-command class/fail for damage-class and station-fault fixtures. D reports ownship damage and systems in the sim log; Ctrl-Shift-I launches one incoming selected weapon; Shift-Y toggles target ECM; J toggles own ECM (--jammer-on starts powered). Select is the gamepad combat modifier; see INPUT.md. --record-combat NEW_PATH writes version-9 combat-service inputs, including sensor controls, wreck body presence and the gear, flap and bay travel; --replay-combat PATH replays them headlessly with matching --aircraft/--theater and assets. --gunsight-probe pin-orbit|fire-no-target|track-out-of-arc (with --aircraft ac130) runs a scripted AC-130 gunsight check on flat ground and prints PASS or FAIL lines, and --gunsight-dump PATH writes the orbit's gun train as CSV; --combat-smoke runs all default slots and five damage classes; TORE_COMBAT_EVIDENCE=DIR also roundtrips per-slot tapes. --combat-probe-ticks 1..7200 advances a scripted firing pass before --capture-flight.\nAI wings: Quick Mission uses AI by default, with separate friendly and enemy delta formations. --ai-wings opens the creator; --fixture-wings retains the old straight-flight setup. --ai-mission free|cap|intercept|escort|self-defense|hold selects the next Quick Mission policy; free is the default. --enemy-skill novice|average forces every enemy aircraft to that level for this session only (the original's persistence of this preference is untraced). --probe-matrix NEW_DIR records the 3,744-case suite of the F-22A, F-22N and F/A-XX against every fighter and attack aircraft (opponent, skill, geometry, adapter) using --ai-probe-ticks; --probe-matrix-opponents bombers|support|fighters|ID,ID,... flies it against another probe group or named aircraft instead, and --probe-matrix-skills novice,average,experienced,ace (any of them) at fewer skills. --probe-enemy-aircraft ID, --probe-enemy-skill novice|average|experienced|ace, --probe-geometry head|rear|side, --probe-guns (player), --probe-ai-guns-only (AI stores), --probe-flight-model legacy|researched, --probe-ai-flight-model standard|all-hybrid and --probe-threat TICK:hit|gun|aaa configure encounter probes. --probe-fault TICK:INDEX injects a reviewed system fault (0..44) into the first enemy through the normal damage bridge. --ai-probe-ticks 1..288000 runs a headless AI mission and prints a deterministic per-actor summary; with --ground-start it also prints phase transitions and ground hazards. --maneuver takeoff flies the player off the ground start and cruises on the autopilot; --probe-wing-size 1..5 sizes the player's wing; --probe-fight FRIENDLY:ENEMY sizes a whole battle (1..15 a side, five to a wing) and --probe-friendly-aircraft ID picks the friendly AI aircraft; --probe-wing-only removes all other wings for isolated probes or creator captures; --probe-redfor (with --probe-wing-only and --ground-start at a Redfor field) seats the probe's wing on Redfor, as Enemy Wing 1 of an open mission whose parked lead the probe takes by handoff; --probe-wing-order TICK:bug-out|land-selected|attack-on-contact|engage-my-target|sort orders all wingmen, or one with a trailing @MEMBER (1..4, the first wingman is 1); --probe-player-lock TICK:ID has the player designate aircraft ID at that tick, so the sensors lock it as they would for a human; --probe-data-link and --probe-player-lock print a `data link:` line for each member (with its radar flag) and each lock taken or dropped in the flight data link's picture; --probe-blind-wing takes the sensors from the player's wingmen, so only the data link can show them an enemy; --probe-player-home FROM:UNTIL flies the player gear down over the departure field; --probe-lose-player TICK crashes the player's aircraft at that tick; --probe-wing-route EAST_NM:NORTH_NM:ALT_FT (repeatable) gives the player's wing waypoints, flown by an AI that takes the lead from the lost player once its search finds nothing; --probe-attack TICK[:SECONDS] has the scripted leader designate the nearest hostile aircraft, select a weapon and fire from that tick, attacking again SECONDS after each shot. --ai-observe-hz 120|60|40|30|20 and --ai-lean-sensors [on|off] are AI test settings (also in the flight menu's Debug tab, which they start): the first makes AI aircraft observe that many times a second, staggered across ticks, with the controller and flight model still at 120 Hz; the second has them skip the visual channel and build the received-radar list only when a warning needs it. Defaults are 60 and on (60 behaves as 120 within a fight's chaos; lean sensors decide exactly as full ones do); the probe prints an `AI probe test settings:` line only when they differ from the defaults. --separation 1|2|5|10|20|50|75|100|150|200|300 sets the Quick Mission enemy distance in nautical miles.\nMissiles: click CUED/BORESIGHT or bind weapon-seeker-mode. --missile-acceptance runs controlled reach probes. --compatibility-weapons retains prior weapon rules independently of the flight model.\nSensors: one shared radar/infrared component serves every imported aircraft. M cycles the available channels, I selects infrared, R returns to radar, Y toggles contact history, comma/period change the scope setting and a click designates a contact. --sensor-summary prints each aircraft's imported capability; --sensor-channel radar|ir, --scope-range 5|10|25|50|100|150 and --scope-history set the scope for a headless capture. Guidance/contact/damage coupling is a development approximation, not native parity."
                 );
                 println!(
                     "Multiplayer: --connect HOST[:PORT] joins a dedicated server (docs/DEDICATED-SERVER.md); --callsign NAME (1 to 15 printable ASCII characters), --slot N (the plane to take) and --password TEXT go with it. --host MISSION_FILE hosts a game of that mission file (the dedicated server's format) and flies in it: other players join with --connect; --port N (default 26900), --name TEXT, --open-planes friendly|all|N,N and --password TEXT (the password joining players must give) set the game, and --callsign and --slot are the hosting player's own. --list also lists the hosted game on the Internet Lobby, on the master --master HOST[:PORT] names (default the public one). --find-games SECONDS [--port N] looks for games on the local network for that long, prints each one found (address, build, name, mission, players, phase, King, password, full) and exits. --browse SECONDS [--master HOST[:PORT]] lists the games on the Internet Lobby for that long, with each one's mission and players, and exits. A hosting game asks the router to forward its port (UPnP, NAT-PMP or PCP) while Options > Forward the game port on my router is on, and removes it when hosting stops; --map-port SECONDS [--port N] does the same by itself for that long and exits, to check that the router answers."
@@ -13155,8 +13698,8 @@ fn run(event_loop: &mut Option<EventLoop<()>>, session: Session) -> AppResult<Ou
                     "Mission recordings: every flight records what happened into replays/ in the data folder; Ctrl+B marks a moment (TORE_RECORD_MISSIONS=0 turns recording off for a run). These are not the --record-input/--replay-input or --record-combat/--replay-combat tapes, which store inputs and simulate them again. --recording-info FILE describes a recording. --recording-log FILE [--out DIR] [--from SECONDS] [--to SECONDS] [--ids 0,7] [--rate HZ] writes log.jsonl, summary.txt and feedback.jsonl. --recording-acmi FILE [--out FILE] [--rate HZ] [--guns] writes a Tacview .txt.acmi file. --recording-diff A B compares two recordings. --convert-capture CAPTURE [--out REPLAY] turns a networked flight's capture (replays/*.tore-capture) into a replay, smoothed through every update received; it needs the import and takes the replay's name from the capture unless --out names it. --ai-probe-ticks N --record-mission NEW_PATH records a headless probe without changing its output; --verify-render then checks every recorded tick redraws the picture the probe drew. See docs/REPLAYS.md."
                 );
                 println!(
-                    "Usage: tore-app [--free-flight | --viewer | --quick-mission] [--theater CODE] [--capture-terrain OUTPUT.ppm] [--import MEDIA_DIR] [--import-only] [--no-audio] [--smoke-test] [--snapshot OUTPUT.ppm] [--snapshot-state STATE] [--background NAME]\n\nImports original menus, all theaters and the 36 reviewed retail aircraft into platform application data. See docs/spec/aircraft-variety.md for the expanded roster.\n--import MEDIA_DIR takes an installed Fighters Anthology folder, or the folder of a mounted disc 1 holding SETUP.ESA (the container path itself is also accepted). A raw .iso is not read: mount it and choose the mounted folder.\nOn first run without --import the remembered source is used, otherwise a local gameassets/fighters-anthology directory.\n--aircraft ID selects a reviewed aircraft (default f18), including c130, ac130, e3, il76, e2, av8, yak141, v22, ah64, mi24, ch47, mig17, f4b, f4j, f4e, f4g, a7, f15, f16c, f104, a10, b747 and a310. Existing identities and faxx remain available.\n--free-flight launches the selected aircraft; --headless-flight TICKS runs without a display.\n--launch-quick-mission launches the creator setup directly.\n--ground-start AIRPORT_NUMBER selects a runway start, or presets Ground in --quick-mission (which refuses an enemy airfield; a STOL strip is allowed). The researched flight model is required.\nUse --ground-start N --headless-flight TICKS --maneuver takeoff for a deterministic rollout probe. --enemy-ground-start N parks Enemy Wing 1 at Redfor airport N (the creator's Enemy start).\nFlight: Shift-arrows look/orbit, keypad 5 or Shift-/ recenter. Arrows pitch/bank, End/PageDown or Z/X rudder, 1-5 throttle idle to 100%, 6 afterburner, 7/8 throttle -/+5%, Insert/Delete chaff/flare, Shift-E twice to eject. F1 front, F2 back, F3 up, F4 track, F5 threat, F6 wing, F7 player-target, F8 target-player, F9 fly-by, F10 external, F12 missile-target. Alt/Ctrl+view references target/last missile (Alt-F4 exits). V saves Other View. Shift-0..9 instruments. Esc > Pref > Large windows? switches four-corner/six-bottom layouts. Esc flight menu, Ctrl-P pause, Backspace cockpit, F11 keyboard help. See docs/FLIGHT-CONTROLS.md.\n--quick-mission opens the creator; --viewer opens the selected theater.\n--theater CODE selects a base theater or imported layout variant, such as ~UKR1 (default UKR). --validate-maps constructs every imported map without a display. --validate-ils checks the ILS alignment at every airport. --airport-allegiance lists every base theater's ground-start airports for Blue and for Redfor and checks that none is the other side's.
-Weather: --weather-condition 0..5 selects one of the six source choices (clear, cloudy, foggy, dawn, sunset, night); --validate-weather checks every imported module, one full simulated day and every choice without a display. TORE_WEATHER_TIME=HH:MM overrides the launch time for matched captures; TORE_VAPOR_PROBE=1 prints the resolved wing vapor trail headlessly.\n--capture-flight PATH captures flight with instruments; --flight-view 0..11 chooses front/external/oblique/back/up/track/threat/wing/player-target/target-player/fly-by/missile-target. --flight-reference player/target/missile selects the reference. --flight-menu captures the paused menu. --flight-map opens the Shift-M map. --weapon-diagnostics shows the upper-right weapon diagnostic panel (Escape > Pref > Weapon diagnostics? in flight). --debug-panels turns on the mission timer, right-click menu and debug panels (Escape > Pref > Debug panels?); --flight-panels thought,telemetry,guidance,comms,menu also opens them. --flight-look YAW,PITCH sets look angles in degrees for inspection. --flight-zoom 0.5..4 sets initial zoom.\n--flight-throttle 0..1 sets initial throttle for material inspection. --flight-bay 0..1 sets an F-22 main-bay pose. O toggles bays in flight.\n--flight-devices G,F,B,H,AB sets initial fractions (0..1); --flight-controls pitch,roll,rudder sets initial deflections (-1..1). Animation captures pause at the specified pose. --animation-probe OUT sweeps the selected aircraft through control/device poses using the actual transformed drawing geometry, without a window, and writes local geometry metrics and contact sheets.\n--instrument-layout large/small selects four corners or six bottom windows. --window-layout-preview before|launch|free|landed (with --panel-snapshot, --window-size, --instrument-layout) draws the whole window layout on a plain backdrop without a GPU, and with --capture-flight or in flight sets the windows the same way: before = every slot taken and the target camera closed, launch = a seeker launch has opened the target camera (pop-up), free = the same with free slots, landed = the weapon has landed.\n--panel-snapshot PATH writes one instrument; --systems-preview 12,13,14 injects panel-only faults and advances --flight-probe-ticks (default 1200); --instrument-page 0..9 selects it. --target-cam-preview MODE (with --panel-snapshot, default page 4) draws the AC-130 gunsight page from a synthetic readout on a synthetic scene: free, pinned, tracked, outside, range, close, mask, nolos, empty, returning, gimbal, gimbal-text, gimbal-bitmap, zoom1..zoom6; the targeting page of a laser or FLIR aircraft (lase, lase-off, lase-mask, lase-mask-range, lase-mask-terrain, lase-pin, ready, slew, limit, tti, impact, buddy, both, buddy-nosight, flir, flir-tracked, seeker). --hud-snapshot PATH with --hud-snapshot-state laser-lsr, laser-bud, laser-both, laser-ready, laser-mask, laser-edge, tti, tti-lsr, tti-many or tti-impact draws the HUD laser box and text and the time to impact row.\n--native-flight-tables DIR enables airborne native research using extracted sine/atan tables; environmental turbulence and native contact/lifecycle producers are unavailable.\n--researched-flight explicitly selects the default hybrid flight/contact model (not native parity). --retail-stall-speeds turns the weight-scaled stall speed off, so the imported envelope's slow edges apply at every weight (developer switch). --legacy-flight selects the previous compatibility model.\n--native-flight-report prints static-translated helper probes (not a native simulation). --native-flight-trig PATH additionally probes an extracted sine-q15.bin table.\n--headless-flight TICKS supports --maneuver level/pull/loop/roll/stall/spin/bank-left/bank-right; --maneuver hover starts the AV-8, Yak-141, V-22 or a helicopter at rest in its own hover trim (hands off it holds; --replay-input flies it). --flight-probe-ticks TICKS advances that maneuver before a rendered flight (maximum 7200 ticks).\n--capture-terrain writes a GPU-rendered 960x720 terrain PPM and exits (display required).\nGraphics for one run: --anti-aliasing off/2x/4x/8x, --render-scale 75/100/125/150/200, --spotting-aid off/subtle/strong, --terrain-filtering on/off; --original-graphics turns every addition off. --graphics-api vulkan/dx12 chooses the graphics API for one run on Windows; auto asks for the default.\nViewer: arrows move; Shift speeds up; Q/E or PageDown/PageUp change altitude; A/D turn; W/S pitch; Escape returns.\n--snapshot writes a headless 640x480 menu preview and exits (supports --quick-mission).\n--snapshot-state: normal, hover, pressed, help, pref, multi, notice, internet, internet-games, internet-joining, internet-options, internet-unreachable, controls, controls-keyboard, controls-mouse, controls-head, controls-search, controls-search-keys, controls-inv, graphics, sound, replays, replays-settings, replays-delete, locate, locate-graphics-api, locate-graphics-prompt, locate-importing, locate-done. Quick mission (with --quick-mission): normal, aircraft, theaters, help, objectives, ground-start, ground-start-auto, airports, ground-target, ground-target-last, enemy-ground-start, enemy-ground-start-auto, enemy-airports, map, map-building, map-wide, map-close, map-lobby (the mission map), objective-1 through objective-6 (the group order popups), field-3 through field-36 (the setting popups), ordnance, ordnance-empty, ordnance-drag, ordnance-message, ordnance-message-long, and debrief, debrief-2 to debrief-5, debrief-success.\n--background: CHOOSEAC, CHOOSE3, CHOOSEU, CHOOSEM, CHOOSEV (default: random; snapshots use CHOOSEV).\n--smoke-test presents one frame without audio and exits.\nThe game starts in borderless fullscreen; --windowed starts in a window, as --window-size, --smoke-test and the captures already do. Alt-Enter switches at any time and the choice is remembered.\n--frame-log [MS] enables slow-frame diagnostics (default 50 ms); TORE_FRAME_LOG=MS does the same. Escape > Debug > Slow-frame log toggles it for this session.\nTORE_DATA_DIR overrides the application data directory. TORE_LOG_DIR overrides diagnostic logs; TORE_NO_ERROR_DIALOG=1 suppresses failure dialogs.\n--diagnostics-self-test[=error|panic|worker-panic|graphics|dialog|native-crash|native-crash-window|stack-overflow] checks reporting without retail media; the native crash tests are deliberate, Windows only and may be combined with --graphics-api.\nTab/arrows + Enter navigate; Escape dismisses; ? contains Exit."
+                    "Usage: tore-app [--free-flight | --viewer | --quick-mission] [--theater CODE] [--capture-terrain OUTPUT.ppm] [--import MEDIA_DIR] [--import-only] [--no-audio] [--smoke-test] [--snapshot OUTPUT.ppm] [--snapshot-state STATE] [--background NAME]\n\nImports original menus, all theaters and the 70 reviewed retail aircraft into platform application data. See docs/spec/aircraft-variety.md for the expanded roster.\n--import MEDIA_DIR takes an installed Fighters Anthology folder, or the folder of a mounted disc 1 holding SETUP.ESA (the container path itself is also accepted). A raw .iso is not read: mount it and choose the mounted folder.\nOn first run without --import the remembered source is used, otherwise a local gameassets/fighters-anthology directory.\n--aircraft ID selects a reviewed aircraft (default f18), including c130, ac130, e3, il76, e2, av8, yak141, v22, ah64, mi24, ch47, mig17, f4b, f4j, f4e, f4g, a7, f15, f16c, f16a, f104, a10, b747, a310, mig25, mig31, m2000, f15e, gripen, f5e, tornado, mf1, b52, b2, f117, b1b, tu160, f111, tu26, tu95, su34, f15j, a7v, f18c, f16e, f16f, f31e, f31f, f31v, f5ee, f5ev, m2000e, rafalee, rafalef, su35b, su27v and mig29v. Existing identities and faxx remain available.\n--free-flight launches the selected aircraft; --headless-flight TICKS runs without a display.\n--launch-quick-mission launches the creator setup directly.\n--ground-start AIRPORT_NUMBER selects a runway start, or presets Ground in --quick-mission (which refuses an enemy airfield; a STOL strip is allowed). The researched flight model is required.\nUse --ground-start N --headless-flight TICKS --maneuver takeoff for a deterministic rollout probe. --enemy-ground-start N parks Enemy Wing 1 at Redfor airport N (the creator's Enemy start).\nFlight: Shift-arrows look/orbit, keypad 5 or Shift-/ recenter. Arrows pitch/bank, End/PageDown or Z/X rudder, 1-5 throttle idle to 100%, 6 afterburner, 7/8 throttle -/+5%, Insert/Delete chaff/flare, Shift-E twice to eject. F1 front, F2 back, F3 up, F4 track, F5 threat, F6 wing, F7 player-target, F8 target-player, F9 fly-by, F10 external, F12 missile-target. Alt/Ctrl+view references target/last missile (Alt-F4 exits). V saves Other View. Shift-0..9 instruments. Esc > Pref > Large windows? switches four-corner/six-bottom layouts. Esc flight menu, Ctrl-P pause, Backspace cockpit, F11 keyboard help. See docs/FLIGHT-CONTROLS.md.\n--quick-mission opens the creator; --viewer opens the selected theater.\n--theater CODE selects a base theater or imported layout variant, such as ~UKR1 (default UKR). --validate-maps constructs every imported map without a display. --validate-ils checks the ILS alignment at every airport. --airport-allegiance lists every base theater's ground-start airports for Blue and for Redfor and checks that none is the other side's.
+Weather: --weather-condition 0..5 selects one of the six source choices (clear, cloudy, foggy, dawn, sunset, night); --validate-weather checks every imported module, one full simulated day and every choice without a display. TORE_WEATHER_TIME=HH:MM overrides the launch time for matched captures; TORE_VAPOR_PROBE=1 prints the resolved wing vapor trail headlessly.\n--capture-flight PATH captures flight with instruments; --flight-view 0..11 chooses front/external/oblique/back/up/track/threat/wing/player-target/target-player/fly-by/missile-target. --flight-reference player/target/missile selects the reference. --flight-menu captures the paused menu. --flight-map opens the Shift-M map. --weapon-diagnostics shows the upper-right weapon diagnostic panel (Escape > Pref > Weapon diagnostics? in flight). --debug-panels turns on the mission timer, right-click menu and debug panels (Escape > Pref > Debug panels?); --flight-panels thought,telemetry,guidance,comms,menu also opens them. --flight-look YAW,PITCH sets look angles in degrees for inspection. --flight-zoom 0.5..4 sets initial zoom.\n--flight-throttle 0..1 sets initial throttle for material inspection. --flight-speed KNOTS sets the initial speed for a pose inspection (a swing wing's drawn sweep follows speed). --flight-bay 0..1 sets an F-22 main-bay pose. O toggles bays in flight.\n--flight-devices G,F,B,H,AB sets initial fractions (0..1); --flight-controls pitch,roll,rudder sets initial deflections (-1..1). Animation captures pause at the specified pose. --animation-probe OUT sweeps the selected aircraft through control/device poses using the actual transformed drawing geometry, without a window, and writes local geometry metrics and contact sheets.\n--instrument-layout large/small selects four corners or six bottom windows. --window-layout-preview before|launch|free|landed (with --panel-snapshot, --window-size, --instrument-layout) draws the whole window layout on a plain backdrop without a GPU, and with --capture-flight or in flight sets the windows the same way: before = every slot taken and the target camera closed, launch = a seeker launch has opened the target camera (pop-up), free = the same with free slots, landed = the weapon has landed.\n--panel-snapshot PATH writes one instrument; --systems-preview 12,13,14 injects panel-only faults and advances --flight-probe-ticks (default 1200); --instrument-page 0..9 selects it. --target-cam-preview MODE (with --panel-snapshot, default page 4) draws the AC-130 gunsight page from a synthetic readout on a synthetic scene: free, pinned, tracked, outside, range, close, mask, nolos, empty, returning, gimbal, gimbal-text, gimbal-bitmap, zoom1..zoom6; the targeting page of a laser or FLIR aircraft (lase, lase-off, lase-mask, lase-mask-range, lase-mask-terrain, lase-pin, ready, slew, limit, tti, impact, buddy, both, buddy-nosight, flir, flir-tracked, seeker). --hud-snapshot PATH with --hud-snapshot-state laser-lsr, laser-bud, laser-both, laser-ready, laser-mask, laser-edge, tti, tti-lsr, tti-many or tti-impact draws the HUD laser box and text and the time to impact row.\n--native-flight-tables DIR enables airborne native research using extracted sine/atan tables; environmental turbulence and native contact/lifecycle producers are unavailable.\n--researched-flight explicitly selects the default hybrid flight/contact model (not native parity). --retail-stall-speeds turns the weight-scaled stall speed off, so the imported envelope's slow edges apply at every weight (developer switch). --legacy-flight selects the previous compatibility model.\n--native-flight-report prints static-translated helper probes (not a native simulation). --native-flight-trig PATH additionally probes an extracted sine-q15.bin table.\n--headless-flight TICKS supports --maneuver level/pull/loop/roll/stall/spin/bank-left/bank-right; --maneuver hover starts the AV-8, Yak-141, V-22 or a helicopter at rest in its own hover trim (hands off it holds; --replay-input flies it). --flight-probe-ticks TICKS advances that maneuver before a rendered flight (maximum 7200 ticks).\n--capture-terrain writes a GPU-rendered 960x720 terrain PPM and exits (display required).\nGraphics for one run: --anti-aliasing off/2x/4x/8x, --render-scale 75/100/125/150/200, --spotting-aid off/subtle/strong, --terrain-filtering on/off; --original-graphics turns every addition off. --graphics-api vulkan/dx12 chooses the graphics API for one run on Windows; auto asks for the default.\nViewer: arrows move; Shift speeds up; Q/E or PageDown/PageUp change altitude; A/D turn; W/S pitch; Escape returns.\n--snapshot writes a headless 640x480 menu preview and exits (supports --quick-mission).\n--snapshot-state: normal, hover, pressed, help, pref, multi, notice, internet, internet-games, internet-joining, internet-options, internet-unreachable, controls, controls-keyboard, controls-mouse, controls-head, controls-search, controls-search-keys, controls-inv, graphics, sound, replays, replays-settings, replays-delete, locate, locate-graphics-api, locate-graphics-prompt, locate-importing, locate-done. Quick mission (with --quick-mission): normal, aircraft, theaters, help, objectives, ground-start, ground-start-auto, airports, ground-target, ground-target-last, enemy-ground-start, enemy-ground-start-auto, enemy-airports, map, map-building, map-wide, map-close, map-lobby (the mission map), objective-1 through objective-6 (the group order popups), field-3 through field-36 (the setting popups), ordnance, ordnance-empty, ordnance-drag, ordnance-message, ordnance-message-long, and debrief, debrief-2 to debrief-5, debrief-success.\n--background: CHOOSEAC, CHOOSE3, CHOOSEU, CHOOSEM, CHOOSEV (default: random; snapshots use CHOOSEV).\n--smoke-test presents one frame without audio and exits.\nThe game starts in borderless fullscreen; --windowed starts in a window, as --window-size, --smoke-test and the captures already do. Alt-Enter switches at any time and the choice is remembered.\n--frame-log [MS] enables slow-frame diagnostics (default 50 ms); TORE_FRAME_LOG=MS does the same. Escape > Debug > Slow-frame log toggles it for this session.\nTORE_DATA_DIR overrides the application data directory. TORE_LOG_DIR overrides diagnostic logs; TORE_NO_ERROR_DIALOG=1 suppresses failure dialogs.\n--diagnostics-self-test[=error|panic|worker-panic|graphics|dialog|native-crash|native-crash-window|stack-overflow] checks reporting without retail media; the native crash tests are deliberate, Windows only and may be combined with --graphics-api.\nTab/arrows + Enter navigate; Escape dismisses; ? contains Exit."
                 );
                 return Ok(Outcome::Done);
             }
@@ -13266,7 +13809,7 @@ Weather: --weather-condition 0..5 selects one of the six source choices (clear, 
         || probe_script.guns
         || probe_script.ai_guns_only
         || probe_script.blind_wing
-        || probe_script.researched
+        || (probe_script.researched && envelope_probe.is_none())
         || probe_script.ai_flight_model != ai_wings::AiFlightModel::Standard
         || !probe_script.threats.is_empty()
         || probe_script.matrix.is_some())
@@ -13558,6 +14101,7 @@ Weather: --weather-condition 0..5 selects one of the six source choices (clear, 
         && headless_ticks.is_none()
         && ai_probe.is_none()
         && !sensor_summary
+        && loadperf_probe.is_none()
         && !missile_acceptance
         && !combat_smoke
         && gunsight_probe.is_none()
@@ -13852,6 +14396,10 @@ Weather: --weather-condition 0..5 selects one of the six source choices (clear, 
         println!("Validated {} retail map layouts", catalog.len());
         return Ok(Outcome::Done);
     }
+    if let Some(spec) = &loadperf_probe {
+        loadperf_probe::run(&assets.theater_resources, spec)?;
+        return Ok(Outcome::Done);
+    }
     diagnostics::stage("aircraft loading");
     let hornet = aircraft::Airframe::load(&assets.theater_resources, aircraft_id)?;
     diagnostics::stage_done();
@@ -13873,7 +14421,12 @@ Weather: --weather-condition 0..5 selects one of the six source choices (clear, 
     if sensor_summary {
         // The reviewable per-aircraft capability report. Porting an aircraft
         // means reviewing this output, not writing another radar controller.
-        for id in tore_formats::aircraft::AircraftId::ALL {
+        // The Tornado IDS (Clean) is listed too, so the version with no
+        // jammer is reviewable beside the Combat one (TOR-13).
+        for id in tore_formats::aircraft::AircraftId::ALL
+            .into_iter()
+            .chain([tore_formats::aircraft::AircraftId::TornadoClean])
+        {
             match aircraft::Airframe::load(&assets.theater_resources, id) {
                 Ok(airframe) => println!("{}", airframe.sensors.summary()),
                 Err(error) => println!("{id:?}: unavailable, {error}"),
@@ -14194,6 +14747,10 @@ Weather: --weather-condition 0..5 selects one of the six source choices (clear, 
                     // sets the payload and the fuel systems from it.
                     load.reset(&mut state)?;
                 } else {
+                    // The load's own tank, as a reset gives it: the model's
+                    // full tank can put the default load over the maximum
+                    // takeoff weight (the B-1B and F-111F).
+                    load.apply_start_fuel(&mut state);
                     state.set_payload(load.state.own().payload_lbs())?;
                     state.systems = tore_sim::aircraft_systems::Systems::new(
                         load.state.own().configuration().engines,
@@ -14258,6 +14815,14 @@ Weather: --weather-condition 0..5 selects one of the six source choices (clear, 
                     .airport_scene
                     .runway(object)
                     .map_or(layout.runway.length_ft, |runway| runway.length_ft);
+                // B52-8 (2026-11-15): the approach is flown at the weight
+                // `--flight-fuel` gives, not the loadout's. It was built before the
+                // fuel was set, so every scripted approach flew the speed of the
+                // full ground-start load (a 166 kt cap for the B-52H at 65 percent
+                // fuel).
+                if let Some(pounds) = flight_fuel {
+                    state.fuel = pounds;
+                }
                 state.update_stall_scale();
                 let probe = flight_probe::Landing::new(
                     &state,
@@ -15302,6 +15867,24 @@ Weather: --weather-condition 0..5 selects one of the six source choices (clear, 
         }
     }
     probe_script.takeoff = maneuver == "takeoff";
+    if envelope_scan {
+        ai_envelope_probe::scan(&theater_resources)?;
+        return Ok(Outcome::Done);
+    }
+    if let Some([altitude, knots, pitch, seconds]) = envelope_probe {
+        ai_envelope_probe::probe(
+            &theater_resources,
+            &world,
+            aircraft_id,
+            altitude,
+            knots,
+            pitch,
+            seconds,
+            probe_script.researched,
+            probe_script.fuel_lbs,
+        )?;
+        return Ok(Outcome::Done);
+    }
     if rotor_probe {
         // The AI's rotorcraft and jet-lift control on each imported
         // powered-lift PT (slice H1, docs/testing/lane-flight.md).
@@ -15329,25 +15912,23 @@ Weather: --weather-condition 0..5 selects one of the six source choices (clear, 
                 );
             }
             if ground_start.is_some() || probe_script.wing_only || enemy_skill.is_some() {
-                return Err("--probe-matrix requires an airborne opposing wing and uses its own four skill settings".into());
+                return Err("--probe-matrix requires an airborne opposing wing and uses its own skill settings (--probe-matrix-skills)".into());
             }
             std::fs::create_dir_all(directory)?;
-            for player in [
-                tore_formats::aircraft::AircraftId::F22,
-                tore_formats::aircraft::AircraftId::F22n,
-                tore_formats::aircraft::AircraftId::Faxx,
-            ] {
+            let opponents = if probe_script.matrix_opponents.is_empty() {
+                probe_matrix_opponents("fighters")?
+            } else {
+                probe_script.matrix_opponents.clone()
+            };
+            let skills = if probe_script.matrix_skills.is_empty() {
+                vec![0, 1, 2, 3]
+            } else {
+                probe_script.matrix_skills.clone()
+            };
+            for player in PROBE_MATRIX_PLAYERS {
                 let airframe = aircraft::Airframe::load(&theater_resources, player)?;
-                // The matrix is fighters against fighters: the helicopters, the
-                // V-22, the AV-8 and the Yak-141 have been the AI's to fly
-                // since slice H3, but they stay out of it as before (their
-                // own probes are the `fight-heli-*` and `fight-vtol-*`
-                // scenarios).
-                for enemy in tore_formats::aircraft::AircraftId::SELECTABLE
-                    .into_iter()
-                    .filter(|enemy| enemy.ai_flyable() && !enemy.is_powered_lift())
-                {
-                    for skill in 0..4 {
+                for &enemy in &opponents {
+                    for &skill in &skills {
                         for geometry in [
                             ProbeGeometry::Head,
                             ProbeGeometry::Side,
@@ -15602,6 +16183,17 @@ Weather: --weather-condition 0..5 selects one of the six source choices (clear, 
         flight.aileron = v[1];
         flight.rudder = v[2];
     }
+    // Pose inspection: a swing wing's drawn sweep follows speed (TOR-3).
+    if let Some(knots) = flight_speed {
+        // The velocity carries it, so a probe that steps the flight (a
+        // live-fire shot at a chosen sweep, TOR-6) starts from the same speed.
+        let speed = knots * 1.68781;
+        let along = flight.velocity.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if along > 1. {
+            flight.velocity = flight.velocity.map(|v| v * speed / along);
+        }
+        flight.speed = speed;
+    }
 
     // Headless probes and captures have no instrument panel to read, so the
     // command line supplies the same sensor controls a player would set.
@@ -15825,6 +16417,49 @@ Weather: --weather-condition 0..5 selects one of the six source choices (clear, 
                 flight.position[1],
                 flight.position[2]
             );
+        }
+        // Where the devices are against the aircraft, right, up and forward
+        // of its reference point in feet, and where its own dispenser pod
+        // lets them go when it has one (the Tornado IDS (Combat)'s BOZ-107,
+        // TOR-13). Read a tick or two after the release the devices are still
+        // at their outlet to within a foot.
+        let basis = tore_sim::attitude::Basis::new(flight.yaw, flight.pitch, flight.bank);
+        let offset = |p: [f64; 3]| {
+            let d: [f64; 3] = std::array::from_fn(|i| p[i] - flight.position[i]);
+            [
+                tore_sim::attitude::dot(d, basis.right),
+                tore_sim::attitude::dot(d, basis.up),
+                tore_sim::attitude::dot(d, basis.forward),
+            ]
+        };
+        match combat.state.own().configuration().dispenser_exit() {
+            Some(exit) => println!(
+                "Countermeasure outlet: dispenser pod exit {:.2},{:.2},{:.2}",
+                exit[0], exit[1], exit[2]
+            ),
+            None => println!("Countermeasure outlet: standard"),
+        }
+        for (kind, points) in [
+            (
+                "flare",
+                devices
+                    .flares
+                    .iter()
+                    .map(|f| f.position)
+                    .collect::<Vec<_>>(),
+            ),
+            (
+                "chaff",
+                devices.chaff.iter().map(|c| c.position).collect::<Vec<_>>(),
+            ),
+        ] {
+            for point in points {
+                let o = offset(point);
+                println!(
+                    "Countermeasure origin: {kind} {:.2},{:.2},{:.2}",
+                    o[0], o[1], o[2]
+                );
+            }
         }
     }
     if let Some(ticks) = combat_probe {
@@ -16188,6 +16823,7 @@ Weather: --weather-condition 0..5 selects one of the six source choices (clear, 
         datalink: Default::default(),
         score: None,
         revival: Default::default(),
+        jammer_review: Vec::new(),
         radio: Default::default(),
     };
     let presented_plane = world.picture_plane().0;
@@ -16963,5 +17599,47 @@ mod encounter_probe_tests {
         assert_eq!(names.len(), 3 * AircraftId::SELECTABLE.len() * 4 * 3 * 2);
         assert!(names.contains("FAXX-SU27-skill2-Rear-researched"));
         assert!(names.contains("F22N-SU27-skill2-Rear-researched"));
+    }
+
+    #[test]
+    fn matrix_opponents_come_by_probe_group_or_by_id() {
+        use tore_formats::aircraft::{AircraftId, ProbeGroup};
+        let fighters = probe_matrix_opponents("fighters").unwrap();
+        assert_eq!(fighters.len(), 52);
+        assert!(fighters.contains(&AircraftId::A10));
+        assert!(fighters.contains(&AircraftId::Su34));
+        assert!(!fighters.contains(&AircraftId::B52));
+        assert!(!fighters.contains(&AircraftId::Av8));
+        // 3 players x 52 opponents x 4 skills x 3 geometries x 2 adapters,
+        // the count the help text and docs/testing/lane-ai.md quote.
+        assert_eq!(
+            PROBE_MATRIX_PLAYERS.len() * fighters.len() * 4 * 3 * 2,
+            3744
+        );
+        let bombers = probe_matrix_opponents("bombers").unwrap();
+        assert_eq!(
+            bombers,
+            [
+                AircraftId::B52,
+                AircraftId::B2,
+                AircraftId::F117,
+                AircraftId::B1b,
+                AircraftId::Tu160,
+                AircraftId::Tu26,
+                AircraftId::Tu95,
+            ]
+        );
+        let support = probe_matrix_opponents("support").unwrap();
+        assert_eq!(support.len(), 7);
+        assert!(
+            support
+                .iter()
+                .all(|id| id.probe_group() == ProbeGroup::Support)
+        );
+        assert_eq!(
+            probe_matrix_opponents("b52,tu95").unwrap(),
+            [AircraftId::B52, AircraftId::Tu95]
+        );
+        assert!(probe_matrix_opponents("b52,nothing").is_err());
     }
 }

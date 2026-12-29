@@ -8,7 +8,7 @@
 //!
 //! - **CCIP** (the bomb sight routine; docs/formats/weapons.md, "Bomb sight"):
 //!   the mean impact point of a bomb released now, from
-//!   [`ReleaseState::from_station`] and [`predict_impact`], with the range arc
+//!   [`ReleaseState::from_station`] and [`ballistics::predict_impact_in_wind`], with the range arc
 //!   of the retail pipper glyph ([`arc_steps`]). The point is where the bomb's
 //!   path meets the terrain along the whole fall (opinionated, John,
 //!   2026-10-11; retail takes the ground under the aircraft for all of it).
@@ -157,8 +157,7 @@ pub fn arc_steps(distance: f64, maximum: f64) -> u8 {
 /// The impact point and its range arc, for a bomb or a rocket.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ccip {
-    /// Where the round would leave the aircraft now, without a bomb's scatter:
-    /// a bomb's fall line dots are `BombMotion::new(release).position(t)`.
+    /// Where the round would leave the aircraft now, without a bomb's scatter.
     pub release: ReleaseState,
     /// The mean impact on the ground under the release point.
     pub impact: Vector,
@@ -203,12 +202,16 @@ impl Ccip {
     /// A bomb's fall line as retail's dot trail draws it: its mean path every
     /// [`TRAIL_SECONDS`] from release to impact.
     pub fn trail(&self) -> impl Iterator<Item = Vector> + '_ {
+        self.trail_in_wind([0.; 3])
+    }
+    /// The seat already has the mission wind, including on a network client.
+    pub fn trail_in_wind(&self, wind: Vector) -> impl Iterator<Item = Vector> + '_ {
         let mut motion = ballistics::BombMotion::new(self.release);
         let steps = (self.seconds / TRAIL_SECONDS).floor().max(0.) as usize;
         (0..=steps.min(4096)).map(move |k| {
             let seconds = k as f64 * TRAIL_SECONDS;
-            motion.advance((seconds * 120.).floor() as u64);
-            motion.position(seconds)
+            motion.advance_in_wind((seconds * 120.).round() as u64, wind);
+            motion.flight.position
         })
     }
 }
@@ -313,7 +316,7 @@ impl Delivery {
     /// level T judges a bomb against its target's ground this way; the CCIP
     /// pipper and the AI's CCIP cue work out where the path meets the
     /// terrain instead ([`Delivery::cue`]). `None` without an impact.
-    pub fn impact_at(&self, height: f64) -> Option<Impact> {
+    pub fn impact_at(&self, height: f64, wind: Vector) -> Option<Impact> {
         let ccip = self.ccip.as_ref()?;
         if self.rocket {
             return Some(Impact {
@@ -321,15 +324,15 @@ impl Delivery {
                 seconds: ccip.seconds,
             });
         }
-        ballistics::impact_at(ccip.release, height)
+        ballistics::impact_at(ccip.release, height, wind)
     }
     /// The impact the AI's release is judged on (docs/spec/ai-strike.md): in
     /// LVL the bomb's mean path brought down to the target's ground
     /// (`target_height`, as the level T is timed); otherwise the pipper's own
     /// impact, where the path meets the terrain. `None` without one.
-    pub fn cue(&self, target_height: f64) -> Option<Impact> {
+    pub fn cue(&self, target_height: f64, wind: Vector) -> Option<Impact> {
         if self.mode == DeliveryMode::Level && !self.rocket {
-            return self.impact_at(target_height);
+            return self.impact_at(target_height, wind);
         }
         self.ccip.as_ref().map(|ccip| Impact {
             position: ccip.impact,
@@ -378,6 +381,8 @@ pub struct Situation<'a> {
     /// Its velocity, feet a second (zero for a pinned point): the level T
     /// leads a moving target by its fall.
     pub target_velocity: Vector,
+    /// Mission wind at the aircraft in world feet per second.
+    pub wind: Vector,
     pub clock: Clock,
     /// Seconds until the aircraft's last released bomb lands.
     pub falling: Option<f64>,
@@ -402,7 +407,8 @@ pub fn solve(s: Situation<'_>, ground: impl Fn(f64, f64) -> f64) -> Option<Deliv
     }
     let ccip = if bomb {
         let release = ReleaseState::from_mount(s.launcher, s.station, s.mount, 0);
-        predict_impact(release, &ground).map(|impact| Ccip::new(s.launcher, release, impact, w))
+        ballistics::predict_impact_in_wind(release, s.wind, &ground)
+            .map(|impact| Ccip::new(s.launcher, release, impact, w))
     } else {
         let fly = if s.beyond_life {
             rocket_impact_beyond
@@ -416,7 +422,7 @@ pub fn solve(s: Situation<'_>, ground: impl Fn(f64, f64) -> f64) -> Option<Deliv
     let level = (mode == DeliveryMode::Level)
         .then(|| {
             let release = ccip.as_ref()?.release;
-            let (led, impact) = led_impact(release, s.target?, s.target_velocity, &ground)?;
+            let (led, impact) = led_impact(release, s.target?, s.target_velocity, s.wind, &ground)?;
             level_release(s.launcher, w, release.position, impact, led)
         })
         .flatten();
@@ -469,9 +475,10 @@ fn led_impact(
     release: ReleaseState,
     target: Vector,
     velocity: Vector,
+    wind: Vector,
     ground: &impl Fn(f64, f64) -> f64,
 ) -> Option<(Vector, Vector)> {
-    let first = ballistics::impact_at(release, ground(target[0], target[2]))?;
+    let first = ballistics::impact_at(release, ground(target[0], target[2]), wind)?;
     let led = [
         target[0] + velocity[0] * first.seconds,
         target[1],
@@ -480,7 +487,7 @@ fn led_impact(
     if led == target {
         return Some((target, first.position));
     }
-    let impact = ballistics::impact_at(release, ground(led[0], led[2]))?;
+    let impact = ballistics::impact_at(release, ground(led[0], led[2]), wind)?;
     let led = [
         target[0] + velocity[0] * impact.seconds,
         target[1],

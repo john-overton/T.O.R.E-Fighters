@@ -267,6 +267,8 @@ impl Sequence {
                         wings_level: false,
                         terrain_floor: true,
                         full_power: true,
+                        landing: None,
+                        bank_limit_deg: super::NO_BANK_LIMIT_DEG,
                     });
                     let share =
                         ((target - s.speed_fps) / (target - handover).max(1.0)).clamp(0.0, 1.0);

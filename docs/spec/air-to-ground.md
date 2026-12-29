@@ -299,10 +299,10 @@ search and 45 degree track for built-ins and 360 for pods).
 
 | Sensor | Aircraft | Laser | Gimbal |
 | --- | --- | --- | --- |
-| PAVESPK Pave Spike (fixed row) | F-16C, A-10 | yes, 10 nmi | pod: the hemisphere below the aircraft, as the AC-130 dome (fitted) |
+| PAVESPK Pave Spike (fixed row) | F-16C, A-10, F-15E (F15E-7, 2026-11-10) | yes, 10 nmi | pod: the hemisphere below the aircraft, as the AC-130 dome (fitted) |
 | PAVESPK as a loaded pod (PAVEKNF no longer offered) | any aircraft with a pod station (flag 0x400) | yes, 10 nmi | pod hemisphere |
 | SU24L, KA50L (built in) | Su-25, V-22 | yes, 10 nmi | 60 degree search, 45 degree track cone about the nose (record fields) |
-| AAS38 pod, AV8IR, MIG29I, SU27I, AC130I (FLIR) | Rafale (pod), X-31, F-22, F-22N, AV-8B, AH-64, MiG-29, Su-27, Su-35, AC-130 | no | FLIR pods: hemisphere; internal FLIR: 60 degree cone (fitted) |
+| AAS38 pod, AV8IR, MIG29I, SU27I, AC130I (FLIR) | Rafale (pod), X-31, F-22, F-22N, AV-8B, AH-64, MiG-29, Su-27, Su-35, AC-130, F-15E (AV8IR, scope channel only: its Pave Spike laser is the sight, F15E-7) | no | FLIR pods: hemisphere; internal FLIR: 60 degree cone (fitted) |
 
 Other aircraft have no sight. They designate by radar, FLIR channel or visually
 and cannot laze, but they can still drop laser bombs on a buddy's spot (see
@@ -1199,9 +1199,12 @@ damage for CBU-87, CBU-97, Mk 20, RBK-250 and RBK-500 (retail data; compare
 [explosions](explosions.md)). The remake keeps the retail wide splash and
 adds a **presentation-only scatter of small flashes** over the radius, so a
 cluster bomb looks like one (opinionated, agent, decision 13): the flashes do
-no damage and the damage is the same as the original's. The pattern, its
-constants and the scenario that checks them are in
-[ordnance presentation](ordnance-presentation.md#cluster-bomb-flashes).
+no damage and the damage is the same as the original's. It also draws a
+**fitted dispenser opening and bomblet flight** over the same burst: the
+records and shapes carry no such data, so all of it is fitted (agent). The
+pattern, the dispense constants and the scenario that checks them are in
+[ordnance presentation](ordnance-presentation.md#cluster-bomb-flashes) and
+[cluster bomb dispense](ordnance-presentation.md#cluster-bomb-dispense).
 
 ### Release modes and packs
 
@@ -1226,8 +1229,11 @@ facts in [weapons](../formats/weapons.md#bomb-motion).
 
 All bomb motion and prediction use `combat::bomb_flight`: explicit midpoint
 integration at **120 Hz**, gravity **32 ft/s squared**, density
-`0.002377 exp(-max(altitude, 0) / 30000)` slugs per cubic foot. There is no wind
-term. Record weight divided by the release count gives pounds per bomb, with a
+`0.002377 exp(-max(altitude, 0) / 30000)` slugs per cubic foot. For free-fall
+bombs and dispensers, drag acts against ground velocity minus the wind at the
+store. Position still advances at ground velocity. Guided stores keep their
+previous model without wind (2026-12-22, [wind and the release computer](ai-strike.md#skill-and-release-precision)).
+Record weight divided by the release count gives pounds per bomb, with a
 50 lb floor for malformed or synthetic records. Mass is weight / 32 slugs.
 Effective drag area is `0.1323 (weight / 500)^(2/3)` square feet, multiplied
 by 1.3 for guided kits. Drag acceleration is dynamic pressure times effective
@@ -1349,6 +1355,51 @@ GBU-28 (4,500 lb) fits only the Rafale, F-4B, F-4J, A-7 and F-15. AS-16 fits 13
 aircraft. Pod stations (flag 0x400) exist on every imported jet except the
 MiG-17F and the AH-64. All retail data (PT stations and weights).
 
+Since the MiG-25 import (M25, 2026-11-07) the roster holds 37 retail aircraft
+(38 selectable). Its two wing rows admit the guided bombs and AS missiles of
+the signature-1 mask as well as its air-to-air stores, so it is a 28th
+air-to-ground carrier; the per-record carrier ranges above were measured
+before it and were not re-measured ([MiG-25 ordnance](../formats/aircraft-ordnance.md)).
+
+Since the F-16A import (F16A, 2026-11-08) the roster holds 38 retail aircraft
+(39 selectable). Its two `0x07e5` wing rows admit the guided bombs, AS missiles
+and pods of the same signature-1 mask as the F-16C's, so it is a 29th
+air-to-ground carrier; the per-record carrier ranges above were measured
+before it and were not re-measured
+([F-16A ordnance](../formats/aircraft-ordnance.md#the-f-16a-m3-2026-11-08)).
+
+Since the MiG-31 import (M31, 2026-11-08) the roster holds 39 retail aircraft
+(40 selectable). Its row 4 `0x07e5` mask admits the guided bombs, AS missiles
+and pods of the same signature-1 mask as the F-16C's, so it is a 30th
+air-to-ground carrier; the per-record carrier ranges above were measured
+before it and were not re-measured
+([MiG-31 ordnance](../formats/aircraft-ordnance.md#the-mig-31-m3-2026-11-08)).
+
+Since the Mirage 2000 import (M2K, 2026-11-10) the roster holds 40 retail aircraft
+(41 selectable). Its three paired rows 5, 6 and 7 carry the `0x07e5` mask, which
+admits the guided bombs, AS missiles and pods of the same signature-1 mask as the
+F-16C's, so it is a 31st air-to-ground carrier; the per-record carrier ranges
+above were measured before it and were not re-measured
+([Mirage 2000 ordnance](../formats/aircraft-ordnance.md#the-mirage-2000-m2k-6-2026-11-10)).
+
+Since the batch 5 imports (F-15E, Gripen and F-5E, 2026-11-10) the roster holds 45
+retail aircraft (47 selectable, 46 before the Tornado IDS (Clean), TOR-13; the Tornado IDS and Mirage F1 are in the 45 with
+their own slices still to come). The F-15E (belly and wing rows), the Gripen
+(centreline, inner wing and wing pair rows) and the F-5E (its one wing pair and
+the centreline) each admit guided bombs and AS missiles, so they are the 32nd to
+34th air-to-ground carriers; the per-record carrier ranges above were measured
+before them and were not re-measured
+([F-15E](../formats/aircraft-ordnance.md#the-f-15e-strike-eagle-f15e-6-2026-11-10),
+[Gripen](../formats/aircraft-ordnance.md#the-saab-gripen-gri-6-2026-11-10),
+[F-5E](../formats/aircraft-ordnance.md#the-f-5e-tiger-f5e-6-2026-11-10)).
+
+Update (MF1-10, 2026-11-11): the Mirage F1 (its centreline and belly rows admit
+guided bombs and AS missiles, with 34 stores refused on the belly and wing
+rows) is the 35th air-to-ground carrier; the Tornado IDS has not
+been accepted yet. The per-record carrier ranges above still stand as measured
+before it
+([Mirage F1](../formats/aircraft-ordnance.md#the-mirage-f1-mf1-6-2026-11-11)).
+
 ### Default air-to-ground loads
 
 Retail data (PT defaults, hardpoint in brackets).
@@ -1432,6 +1483,14 @@ rule tests zone 1 at release and in flight); launch
 retard 90; altitude limits unbounded. Splash: slick bombs 500 to 1,200 ft; 1,000 ft at 100 percent for the
 GBU-10, GBU-27 and GBU-30; 300 ft for the GBU-29; 100 ft at 35 percent for the
 GBU-28 and GBU-29/P.
+
+The GBU-28's record carries flags `0x2a543`, which omit the armour-piercing bit
+`0x40000`. FA.EXE's handling of that bit for hardened targets, damage class, a
+delayed fuze or burying before detonation is unknown, and TORE does not honour
+it. The next research step is to trace `GRAPHICAddExp` at `0x4432d0` and the
+consumers of flag `0x40000` for a penetration case ([the flag census](../formats/missiles.md#aemp-1-em-pulse)
+names the armour-piercing set; [the tested flags](../formats/weapons.md#cluster-flag-0x800000)
+cover the projectile-record tests).
 
 ~MOTHB and ~VOMIT exist in the data but nothing loads them. Absent from the
 data and so not provided: GBU-15, AGM-130, Walleye, JSOW, GBU-31 and 32, Sea
@@ -1572,7 +1631,7 @@ filled in with something plausible.
 | Which objects carry night flag 0x1000000 | No night rule | Scan the object type flags |
 | What a player sees firing an optical weapon (JDAM, AT-2) with no target | Release refused with NO TARGET (opinionated, agent, the warnings table; slice W1) | Trace the fire path before the release routine and the HUD readiness |
 | Whether the release-point ground height differs from the ground directly below (a cache detail) | Ground directly below the release point | Trace the height cache writers |
-| What object type 43 draws, so what a cluster burst looks like in single player | Presentation-only flashes (opinionated, agent) | Trace type 43 in the draw code |
+| What object type 43 draws, so what a cluster burst looks like in single player | Presentation-only flashes and the fitted dispense (opinionated, agent) | Trace type 43 in the draw code |
 | World axis of the pack stagger | The store's own lateral axis | Read the theater axis convention |
 | Pixel rhythm of the fall line pattern; which symbol font serves each resolution | One pixel on, one off; the HUDSYM11 font matching the HUD font in use | Read the line core and the HUD font loader |
 | Meaning of flags 0x2, 0x8, 0x8000 on air-to-ground records; launcher type bit 0x2 | Ignored (no imported aircraft sets the type bit) | Where touched |
@@ -1655,3 +1714,9 @@ carries the player-facing rules and links to the evidence.
   bomb HUD; W1 guided bombs and laser missiles; P1 targeting page; X1 packs,
   cluster and catalog; NA multiplayer; RA replay; A1 acceptance. The evidence is
   the one [baseline](../baselines/air-to-ground.md).
+
+Update (TOR-10, 2026-11-11): the Tornado IDS (its shoulder row admits laser and
+other guided bombs, its swivelling inner wing pylons Mk 82 packs and other bombs,
+with 40 stores refused on normal loading) is the 36th air-to-ground carrier. The
+per-record carrier ranges above still stand as measured before it
+([Tornado ordnance](../formats/aircraft-ordnance.md#the-panavia-tornado-ids-tor-6-2026-11-11)).

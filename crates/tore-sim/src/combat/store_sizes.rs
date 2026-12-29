@@ -39,6 +39,10 @@ pub const SIZES: &[(&str, Real)] = &[
     ("SIDEB.SH", real(9.3, 0.42, 1.83)),
     ("AM9X.SH", real(9.9, 0.42, 1.47)),
     ("AMRAM.SH", real(12.0, 0.58, 1.75)),
+    // The derived SM-2 draws its private alias of the AMRAAM shape, sized to
+    // the real RIM-66 Standard MR: 15.5 ft by 13.5 in, fin span 1.08 m
+    // (fitted; John, 2026-11-06).
+    ("SM2.SH", real(15.5, 1.125, 3.5)),
     ("SPAR.SH", real(12.0, 0.67, 3.3)),
     ("PHENX.SH", real(13.0, 1.25, 3.0)),
     ("MICA.SH", real(10.2, 0.53, 1.83)),
@@ -128,6 +132,32 @@ pub fn pod_body(source: &str) -> [f64; 2] {
     }
 }
 
+/// A fitted external pod body, feet: length and diameter, by equipment
+/// record. A designator, FLIR or jammer record with weight is a pod the
+/// import keeps as fixed hardware (EQ-2, 2026-11-06). The records name no
+/// shape, so the body is the host's, from public pod dimensions; fitted.
+pub fn equipment_pod_body(record: &str) -> [f64; 2] {
+    match record.to_ascii_uppercase().as_str() {
+        // AN/ASQ-153 Pave Spike and its retired twin.
+        "PAVESPK.SEE" | "PAVEKNF.SEE" => [12.3, 1.1],
+        // AN/AAS-38 Nite Hawk FLIR: 6.0 ft by 13 in, the AAS-38A/B's
+        // public figures (Wikipedia, "AN/AAS-38", read 2026-11-07); it was
+        // 13.2 by 1.2 ft before the authored model (EQ-2 models).
+        "AAS38.SEE" => [6.0, 1.08],
+        // AN/ALQ-167 Bullwinkle jammer.
+        "ALQ167.ECM" => [12.0, 1.4],
+        // AN/ALQ-72 jammer.
+        "ALQ72.ECM" => [10.0, 1.4],
+        // AN/ALE-40 chaff/flare dispenser.
+        "ALE40.ECM" => [4.0, 0.7],
+        // The Tornado IDS (Combat)'s authored outer wing pods, keyed by their
+        // model names (no retail record: TOR-13, 2026-11-12): the Sky Shadow
+        // 3.0 m by 0.42 m and the BOZ-107 4.0 m by 0.48 m.
+        other => tore_formats::aircraft::stations::authored_pod(other)
+            .map_or(POD_BODY, |pod| [pod.length, pod.diameter]),
+    }
+}
+
 /// A fitted fuel tank's length and diameter, feet, from the fuel it holds:
 /// 13 by 2 ft for 2,000 lb (300 US gallons), scaled by the cube root of the
 /// fuel (retail has no tank shape).
@@ -142,12 +172,18 @@ pub const PLAIN: [f64; 2] = [8., 0.9];
 /// What placing a store on its pylon needs, feet: its length, how far its
 /// lugs (the top of its body) are above its origin, and its width across
 /// its fins, which spaces stores side by side on a rack. The origin is
-/// taken as the store's middle.
+/// taken as the store's middle, except where `lug_aft` says the pylon holds
+/// it elsewhere.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StoreSize {
     pub length: f64,
     pub top: f64,
     pub width: f64,
+    /// How far aft of the store's middle its lugs are, feet: the pylon holds
+    /// the store here, so the store's middle hangs this far ahead of the
+    /// pylon's point ([`super::hardpoints::slot_offset`]). Zero for every
+    /// store but the Tornado's outer pods (TOR-14b, 2026-11-13).
+    pub lug_aft: f64,
 }
 
 impl StoreSize {
@@ -157,6 +193,14 @@ impl StoreSize {
             length,
             top: diameter / 2.,
             width: diameter,
+            lug_aft: 0.,
+        }
+    }
+    /// [`Self::body`] held by lugs `lug_aft` feet aft of its middle.
+    pub fn body_lugged(body: [f64; 2], lug_aft: f64) -> Self {
+        Self {
+            lug_aft,
+            ..Self::body(body)
         }
     }
     /// A store drawn with the retail shape `shape`: its real size when the
@@ -167,6 +211,7 @@ impl StoreSize {
                 length: real.length,
                 top: real.diameter / 2.,
                 width: real.span.max(real.diameter),
+                lug_aft: 0.,
             },
             None => Self::body(PLAIN),
         }
@@ -193,5 +238,15 @@ mod tests {
         assert_eq!(sparrow.width, 3.3);
         assert_eq!(StoreSize::of_shape(None), StoreSize::body(PLAIN));
         assert_eq!(tank_body(2_000.), [13., 2.]);
+    }
+
+    #[test]
+    fn the_derived_sm2_has_its_fitted_real_size() {
+        let real = real_size("SM2.SH").expect("the SM-2 alias size");
+        assert_eq!(real.length, 15.5, "RIM-66 4.72 m");
+        assert_eq!(real.diameter, 1.125, "13.5 in");
+        assert_eq!(real.span, 3.5, "1.08 m fins");
+        // The SM-2 does not steal the AIM-120's size.
+        assert_eq!(real_size("AMRAM.SH").unwrap().length, 12.0);
     }
 }

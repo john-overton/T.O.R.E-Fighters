@@ -60,7 +60,8 @@ impl Airframe {
         let profile = &kind.profile;
         let shape = Shape::parse(get(&profile.shape)?)?;
         let streamer = tore_formats::shape::StreamerDef::parse(get(&profile.shape)?)?;
-        if id == tore_formats::aircraft::AircraftId::F18
+        // The F/A-18C shares `F18.SH` and the Hornet rig (VAR-1, 2026-12-18).
+        if id.base() == tore_formats::aircraft::AircraftId::F18
             && (![0x7900, 0x790c, 0x7912, 0x791e]
                 .iter()
                 .all(|word| shape.state_words.contains(word))
@@ -112,7 +113,7 @@ impl Airframe {
         let font = Font::parse(get("WIN11.FNT")?)?;
         let mut poses = Vec::new();
         let mut rig = None;
-        if id == tore_formats::aircraft::AircraftId::F18 {
+        if id.base() == tore_formats::aircraft::AircraftId::F18 {
             for mask in 0..16 {
                 let words = [
                     (0x7900, i32::from(mask & 1 != 0)),
@@ -357,7 +358,94 @@ impl Airframe {
                 })
             }));
         }
-        streamer_world_points(def, s.position, [s.yaw, s.pitch, s.bank])
+        if self.profile.id == tore_formats::aircraft::AircraftId::F111 {
+            // The F-111F's swing wing carries its vapor point with the tip
+            // (F111-3), as the Tornado's.
+            let turn = crate::f111_animation::sweep_turn(s);
+            let basis = tore_sim::attitude::Basis::new(s.yaw, s.pitch, s.bank);
+            let mut points = [[0.; 3]; 2];
+            for (side, out) in points.iter_mut().enumerate() {
+                let p = crate::f111_animation::streamer_point(side, turn);
+                *out = std::array::from_fn(|i| {
+                    s.position[i]
+                        + basis.right[i] * p[0]
+                        + basis.up[i] * p[1]
+                        + basis.forward[i] * p[2]
+                });
+            }
+            return Some(points);
+        }
+        if self.profile.id.source() == tore_formats::aircraft::AircraftId::Tornado {
+            // The swing wing carries its vapor point with the tip (TOR-3).
+            let turn = crate::tornado_animation::sweep_turn(s);
+            let basis = tore_sim::attitude::Basis::new(s.yaw, s.pitch, s.bank);
+            let mut points = [[0.; 3]; 2];
+            for (side, out) in points.iter_mut().enumerate() {
+                let p = crate::tornado_animation::streamer_point(def, side, turn)?;
+                *out = std::array::from_fn(|i| {
+                    s.position[i]
+                        + basis.right[i] * p[0]
+                        + basis.up[i] * p[1]
+                        + basis.forward[i] * p[2]
+                });
+            }
+            return Some(points);
+        }
+        if self.profile.id == tore_formats::aircraft::AircraftId::B1b {
+            // The B-1B's record is a valid swing-wing streamer: the vapour
+            // leaves the swept tip (B1B-2/3).
+            let turn = crate::b1b_animation::sweep_turn(s);
+            let basis = tore_sim::attitude::Basis::new(s.yaw, s.pitch, s.bank);
+            let mut points = [[0.; 3]; 2];
+            for (side, out) in points.iter_mut().enumerate() {
+                let p = crate::b1b_animation::streamer_point(def, side, turn)?;
+                *out = std::array::from_fn(|i| {
+                    s.position[i]
+                        + basis.right[i] * p[0]
+                        + basis.up[i] * p[1]
+                        + basis.forward[i] * p[2]
+                });
+            }
+            return Some(points);
+        }
+        if self.profile.id == tore_formats::aircraft::AircraftId::Tu160 {
+            // The swing wing carries its vapor point with the tip (T160-2).
+            let turn = crate::tu160_animation::sweep_turn(s);
+            let basis = tore_sim::attitude::Basis::new(s.yaw, s.pitch, s.bank);
+            let mut points = [[0.; 3]; 2];
+            for (side, out) in points.iter_mut().enumerate() {
+                let p = crate::tu160_animation::streamer_point(def, side, turn)?;
+                *out = std::array::from_fn(|i| {
+                    s.position[i]
+                        + basis.right[i] * p[0]
+                        + basis.up[i] * p[1]
+                        + basis.forward[i] * p[2]
+                });
+            }
+            return Some(points);
+        }
+        if self.profile.id == tore_formats::aircraft::AircraftId::Tu26 {
+            // The swing wing carries its vapor point with the drawn tip (T26-3).
+            let turn = crate::tu26_animation::sweep_turn(s);
+            let basis = tore_sim::attitude::Basis::new(s.yaw, s.pitch, s.bank);
+            let mut points = [[0.; 3]; 2];
+            for (side, out) in points.iter_mut().enumerate() {
+                let p = crate::tu26_animation::streamer_point(def, side, turn)?;
+                *out = std::array::from_fn(|i| {
+                    s.position[i]
+                        + basis.right[i] * p[0]
+                        + basis.up[i] * p[1]
+                        + basis.forward[i] * p[2]
+                });
+            }
+            return Some(points);
+        }
+        streamer_world_points(
+            def,
+            s.position,
+            [s.yaw, s.pitch, s.bank],
+            tore_formats::aircraft::scale::right_up_forward(self.profile.id),
+        )
     }
 
     /// Shared fitted instrument camera pose for fixed-tick weather and rendering.
@@ -391,7 +479,8 @@ impl Airframe {
             crate::flight_views::turn(&mut c, body, view);
             // The rear view looks over the spine and tail from the pilot's seat.
             if view == 3 {
-                c.position = crate::mirrors::pilot_eye(state.position, body);
+                c.position =
+                    crate::mirrors::pilot_eye_of(Some(self.profile.id), state.position, body);
             }
         } else if view != 0 {
             c.view_fraction = 1.;
@@ -432,7 +521,9 @@ impl Airframe {
     /// 12 ft above it (a wingtip rail beside the wing).
     pub fn pylon_top(&self, hardpoint: usize) -> Option<f64> {
         let h = self.profile.hardpoints.get(hardpoint)?;
-        let [right, up, forward] = h.position.map(|v| f64::from(v) / 3.);
+        // The record's shape units, scaled with the aircraft's shape (M2K-2).
+        let axes = tore_formats::aircraft::scale::right_up_forward(self.profile.id);
+        let [right, up, forward] = std::array::from_fn(|i| f64::from(h.position[i]) / 3. * axes[i]);
         Some(self.underside(right, forward, up, 6)? - up)
     }
     /// The height (feet up of the reference point) of the clean model's
@@ -451,6 +542,63 @@ impl Airframe {
             (0..=inboard_steps).find_map(|step| {
                 let inboard = f64::from(step) * 0.5;
                 underside(shape, scale, right - inboard, forward, from).map(|h| from + h)
+            })
+        })
+    }
+    /// The clean model's surface with its swing wing turned `turn` radians
+    /// ([`tore_sim::combat::swing::wing_turn`]), to the nearest quarter
+    /// degree; `None` for any aircraft without a swing wing or a turn of
+    /// zero. The surface a swivelling wing station meets, and what the stores
+    /// preview measures clearances against.
+    pub fn swept_surface(
+        &self,
+        turn: f64,
+    ) -> Option<std::sync::Arc<tore_sim::combat::hardpoints::Underside>> {
+        let quarters = (turn.to_degrees() * 4.).round() as i64;
+        let id = self.profile.id.source();
+        if quarters == 0
+            || !matches!(
+                id,
+                tore_formats::aircraft::AircraftId::Tornado
+                    | tore_formats::aircraft::AircraftId::F111
+            )
+        {
+            return None;
+        }
+        let base = self.poses.first()?;
+        let scale = f64::from(self.animation_scale());
+        Some(self.mounts.swept(quarters, || {
+            let angle = (quarters as f64 / 4.).to_radians();
+            let shape = if id == tore_formats::aircraft::AircraftId::F111 {
+                crate::f111_animation::swept_shape(base, angle)
+            } else {
+                crate::tornado_animation::swept_shape(base, angle)
+            };
+            tore_sim::combat::hardpoints::Underside::of(&shape, scale)
+        }))
+    }
+    /// [`Self::underside`] with the swing wing turned `turn` radians.
+    pub fn underside_at(
+        &self,
+        turn: f64,
+        right: f64,
+        forward: f64,
+        from: f64,
+        inboard_steps: u8,
+    ) -> Option<f64> {
+        let Some(swept) = self.swept_surface(turn) else {
+            return self.underside(right, forward, from, inboard_steps);
+        };
+        let right = right.abs();
+        let quarters = (turn.to_degrees() * 4.).round() as i64;
+        let key =
+            [right, forward, from, f64::from(inboard_steps)].map(|v| (v * 100.).round() as i64);
+        // The turned model's lookups are kept apart from the spread model's.
+        let key = [key[0], key[1], key[2], key[3] + 1000 * quarters];
+        self.mounts.underside(key, || {
+            (0..=inboard_steps).find_map(|step| {
+                let inboard = f64::from(step) * 0.5;
+                swept.over(right - inboard, forward, from)
             })
         })
     }
@@ -496,7 +644,7 @@ impl Airframe {
         self.rig.as_ref().map_or(1. / 3., |rig| rig.scale())
     }
     fn animation_shape(&self, state: &flight::State) -> &Shape {
-        &self.poses[if self.profile.id == tore_formats::aircraft::AircraftId::F18 {
+        &self.poses[if self.profile.id.base() == tore_formats::aircraft::AircraftId::F18 {
             15
         } else if self.rig.is_some() {
             0
@@ -510,7 +658,7 @@ impl Airframe {
         s: &flight::State,
         damaged: bool,
     ) -> Vec<tore_formats::shape::Face> {
-        let hornet_rig = self.profile.id == tore_formats::aircraft::AircraftId::F18;
+        let hornet_rig = self.profile.id.base() == tore_formats::aircraft::AircraftId::F18;
         shape
             .faces
             .iter()
@@ -568,7 +716,7 @@ impl Airframe {
         });
         let model_scale = self.animation_scale();
         let at = scenery.local(s.position);
-        let hornet_rig = self.profile.id == tore_formats::aircraft::AircraftId::F18;
+        let hornet_rig = self.profile.id.base() == tore_formats::aircraft::AircraftId::F18;
         let damaged = if fragment {
             crate::damage_art::DamageArt::variant(self.profile.id, s.damage_variant)
         } else {
@@ -757,6 +905,56 @@ impl Airframe {
     }
 }
 
+/// The B-1B's four engine contrails (B1B-3, 2026-11-15, **fitted**), in feet
+/// as (lateral, up, aft), left outer to right outer: the centres of the four
+/// nozzle exit discs of `B1.SH` at y -17 (x -8, -5, 5, 8, z -2.5), two a
+/// nacelle, 2 ft behind the exit plane as the reviewed aircraft's. The
+/// engine-art mapping is not used: it holds two outlets, the B-1B has four, so
+/// the discs keep the retail nozzle look and the generic fallback (which would
+/// spread four outlets over 0.15 of the span) is replaced by these.
+fn b1b_contrail_offsets(neutral: &Shape, scale: f64) -> Vec<[f64; 3]> {
+    crate::b1b_animation::NOZZLE
+        .iter()
+        .map(|&address| {
+            let face = neutral
+                .faces
+                .iter()
+                .find(|f| f.address == address)
+                .expect("B1.SH nozzle disc");
+            let n = face.positions.len() as f64;
+            let centre: [f64; 3] = std::array::from_fn(|k| {
+                face.positions.iter().map(|p| f64::from(p[k])).sum::<f64>() / n
+            });
+            [centre[0] * scale, centre[2] * scale, centre[1] * scale - 2.]
+        })
+        .collect()
+}
+
+/// The B-52H's eight engine contrails (B52-8, 2026-11-15, **fitted**), in
+/// feet as (lateral, up, aft): two a pod, four pods. The bounds-based
+/// fallback below spreads eight outlets to plus and minus 1.05 half-spans,
+/// past the wing tips. Measured from the drawn pods in `B52.SH` at its
+/// 2/3 ft a unit: the inner pods' centre lines sit 52.5 units (35.0 ft) out
+/// and the outer pods' 87.4 units (58.2 ft); each pod's aft face is 11 units
+/// (7.3 ft) wide, so its two engines sit a quarter of that either side of the
+/// centre line (1.8 ft); the aft faces are at y 18 units (12.0 ft) inner and
+/// -8 units (-5.3 ft) outer, so a contrail starts 2 ft behind them, as the
+/// reviewed aircraft's do; heights are the aft faces' middles (-0.7 ft inner,
+/// -1.7 ft outer). The real pods are about 35 ft and 58 ft out (B52-3).
+fn b52_contrail_offsets() -> Vec<[f64; 3]> {
+    const PODS: [(f64, f64, f64); 2] = [(35.0, -0.7, 10.0), (58.2, -1.7, -7.3)];
+    const HALF_SPACING: f64 = 1.8;
+    let mut offsets = Vec::with_capacity(8);
+    for side in [-1., 1.] {
+        for (out, up, aft) in PODS {
+            for engine in [-1., 1.] {
+                offsets.push([side * out + engine * HALF_SPACING, up, aft]);
+            }
+        }
+    }
+    offsets
+}
+
 /// Fitted attachment behind reviewed nozzle bounds, with a bounds-based
 /// fallback for aircraft whose outlet faces have not been reviewed.
 fn contrail_offsets(
@@ -765,7 +963,13 @@ fn contrail_offsets(
     rig: Option<&crate::additional_animation::Rig>,
     count: usize,
 ) -> Vec<[f64; 3]> {
+    if id.source() == tore_formats::aircraft::AircraftId::B52 && count == 8 {
+        return b52_contrail_offsets();
+    }
     let scale = f64::from(rig.map_or(1. / 3., |r| r.scale()));
+    if id == tore_formats::aircraft::AircraftId::B1b && count == 4 {
+        return b1b_contrail_offsets(neutral, scale);
+    }
     (0..count)
         .map(|group| {
             let positions: Vec<_> = neutral
@@ -919,13 +1123,20 @@ fn streamer_world_points(
     def: &tore_formats::shape::StreamerDef,
     position: [f64; 3],
     attitude: [f64; 3],
+    axes: [f64; 3],
 ) -> Option<[[f64; 3]; 2]> {
     let basis = tore_sim::attitude::Basis::new(attitude[0], attitude[1], attitude[2]);
     let mut points = [[0.; 3]; 2];
     for (side, out) in points.iter_mut().enumerate() {
         // Non-swing-wing aircraft use the source CE neutral hinge.
         let p = def.attachment(side, 0).ok()?;
-        let (x, up, forward) = (p[0] / 3., p[1] / 3., p[2] / 3.);
+        // `axes` is the aircraft's per-axis shape scale in right, up,
+        // forward order (all 1 but the Mirage 2000's).
+        let (x, up, forward) = (
+            p[0] / 3. * axes[0],
+            p[1] / 3. * axes[1],
+            p[2] / 3. * axes[2],
+        );
         *out = std::array::from_fn(|k| {
             position[k] + basis.right[k] * x + basis.up[k] * up + basis.forward[k] * forward
         });
@@ -973,14 +1184,451 @@ mod tests {
             ([0., q, 0.], [4., -5., -2.]),
             ([0., 0., q], [2., -4., -5.]),
         ] {
-            let actual = streamer_world_points(&def, [100.; 3], attitude).unwrap()[1];
+            let actual = streamer_world_points(&def, [100.; 3], attitude, [1.; 3]).unwrap()[1];
             for i in 0..3 {
                 assert!((actual[i] - 100. - expected[i]).abs() < 1e-10);
             }
         }
         assert_eq!(
-            streamer_world_points(&def, [0.; 3], [0.; 3]).unwrap()[0],
+            streamer_world_points(&def, [0.; 3], [0.; 3], [1.; 3]).unwrap()[0],
             [-4., 2., -5.]
         );
+        // The Mirage 2000's per-axis scale moves the attachment with its wing.
+        assert_eq!(
+            streamer_world_points(&def, [0.; 3], [0.; 3], [2., 3., 4.]).unwrap()[1],
+            [8., 6., -20.]
+        );
+    }
+    /// The Gripen has one engine (one RM12) and one exit disc made of two
+    /// faces (the octagon `0x49a6` and the hexagon `0x49d5` at y -61): one
+    /// trail on the centreline of the disc, 2 ft behind its exit plane (GRI-4).
+    #[test]
+    fn the_b52_draws_eight_contrails_two_behind_each_pod_inside_the_wing_tips() {
+        let offsets = b52_contrail_offsets();
+        assert_eq!(offsets.len(), 8);
+        // The wing tip is 92.7 ft out (185.3 ft span, B52-2).
+        assert!(offsets.iter().all(|o| o[0].abs() < 92.7));
+        for side in [-1., 1.] {
+            let mut out: Vec<f64> = offsets
+                .iter()
+                .filter(|o| o[0] * side > 0.)
+                .map(|o| (o[0] * side).round())
+                .collect();
+            out.sort_by(f64::total_cmp);
+            // Two engines each at the inner pod (about 35 ft) and the outer (about 58 ft).
+            assert_eq!(out, [33., 37., 56., 60.]);
+        }
+    }
+    #[test]
+    fn the_gripen_draws_one_contrail_behind_its_one_two_face_nozzle() {
+        use tore_formats::aircraft::AircraftId;
+        let id = AircraftId::Gripen;
+        assert_eq!(crate::engine_material::outlet_count(id), 1);
+        let face = |address: usize, points: &[[f32; 3]]| tore_formats::shape::Face {
+            address,
+            colors: vec![31; points.len()],
+            uv: vec![],
+            positions: points.to_vec(),
+            texture: "SYNTHETIC".into(),
+            subtype: 0x64,
+            normal: None,
+            fog: tore_formats::shape::FogMode::Enabled,
+        };
+        let octagon = [
+            [-1., -61., 1.],
+            [1., -61., 1.],
+            [2., -61., 1.],
+            [3., -61., -1.],
+            [3., -61., -3.],
+            [-2., -61., -3.],
+            [-2., -61., -1.],
+            [-2., -61., 1.],
+        ];
+        let hexagon = [
+            [-2., -61., -3.],
+            [3., -61., -3.],
+            [2., -61., -4.],
+            [1., -61., -4.],
+            [-1., -61., -4.],
+            [-2., -61., -4.],
+        ];
+        let neutral = Shape {
+            lines: vec![],
+            faces: vec![
+                face(0x49a6, &octagon),
+                face(0x49d5, &hexagon),
+                face(0x1c64, &[[-3., 26., -6.], [0., 14., -6.], [2., 26., -6.]]),
+            ],
+            billboards: vec![],
+            state_words: Default::default(),
+        };
+        let offsets = contrail_offsets(id, &neutral, None, 1);
+        assert_eq!(offsets.len(), 1);
+        let want = [0.5 / 3., -1.5 / 3., -61. / 3. - 2.];
+        for k in 0..3 {
+            assert!((offsets[0][k] - want[k]).abs() < 1e-6, "axis {k}");
+        }
+        assert_eq!(nozzle_bounds(id, &neutral)[0], [-2., 3., -4., 1.]);
+    }
+    /// The Mirage 2000 has one engine and one nozzle disc (face 0x3794, the
+    /// hexagon at y -44): one trail on the centreline, at the scaled disc
+    /// centre, 2 ft behind its exit plane (M2K-4).
+    #[test]
+    fn the_mirage_2000_draws_one_contrail_on_the_centreline_behind_its_one_nozzle() {
+        use tore_formats::aircraft::{AircraftId, scale::scale_point};
+        let id = AircraftId::M2000;
+        assert_eq!(crate::engine_material::outlet_count(id), 1);
+        let hexagon = [
+            [0., -44., 2.],
+            [2., -44., 0.],
+            [2., -44., -3.],
+            [0., -44., -4.],
+            [-2., -44., -3.],
+            [-2., -44., 0.],
+        ];
+        let face = |address: usize, points: &[[f32; 3]]| tore_formats::shape::Face {
+            address,
+            colors: vec![31; points.len()],
+            uv: vec![],
+            positions: points.iter().map(|&p| scale_point(id, p)).collect(),
+            texture: "SYNTHETIC".into(),
+            subtype: 0x64,
+            normal: None,
+            fog: tore_formats::shape::FogMode::Enabled,
+        };
+        let neutral = Shape {
+            lines: vec![],
+            faces: vec![
+                face(0x3794, &hexagon),
+                // Another face farther forward, to show only the nozzle disc
+                // places the trail.
+                face(0x1c64, &[[-3., 26., -6.], [0., 14., -6.], [2., 26., -6.]]),
+            ],
+            billboards: vec![],
+            state_words: Default::default(),
+        };
+        let offsets = contrail_offsets(id, &neutral, None, 1);
+        assert_eq!(offsets.len(), 1);
+        let centre = scale_point(id, [0., -44., -1.]);
+        let want = [
+            0.,
+            f64::from(centre[2]) / 3.,
+            f64::from(centre[1]) / 3. - 2.,
+        ];
+        assert_eq!(offsets[0][0], 0.);
+        for k in 0..3 {
+            assert!((offsets[0][k] - want[k]).abs() < 1e-6, "axis {k}");
+        }
+        // The bounds the engine material spans are the disc's own x and z.
+        let bounds = nozzle_bounds(id, &neutral);
+        assert_eq!(
+            bounds[0],
+            [-2. * 1.3616, 2. * 1.3616, -4. * 1.5053, 2. * 1.5053]
+        );
+    }
+    /// The F-15E has two engines and four nozzle faces at y -61 (an octagon with
+    /// a top cap per side): two trails, one behind each nozzle's centre, 2 ft
+    /// behind the exit plane (F15E-4).
+    #[test]
+    fn the_f15e_draws_two_contrails_one_behind_each_nozzle() {
+        use tore_formats::aircraft::{AircraftId, scale::scale_point};
+        let id = AircraftId::F15E;
+        assert_eq!(crate::engine_material::outlet_count(id), 2);
+        let face = |address: usize, points: &[[f32; 3]]| tore_formats::shape::Face {
+            address,
+            colors: vec![31; points.len()],
+            uv: vec![],
+            positions: points.iter().map(|&p| scale_point(id, p)).collect(),
+            texture: "SYNTHETIC".into(),
+            subtype: 0x64,
+            normal: None,
+            fog: tore_formats::shape::FogMode::Enabled,
+        };
+        let neutral = Shape {
+            lines: vec![],
+            faces: vec![
+                face(
+                    0x3d2e,
+                    &[
+                        [10., -61., -7.],
+                        [7., -61., -7.],
+                        [5., -61., -5.],
+                        [4., -61., -1.],
+                        [5., -61., 2.],
+                        [12., -61., 2.],
+                        [13., -61., -1.],
+                        [12., -61., -5.],
+                    ],
+                ),
+                face(0x3d94, &[[12., -61., 2.], [5., -61., 2.], [8., -61., 4.]]),
+                face(
+                    0x3d55,
+                    &[
+                        [-4., -61., -1.],
+                        [-5., -61., -5.],
+                        [-12., -61., -5.],
+                        [-13., -61., -1.],
+                        [-12., -61., 2.],
+                        [-9., -61., 4.],
+                        [-5., -61., 2.],
+                    ],
+                ),
+                face(
+                    0x3d79,
+                    &[
+                        [-7., -61., -7.],
+                        [-10., -61., -7.],
+                        [-12., -61., -5.],
+                        [-5., -61., -5.],
+                    ],
+                ),
+                // A face farther forward: only the nozzle faces place a trail.
+                face(0x1c64, &[[-3., 26., -6.], [0., 14., -6.], [2., 26., -6.]]),
+            ],
+            billboards: vec![],
+            state_words: Default::default(),
+        };
+        let offsets = contrail_offsets(id, &neutral, None, 2);
+        assert_eq!(offsets.len(), 2);
+        // Group 0 is the left nozzle (x -13 to -4), group 1 the right (4 to 13);
+        // both span z -7 to 4 and their exit plane is y -61.
+        for (group, x) in [(0usize, -8.5f32), (1, 8.5)] {
+            let centre = scale_point(id, [x, -61., -1.5]);
+            let want = [
+                f64::from(centre[0]) / 3.,
+                f64::from(centre[2]) / 3.,
+                f64::from(centre[1]) / 3. - 2.,
+            ];
+            for k in 0..3 {
+                assert!(
+                    (offsets[group][k] - want[k]).abs() < 1e-6,
+                    "{group} axis {k}"
+                );
+            }
+        }
+        // The two trails are mirror images across the centreline.
+        assert!((offsets[0][0] + offsets[1][0]).abs() < 1e-9);
+        // The bounds the engine material spans are each nozzle's own x and z.
+        let bounds = nozzle_bounds(id, &neutral);
+        assert_eq!(bounds[0], [-13., -4., -7., 4.]);
+        assert_eq!(bounds[1], [4., 13., -7., 4.]);
+    }
+
+    /// The F-5E has two engines and two nozzle octagons at y -48: two trails,
+    /// one behind each nozzle's centre, 2 ft behind its exit plane (F5E-4).
+    #[test]
+    fn the_f5e_draws_two_contrails_one_behind_each_nozzle() {
+        use tore_formats::aircraft::{AircraftId, scale::scale_point};
+        let id = AircraftId::F5E;
+        assert_eq!(crate::engine_material::outlet_count(id), 2);
+        let face = |address: usize, points: &[[f32; 3]]| tore_formats::shape::Face {
+            address,
+            colors: vec![31; points.len()],
+            uv: vec![],
+            positions: points.iter().map(|&p| scale_point(id, p)).collect(),
+            texture: "SYNTHETIC".into(),
+            subtype: 0x6c,
+            normal: None,
+            fog: tore_formats::shape::FogMode::Enabled,
+        };
+        let left = [
+            [-2., -48., -3.],
+            [-4., -48., -3.],
+            [-5., -48., -1.],
+            [-5., -48., 0.],
+            [-4., -48., 1.],
+            [-2., -48., 1.],
+            [-1., -48., 0.],
+            [-1., -48., -1.],
+        ];
+        let right = [
+            [4., -48., -3.],
+            [2., -48., -3.],
+            [1., -48., -1.],
+            [1., -48., 0.],
+            [2., -48., 1.],
+            [4., -48., 1.],
+            [5., -48., 0.],
+            [5., -48., -1.],
+        ];
+        let neutral = Shape {
+            lines: vec![],
+            faces: vec![
+                face(0x42a6, &left),
+                face(0x4454, &right),
+                // A face farther forward: only the nozzle faces place a trail.
+                face(0x1c64, &[[-3., 26., -6.], [0., 14., -6.], [2., 26., -6.]]),
+            ],
+            billboards: vec![],
+            state_words: Default::default(),
+        };
+        let offsets = contrail_offsets(id, &neutral, None, 2);
+        assert_eq!(offsets.len(), 2);
+        // Group 0 is the left nozzle (x -5 to -1), group 1 the right (1 to 5);
+        // both span z -3 to 1 and their exit plane is y -48.
+        for (group, x) in [(0usize, -3f32), (1, 3.)] {
+            let centre = scale_point(id, [x, -48., -1.]);
+            let want = [
+                f64::from(centre[0]) / 3.,
+                f64::from(centre[2]) / 3.,
+                f64::from(centre[1]) / 3. - 2.,
+            ];
+            for k in 0..3 {
+                assert!(
+                    (offsets[group][k] - want[k]).abs() < 1e-6,
+                    "{group} axis {k}"
+                );
+            }
+        }
+        // The two trails are mirror images across the centreline.
+        assert!((offsets[0][0] + offsets[1][0]).abs() < 1e-9);
+        // The bounds the engine material spans are each nozzle's own x and z.
+        let bounds = nozzle_bounds(id, &neutral);
+        assert_eq!(bounds[0], [-5., -1., -3., 1.]);
+        assert_eq!(bounds[1], [1., 5., -3., 1.]);
+    }
+
+    /// The Mirage F1 has one engine and one nozzle disc (two half discs at y
+    /// -42 either side of x = 0, faces 0x2e92 and 0x2eb3): one trail on the
+    /// centreline at the scaled disc centre, 2 ft behind its exit plane, and
+    /// one glow whose bounds span both halves (MF1-4).
+    #[test]
+    fn the_mirage_f1_draws_one_contrail_on_the_centreline_behind_its_one_nozzle() {
+        use tore_formats::aircraft::{AircraftId, scale::scale_point};
+        let id = AircraftId::Mf1;
+        assert_eq!(crate::engine_material::outlet_count(id), 1);
+        let right = [
+            [4., -42., 0.],
+            [4., -42., -3.],
+            [3., -42., -5.],
+            [0., -42., -6.],
+            [0., -42., 3.],
+            [3., -42., 2.],
+        ];
+        let left = [
+            [-4., -42., -3.],
+            [-4., -42., 0.],
+            [-3., -42., 2.],
+            [0., -42., 3.],
+            [0., -42., -6.],
+            [-3., -42., -5.],
+        ];
+        let face = |address: usize, points: &[[f32; 3]]| tore_formats::shape::Face {
+            address,
+            colors: vec![31; points.len()],
+            uv: vec![],
+            positions: points.iter().map(|&p| scale_point(id, p)).collect(),
+            texture: "SYNTHETIC".into(),
+            subtype: 0x64,
+            normal: None,
+            fog: tore_formats::shape::FogMode::Enabled,
+        };
+        let neutral = Shape {
+            lines: vec![],
+            faces: vec![
+                face(0x2e92, &right),
+                face(0x2eb3, &left),
+                // The barrel plate forward of the disc is not the disc.
+                face(
+                    0x1ed6,
+                    &[
+                        [3., -39., 2.],
+                        [3., -42., 2.],
+                        [0., -42., 3.],
+                        [0., -39., 3.],
+                    ],
+                ),
+            ],
+            billboards: vec![],
+            state_words: Default::default(),
+        };
+        assert!(crate::engine_material::nozzle(id, 0x2e92));
+        assert!(crate::engine_material::nozzle(id, 0x2eb3));
+        assert!(!crate::engine_material::nozzle(id, 0x1ed6));
+        let offsets = contrail_offsets(id, &neutral, None, 1);
+        assert_eq!(offsets.len(), 1);
+        let centre = scale_point(id, [0., -42., -1.5]);
+        let want = [
+            0.,
+            f64::from(centre[2]) / 3.,
+            f64::from(centre[1]) / 3. - 2.,
+        ];
+        for k in 0..3 {
+            assert!((offsets[0][k] - want[k]).abs() < 1e-6, "axis {k}");
+        }
+        // The material spans both halves: the disc's own x and z.
+        let bounds = nozzle_bounds(id, &neutral);
+        assert_eq!(
+            bounds[0],
+            [
+                scale_point(id, [-4., 0., 0.])[0],
+                scale_point(id, [4., 0., 0.])[0],
+                scale_point(id, [0., 0., -6.])[2],
+                scale_point(id, [0., 0., 3.])[2]
+            ]
+        );
+    }
+
+    /// The Tornado has two engines and two nozzle exit octagons at y -24 (faces
+    /// 0x3e90 left and 0x3eb7 right): two trails, one behind each octagon's
+    /// centre, 2 ft behind the exit plane (TOR-4). This test passes no rig, so
+    /// the offsets use the 1/3 ft default; the loaded Tornado rig multiplies the
+    /// shape units by its 2/3 ft header scale instead (`Rig::scale`).
+    #[test]
+    fn the_tornado_draws_two_contrails_one_behind_each_nozzle() {
+        use tore_formats::aircraft::AircraftId;
+        let id = AircraftId::Tornado;
+        assert_eq!(crate::engine_material::outlet_count(id), 2);
+        let face = |address: usize, points: &[[f32; 3]]| tore_formats::shape::Face {
+            address,
+            colors: vec![31; points.len()],
+            uv: vec![],
+            positions: points.to_vec(),
+            texture: "SYNTHETIC".into(),
+            subtype: 0x64,
+            normal: None,
+            fog: tore_formats::shape::FogMode::Enabled,
+        };
+        let octagon = |side: f32| {
+            [
+                [3., 1.],
+                [4., 1.],
+                [5., -1.],
+                [5., -2.],
+                [4., -3.],
+                [3., -3.],
+                [2., -2.],
+                [2., -1.],
+            ]
+            .map(|[x, z]| [side * x, -24., z])
+        };
+        let neutral = Shape {
+            lines: vec![],
+            faces: vec![
+                face(0x3eb7, &octagon(1.)),
+                face(0x3e90, &octagon(-1.)),
+                // A face farther forward: only the nozzle faces place a trail.
+                face(0x1c64, &[[-3., 26., -6.], [0., 14., -6.], [2., 26., -6.]]),
+            ],
+            billboards: vec![],
+            state_words: Default::default(),
+        };
+        let offsets = contrail_offsets(id, &neutral, None, 2);
+        assert_eq!(offsets.len(), 2);
+        // Group 0 is the left nozzle (x -5 to -2), group 1 the right (2 to 5);
+        // both span z -3 to 1 and their exit plane is y -24.
+        for (group, x) in [(0usize, -3.5f64), (1, 3.5)] {
+            let want = [x / 3., -1. / 3., -24. / 3. - 2.];
+            for k in 0..3 {
+                assert!(
+                    (offsets[group][k] - want[k]).abs() < 1e-6,
+                    "{group} axis {k}"
+                );
+            }
+        }
+        assert!((offsets[0][0] + offsets[1][0]).abs() < 1e-9);
+        let bounds = nozzle_bounds(id, &neutral);
+        assert_eq!(bounds[0], [-5., -2., -3., 1.]);
+        assert_eq!(bounds[1], [2., 5., -3., 1.]);
     }
 }

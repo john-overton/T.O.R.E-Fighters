@@ -108,6 +108,26 @@ Keep complete validation evidence in feature baselines rather than per-check fil
 | B747 | Reviewed | Passed | Rig reviewed | Source profiles | Integrated | Flight passed; poses reviewed |
 | A310 | Reviewed | Passed | Rig reviewed | Source profiles | Integrated | Flight passed; poses reviewed |
 
+## M3 additions
+
+The M3 aircraft round appends the MiG-25 Foxbat, the F-16A Falcon, the MiG-31
+Foxhound, the Mirage 2000, the F-15E Strike Eagle, the Saab Gripen, the F-5E
+Tiger, the Mirage F1 and the Panavia Tornado IDS to the roster (batch 5). None is one of the original 23-aircraft variety batch,
+and the batch count does not change.
+
+| Aircraft | Exact retail record | Family | Main behavior to review | Acceptance |
+| --- | --- | --- | --- | --- |
+| MiG-25 Foxbat | `M25.PT` | Fighter | Twin-engine fighter handling, A2A stores, the shared SU33 cockpit and its own rig | [M25 acceptance](../baselines/aircraft-mig25.md) |
+| F-16A Falcon | `F16.PT` | Fighter | Single-engine fighter handling, its five carrier rows, the shared F-16 cockpit and the shared F-16 rig | [F-16A acceptance](../baselines/aircraft-f16a.md) |
+| MiG-31 Foxhound | `MIG31.PT` | Fighter | Twin-engine interceptor handling, its two carrier rows, the opinionated AA-9 and AA-8 station table, the Yak-141 cockpit, and its own radar and jammer review | [MiG-31 acceptance](../baselines/aircraft-mig31.md) |
+| Mirage 2000 | `M2000.PT` | Fighter | Single-engine delta handling on one M53-P2's thrust (opinionated override of the record's two engines), real-size per-axis shape scale, whole-panel elevons, eight station rows with no wingtip, and the Rafale HUD and cockpit the record names | [Mirage 2000 acceptance](../baselines/aircraft-m2000.md) |
+| F-15E Strike Eagle | `F15E.PT` | Fighter | Twin-engine fighter handling on the record's F-15C-copied numbers (John kept them), the F-15C-style whole-panel stabilators that roll, no rudder motion, 30 degree flaps, a 0.1 ft rail drop on the belly bomb row with the large stores refused, the Harrier-art cockpit the record names, and no pod body on the Pave Spike row | [F-15E acceptance](../baselines/aircraft-f15e.md) |
+| Saab Gripen | `GRIPEN.PT` | Fighter | Single-engine canard delta handling on the real RM12 numbers, canards that pitch and roll, whole-panel elevons, the BK 27 internal gun at 570 rounds, its own `GRI` cockpit and HUD glass, and no pod body on the AAS-38 row | [Gripen acceptance](../baselines/aircraft-gripen.md) |
+| F-5E Tiger | `F5E.PT` | Fighter | Twin J85 light-fighter handling on real fuel, ceiling and +7 G, pitch-only stabilators, ailerons that roll, a dorsal speed brake, the X-29 panel its record names, and an empty wing pair by default | [F-5E acceptance](../baselines/aircraft-f5e.md) |
+| Mirage F1 | `MF1.PT` | Fighter | Single-engine handling on one Atar 9K-50's real thrust (John), real-size per-axis shape scale, a pitch-only whole-panel tailplane, aileron roll, a dorsal airbrake, a +8 and -4 G fit and a 9 lb/s afterburner flow, two belly tanks at 3.24 ft, tip Magics 1.1 ft off the tip, an empty centreline, 34 refused stores, and the Rafale HUD and cockpit the record names | [Mirage F1 acceptance](../baselines/aircraft-mf1.md) |
+| Tornado IDS | `TOR.PT` | Fighter | Twin-engine swing-wing handling on two RB199s' real thrust, real weights, a +8 G fit, a 50,000 ft ceiling and 3 and 22 lb/s flows (John), true-size shape, a wing that sweeps 25 to 67 degrees with speed (a fitted schedule) with the two inner wing pylons swivelling with it, whole-panel tailerons that roll, flap strips, two airbrake plates, two burners, one centreline tank, Paveways on the shoulders, Mk 82 packs and AIM-9M side rails on the swinging panel, 40 refused stores, the BK 27 as its own internal gun, and the Eurofighter HUD and cockpit the record names | [Tornado IDS acceptance](../baselines/aircraft-tornado.md) |
+| Variants batch (16) | `F15J`, `A7V`, `F18C`, `F16E/F`, `F31E/F/V`, `F5EE/V`, `M2000E`, `RAFALEE/F`, `SU35B`, `SU27V`, `MIG29V` `.PT` | Fighter | Each is its own identity (never an alias) on its base's flight model, sensors, stations and corrections through `AircraftId::base()`; the thirteen skins carry their own shapes and rigs | [Variants acceptance](../baselines/aircraft-variants.md) |
+
 AC-130 linked fire and the tank side task have additional acceptance cases in
 their linked contracts. New autonomous flight behavior is outside this batch;
 the original roster's AI regression cases remain scoped to that roster.
@@ -311,7 +331,7 @@ carrier launch/arrestment remains a separate capability review.
 | AC-130 | Live aiming usability and wider engagement cases | Validate linked fire, barrel/muzzle agreement and blocked-gun feedback against the [contract](ac130-linked-guns.md); review a gunner view separately |
 | Radar and shared contacts | AWACS sharing/operator behavior beyond existing sensors | Installed/absent profiles are reviewed; additional shared-contact behavior needs its own contract and acceptance |
 | Cockpits | Wider display review and original fallback evidence | Current roots and null-pointer fits are explicit; verify every new cockpit on wide/tall windows and keep unsupported gauges unavailable |
-| Hooks and animation | Textured GPU acceptance, unlocated AC-130 hook, individual rotor feathering and carrier-operation boundaries | All 37 playable profiles have bounded CPU pose acceptance; follow the [audit](../baselines/aircraft-animations.md) for retained source gaps and separate rendering/handling acceptance |
+| Hooks and animation | Textured GPU acceptance, unlocated AC-130 hook, individual rotor feathering and carrier-operation boundaries | All 72 playable profiles (the 70 retail identities, the F/A-XX and the Tornado IDS (Clean); 47 on 2026-11-12, 16 variants added 2026-12-18) have bounded CPU pose acceptance (45 until the Tornado IDS joined, 2026-11-11; 46 to 47 with the Tornado IDS (Clean) variant on the same rig, 2026-11-12); follow the [audit](../baselines/aircraft-animations.md) for retained source gaps and separate rendering/handling acceptance |
 | Multiplayer | Selection, content compatibility, new control/state transport, seat handoff and replay | Trace client/server use of the shared aircraft type and every newly required control/state value |
 
 Player-flyable helicopters extend the recovered retail multiplayer

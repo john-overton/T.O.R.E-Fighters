@@ -22,6 +22,7 @@ fn level(altitude: f64, knots: f64) -> Launcher {
         alive: true,
         body_present: true,
         controls: Controls::default(),
+        deployed: Default::default(),
     }
 }
 

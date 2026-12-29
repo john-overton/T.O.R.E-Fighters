@@ -113,6 +113,14 @@ impl State {
     /// The speed envelope's limits now (see [`EnvelopeLimits`]). Reads the
     /// state's airspeed, altitude, flaps and loading; changes nothing.
     pub(crate) fn envelope_limits(&self, c: &Configuration) -> EnvelopeLimits {
+        self.envelope_limits_at(c, self.speed)
+    }
+
+    /// [`Self::envelope_limits`] as they would be at airspeed `speed` (ft/s),
+    /// with everything else as it is now: a query only, which the AI uses to
+    /// find where its envelope ends (docs/spec/ai.md, "Staying inside the
+    /// envelope"). The step always asks at its own airspeed.
+    pub(crate) fn envelope_limits_at(&self, c: &Configuration, speed: f64) -> EnvelopeLimits {
         let env = c.aerodynamics.envelopes.iter().find(|e| e.g == 1).unwrap();
         let stall_scale = self.envelope_scale;
         let env_speeds = env.speeds(self.position[1]);
@@ -122,13 +130,13 @@ impl State {
         } else {
             clean_stall
         };
-        let authority = (self.speed / stall.max(1.)).powi(2).clamp(0., 1.);
+        let authority = (speed / stall.max(1.)).powi(2).clamp(0., 1.);
         let (mut lo, mut hi) = (-1., 1.);
         let mut rows = 0;
         for e in &c.aerodynamics.envelopes {
             if let Some((low, high)) = e.speeds(self.position[1])
-                && self.speed >= low
-                && self.speed <= high
+                && speed >= low
+                && speed <= high
             {
                 lo = f64::min(lo, e.g as f64);
                 hi = f64::max(hi, e.g as f64);
@@ -140,7 +148,7 @@ impl State {
         // 1 G with no pull left (docs/FLIGHT-MODEL.md, "Envelope limits and
         // loading"). Hybrid only; the legacy compatibility model is unchanged.
         let fast_hold = if self.research.is_some() {
-            fast_side_hold(&c.aerodynamics.envelopes, self.position[1], self.speed)
+            fast_side_hold(&c.aerodynamics.envelopes, self.position[1], speed)
         } else {
             None
         };
@@ -185,7 +193,7 @@ impl State {
             hi = hi.max(crate::cheats::EXTRA_G);
         }
         let ceiling = if self.research.is_some() {
-            low_speed_ceiling(c, self.position[1], self.speed, stall, extra_g)
+            low_speed_ceiling(c, self.position[1], speed, stall, extra_g)
         } else {
             None
         };
@@ -263,7 +271,7 @@ impl State {
         let drag = slip_drag
             + max_thrust
                 * lapse
-                * (self.speed / drag_speed).powi(2)
+                * c.aerodynamics.drag_ratio(self.speed / drag_speed)
                 * (1. + loading * c.aerodynamics.loaded_drag_percent / 100.)
             + weight
                 * (c.aerodynamics.g_pull_drag_f8 * (load_factor.abs() - 1.).max(0.)
@@ -284,7 +292,7 @@ impl State {
         let drag = drag_cap.map_or(drag, |cap| drag.min(cap));
         let gear_on_wheels = self.research.is_some() && wheel_contact;
         // Display breakdown of the drag above, from the same inputs.
-        let airframe_drag = max_thrust * lapse * (self.speed / drag_speed).powi(2);
+        let airframe_drag = max_thrust * lapse * c.aerodynamics.drag_ratio(self.speed / drag_speed);
         let breakdown = trace::DragTrace {
             total_lbf: drag,
             undamaged_lbf: undamaged_drag,
